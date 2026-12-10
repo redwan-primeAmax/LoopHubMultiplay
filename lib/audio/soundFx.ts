@@ -1,0 +1,84 @@
+'use client';
+
+// Lightweight Web Audio API synthesizer for arcade sound effects without external audio assets.
+class SoundEngine {
+  private ctx: AudioContext | null = null;
+  public muted = false;
+
+  private getContext(): AudioContext | null {
+    if (this.muted || typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  private playTone(
+    freq: number,
+    endFreq: number,
+    durationSec: number,
+    type: OscillatorType = 'triangle',
+    gainPeak = 0.08
+  ) {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + durationSec);
+    }
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + durationSec + 0.02);
+  }
+
+  playJump() {
+    this.playTone(280, 560, 0.14, 'sine', 0.07);
+  }
+
+  playSlide() {
+    this.playTone(210, 120, 0.12, 'triangle', 0.06);
+  }
+
+  playDash() {
+    this.playTone(440, 880, 0.18, 'sawtooth', 0.05);
+  }
+
+  playOrb() {
+    this.playTone(620, 930, 0.1, 'sine', 0.06);
+  }
+
+  playHit() {
+    this.playTone(150, 55, 0.2, 'square', 0.07);
+  }
+
+  playCountdown(go = false) {
+    if (go) {
+      this.playTone(784, 1046, 0.28, 'triangle', 0.09);
+    } else {
+      this.playTone(440, 440, 0.12, 'sine', 0.06);
+    }
+  }
+
+  playFinish() {
+    this.playTone(523.25, 659.25, 0.15, 'triangle', 0.08);
+    setTimeout(() => this.playTone(659.25, 783.99, 0.15, 'triangle', 0.08), 110);
+    setTimeout(() => this.playTone(783.99, 1046.5, 0.3, 'triangle', 0.09), 220);
+  }
+}
+
+export const soundFx = new SoundEngine();

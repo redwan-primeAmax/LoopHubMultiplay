@@ -1,0 +1,6 @@
+{
+  "name": "LanPlay Arcade",
+  "description": "Serverless local WiFi and hotspot multiplayer arcade hub supporting 1 to 10 players across modular party and racing games.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
