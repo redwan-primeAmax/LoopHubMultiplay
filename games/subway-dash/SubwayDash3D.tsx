@@ -1,0 +1,800 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  Trophy,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
+import { LocalMultiplayerController } from '@/lib/p2p/roomController';
+import { RoomState } from '@/lib/p2p/types';
+import { soundFx } from '@/lib/audio/soundFx';
+import {
+  createRunnerAvatar,
+  createStudioRenderer,
+  createSubwayTrainCar,
+  RunnerRig,
+} from '@/lib/three/sceneKit';
+import {
+  createInitialSubwayWorld,
+  generateSubwayTrack,
+  getEffectiveObstacleZ,
+  stepSubwayWorld,
+} from './engine';
+import {
+  LANE_SPACING,
+  SubwayInputAction,
+  SubwayRunnerState,
+  SubwayWorldSnapshot,
+  TRACK_FINISH_Z,
+  TRAIN_ROOF_Y,
+} from './types';
+
+interface SubwayDash3DProps {
+  controller: LocalMultiplayerController;
+  room: RoomState;
+  localPlayerId: string;
+  isHost: boolean;
+  seed: number;
+  onExitToLobby: () => void;
+}
+
+const TRAIN_PALETTES: Array<[number, number]> = [
+  [0x1d4ed8, 0xf59e0b],
+  [0x0f766e, 0x38bdf8],
+  [0xb91c1c, 0xfef08a],
+  [0x334155, 0x10b981],
+];
+
+const _camPos = new THREE.Vector3();
+const _camTarget = new THREE.Vector3();
+
+export default function SubwayDash3D({
+  controller,
+  room,
+  localPlayerId,
+  isHost,
+  seed,
+  onExitToLobby,
+}: SubwayDash3DProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [snapshot, setSnapshot] = useState<SubwayWorldSnapshot>(() =>
+    createInitialSubwayWorld(room.players, seed)
+  );
+
+  const obstacles = useMemo(() => generateSubwayTrack(seed), [seed]);
+  const worldRef = useRef<SubwayWorldSnapshot>(createInitialSubwayWorld(room.players, seed));
+  const remoteTargetRef = useRef<SubwayWorldSnapshot>(createInitialSubwayWorld(room.players, seed));
+  const pendingInputsRef = useRef<Map<string, SubwayInputAction>>(new Map());
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const toggleMute = () => {
+    soundFx.muted = !muted;
+    setMuted(!muted);
+  };
+
+  const dispatchAction = useCallback(
+    (action: SubwayInputAction) => {
+      if (action.jump) soundFx.playJump();
+      if (action.roll) soundFx.playSlide();
+      if (action.dash) soundFx.playDash();
+      controller.sendGameInput(action);
+    },
+    [controller]
+  );
+
+  // Keyboard controls (A/D or Left/Right for 3 tracks, W/Up jump, S/Down roll, Space dash)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+        e.preventDefault();
+        dispatchAction({ left: true });
+      } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+        e.preventDefault();
+        dispatchAction({ right: true });
+      } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+        e.preventDefault();
+        dispatchAction({ jump: true });
+      } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+        e.preventDefault();
+        dispatchAction({ roll: true });
+      } else if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        e.preventDefault();
+        dispatchAction({ dash: true });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dispatchAction]);
+
+  // Network handlers
+  useEffect(() => {
+    controller.setGamePlayCallbacks({
+      onGameInput: (playerId, payload) => {
+        if (!isHost) return;
+        const inc = payload as SubwayInputAction;
+        const prev = pendingInputsRef.current.get(playerId) || {};
+        pendingInputsRef.current.set(playerId, {
+          left: prev.left || inc.left,
+          right: prev.right || inc.right,
+          jump: prev.jump || inc.jump,
+          roll: prev.roll || inc.roll,
+          dash: prev.dash || inc.dash,
+        });
+      },
+      onGameState: (_tick, payload) => {
+        if (isHost) return;
+        const remote = payload as SubwayWorldSnapshot;
+        if (remote && Array.isArray(remote.runners)) {
+          remoteTargetRef.current = remote;
+          if (remote.phase === 'FINISHED' && worldRef.current.phase !== 'FINISHED') {
+            soundFx.playFinish();
+          }
+        }
+      },
+    });
+  }, [controller, isHost]);
+
+  // Authoritative 30Hz Host physics loop
+  useEffect(() => {
+    if (!isHost) return;
+    let lastTime = performance.now();
+    let tick = 0;
+
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.005, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const { next, events } = stepSubwayWorld(
+        worldRef.current,
+        obstacles,
+        pendingInputsRef.current,
+        dt
+      );
+      pendingInputsRef.current.clear();
+      worldRef.current = next;
+
+      for (const ev of events) {
+        if (ev.type === 'countdown') soundFx.playCountdown(false);
+        if (ev.type === 'go') soundFx.playCountdown(true);
+        if (ev.type === 'coin' && ev.playerId === localPlayerId) soundFx.playOrb();
+        if (ev.type === 'hit' && ev.playerId === localPlayerId) soundFx.playHit();
+        if (ev.type === 'finish' && ev.playerId === localPlayerId) soundFx.playFinish();
+      }
+
+      tick++;
+      controller.broadcastGameState(tick, next);
+    }, 33);
+
+    return () => window.clearInterval(timer);
+  }, [controller, isHost, localPlayerId, obstacles]);
+
+  // Dedicated Three.js 3D Scene Lifecycle
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x93c5fd);
+    scene.fog = new THREE.Fog(0x93c5fd, 42, 165);
+
+    const camera = new THREE.PerspectiveCamera(
+      62,
+      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+      0.2,
+      260
+    );
+
+    const studio = createStudioRenderer(container, scene);
+
+    // Balanced daylight 3-point lighting
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x334155, 1.05);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff7ed, 1.45);
+    sun.position.set(18, 36, 22);
+    if (!studio.isSoftwareGl) {
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(1024, 1024);
+      sun.shadow.bias = -0.0005;
+      sun.shadow.normalBias = 0.02;
+    }
+    scene.add(sun);
+
+    // Ground gravel corridor (extends well beyond playable finish)
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x3f4756, roughness: 0.92 });
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(36, TRACK_FINISH_Z + 220),
+      groundMat
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(0, 0, -(TRACK_FINISH_Z / 2 - 40));
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // 3 Railway Track beds + gleaming steel rails
+    const railMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.25,
+      metalness: 0.85,
+    });
+    const bedMat = new THREE.MeshStandardMaterial({ color: 0x262d3a, roughness: 0.95 });
+    for (const lane of [-1, 0, 1]) {
+      const lx = lane * LANE_SPACING;
+      const bed = new THREE.Mesh(
+        new THREE.BoxGeometry(2.7, 0.06, TRACK_FINISH_Z + 160),
+        bedMat
+      );
+      bed.position.set(lx, 0.03, -(TRACK_FINISH_Z / 2 - 40));
+      scene.add(bed);
+
+      for (const offset of [-0.75, 0.75]) {
+        const rail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.11, 0.14, TRACK_FINISH_Z + 160),
+          railMat
+        );
+        rail.position.set(lx + offset, 0.11, -(TRACK_FINISH_Z / 2 - 40));
+        scene.add(rail);
+      }
+    }
+
+    // Wooden railway sleepers (InstancedMesh for crisp 60fps performance)
+    const sleeperCount = 460;
+    const sleeperGeo = new THREE.BoxGeometry(2.2, 0.08, 0.34);
+    const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 });
+    const sleeperInst = new THREE.InstancedMesh(sleeperGeo, sleeperMat, sleeperCount * 3);
+    const dummy = new THREE.Object3D();
+    let idx = 0;
+    for (let i = 0; i < sleeperCount; i++) {
+      const zPos = 15 - i * 3.3;
+      for (const lane of [-1, 0, 1]) {
+        dummy.position.set(lane * LANE_SPACING, 0.07, zPos);
+        dummy.updateMatrix();
+        sleeperInst.setMatrixAt(idx++, dummy.matrix);
+      }
+    }
+    sleeperInst.instanceMatrix.needsUpdate = true;
+    sleeperInst.frustumCulled = false;
+    scene.add(sleeperInst);
+
+    // Low-poly side city skyline + railway corridor walls (InstancedMesh)
+    const sideBuildingCount = 150;
+    const bGeo = new THREE.BoxGeometry(1, 1, 1);
+    const bMat = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.1 });
+    const buildings = new THREE.InstancedMesh(bGeo, bMat, sideBuildingCount * 2);
+    const paletteColors = [0x475569, 0x64748b, 0x3b4d63, 0x7c5848, 0x4b5c6b];
+    const tmpColor = new THREE.Color();
+    let bIdx = 0;
+    for (let i = 0; i < sideBuildingCount; i++) {
+      const zPos = 10 - i * 10.5;
+      for (const side of [-1, 1]) {
+        const h = 7 + ((i * 7 + (side > 0 ? 3 : 1)) % 14);
+        const w = 5.5 + ((i * 3) % 4);
+        dummy.position.set(side * (9.5 + w / 2), h / 2, zPos);
+        dummy.scale.set(w, h, 8.2);
+        dummy.updateMatrix();
+        buildings.setMatrixAt(bIdx, dummy.matrix);
+        tmpColor.setHex(paletteColors[(i + (side > 0 ? 2 : 0)) % paletteColors.length]);
+        buildings.setColorAt(bIdx, tmpColor);
+        bIdx++;
+      }
+    }
+    buildings.instanceMatrix.needsUpdate = true;
+    if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
+    buildings.frustumCulled = false;
+    scene.add(buildings);
+
+    // Overhead signal gantries every 90m (lean draw calls)
+    const gantryMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.5,
+      metalness: 0.6,
+    });
+    const postGeo = new THREE.BoxGeometry(0.45, 7.2, 0.45);
+    const beamGeo = new THREE.BoxGeometry(12.8, 0.5, 0.5);
+    for (let z = 40; z < TRACK_FINISH_Z; z += 95) {
+      const g = new THREE.Group();
+      const postL = new THREE.Mesh(postGeo, gantryMat);
+      postL.position.set(-6.2, 3.6, 0);
+      const postR = new THREE.Mesh(postGeo, gantryMat);
+      postR.position.set(6.2, 3.6, 0);
+      const beam = new THREE.Mesh(beamGeo, gantryMat);
+      beam.position.set(0, 7.0, 0);
+      g.add(postL, postR, beam);
+      g.position.z = -z;
+      scene.add(g);
+    }
+
+    // Finish Archway
+    const finishGroup = new THREE.Group();
+    const archMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.35,
+      metalness: 0.5,
+    });
+    const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 8.5, 0.9), archMat);
+    pillarL.position.set(-6.2, 4.25, 0);
+    const pillarR = pillarL.clone();
+    pillarR.position.x = 6.2;
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(13.4, 1.4, 0.9), archMat);
+    banner.position.set(0, 8.2, 0);
+    finishGroup.add(pillarL, pillarR, banner);
+    finishGroup.position.z = -TRACK_FINISH_Z;
+    scene.add(finishGroup);
+
+    // Build all Track Obstacles (3D Trains, Boarding Ramps, Barriers, Gold Coins)
+    const movingTrainMeshes: Array<{ obs: (typeof obstacles)[number]; mesh: THREE.Object3D }> = [];
+    const coinMeshes = new Map<number, THREE.Mesh>();
+
+    const lowBarrierMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 });
+    const stripeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+    const rampMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const coinGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.14, 14);
+    coinGeo.rotateX(Math.PI / 2);
+    const coinMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.35,
+      roughness: 0.2,
+      metalness: 0.85,
+    });
+
+    for (const obs of obstacles) {
+      const lx = obs.lane * LANE_SPACING;
+      if (obs.kind === 'train_static' || obs.kind === 'train_moving' || obs.kind === 'train_ramp') {
+        const [pCol, sCol] = TRAIN_PALETTES[obs.colorIndex % TRAIN_PALETTES.length];
+        const train = createSubwayTrainCar(pCol, sCol, obs.length);
+        train.position.set(lx, 0, -(obs.z + obs.length / 2));
+        scene.add(train);
+
+        if (obs.kind === 'train_moving') {
+          movingTrainMeshes.push({ obs, mesh: train });
+        }
+
+        if (obs.kind === 'train_ramp') {
+          // Angled boarding ramp directly in front of the train
+          const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.25, 7.6), rampMat);
+          ramp.rotation.x = Math.atan2(TRAIN_ROOF_Y, 7);
+          ramp.position.set(lx, TRAIN_ROOF_Y / 2, -(obs.z - 3.5));
+          scene.add(ramp);
+        }
+      } else if (obs.kind === 'low_barrier') {
+        const g = new THREE.Group();
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 0.35), lowBarrierMat);
+        bar.position.y = 0.7;
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.64, 0.22, 0.38), stripeWhiteMat);
+        stripe.position.y = 0.82;
+        const legL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.7, 0.3), gantryMat);
+        legL.position.set(-1.1, 0.35, 0);
+        const legR = legL.clone();
+        legR.position.x = 1.1;
+        g.add(bar, stripe, legL, legR);
+        g.position.set(lx, 0, -obs.z);
+        scene.add(g);
+      } else if (obs.kind === 'high_barrier') {
+        const g = new THREE.Group();
+        const postL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.7, 0.22), gantryMat);
+        postL.position.set(-1.25, 1.35, 0);
+        const postR = postL.clone();
+        postR.position.x = 1.25;
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(2.7, 1.05, 0.28), lowBarrierMat);
+        sign.position.y = 2.05;
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.2, 0.31), stripeWhiteMat);
+        stripe.position.y = 1.68;
+        g.add(postL, postR, sign, stripe);
+        g.position.set(lx, 0, -obs.z);
+        scene.add(g);
+      } else if (obs.kind === 'coin') {
+        const coin = new THREE.Mesh(coinGeo, coinMat);
+        coin.position.set(lx, obs.y ?? 1.0, -obs.z);
+        scene.add(coin);
+        coinMeshes.set(obs.id, coin);
+      }
+    }
+
+    // Build Runner Avatars for all 1-10 players
+    const runnerRigs = new Map<string, RunnerRig>();
+    const ensureRig = (r: SubwayRunnerState) => {
+      let rig = runnerRigs.get(r.id);
+      if (!rig) {
+        rig = createRunnerAvatar(r.color, `P${r.slot} ${r.name}`);
+        scene.add(rig.root);
+        runnerRigs.set(r.id, rig);
+      }
+      return rig;
+    };
+
+    for (const r of worldRef.current.runners) {
+      ensureRig(r);
+    }
+
+    if (!studio.isSoftwareGl) {
+      studio.renderer.compile(scene, camera);
+    }
+
+    const onResize = () => {
+      const w = Math.max(320, container.clientWidth);
+      const h = Math.max(240, container.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      studio.renderer.setSize(w, h, false);
+    };
+    window.addEventListener('resize', onResize);
+
+    let lastFrame = performance.now();
+    let lastUiSync = 0;
+
+    const animate = () => {
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
+      lastFrame = now;
+
+      // Guest smooth interpolation
+      if (!isHost) {
+        const target = remoteTargetRef.current;
+        const cur = worldRef.current;
+        const lerp = Math.min(1, dt * 16);
+        const blended = target.runners.map((tr) => {
+          const cr = cur.runners.find((x) => x.id === tr.id);
+          if (!cr) return tr;
+          return {
+            ...tr,
+            laneX: cr.laneX + (tr.laneX - cr.laneX) * lerp,
+            z: cr.z + (tr.z - cr.z) * lerp,
+            y: cr.y + (tr.y - cr.y) * lerp,
+          };
+        });
+        worldRef.current = { ...target, runners: blended };
+      }
+
+      const world = worldRef.current;
+      const elapsedSec = world.elapsedMs / 1000;
+
+      // Update moving trains
+      for (const item of movingTrainMeshes) {
+        const ez = getEffectiveObstacleZ(item.obs, elapsedSec);
+        item.mesh.position.z = -(ez + item.obs.length / 2);
+      }
+
+      // Spin coins & hide coins collected by local player
+      const localRunner =
+        world.runners.find((r) => r.id === localPlayerId) || world.runners[0];
+      const collectedSet = new Set(localRunner?.collectedCoins ?? []);
+      coinMeshes.forEach((mesh, id) => {
+        mesh.visible = !collectedSet.has(id);
+        if (mesh.visible) {
+          mesh.rotation.y += dt * 3.2;
+        }
+      });
+
+      // Animate all 1-10 runner rigs on the 3 tracks!
+      const strideClock = now * 0.015;
+      for (const r of world.runners) {
+        const rig = ensureRig(r);
+        rig.root.position.set(r.laneX, r.y, -r.z);
+
+        const isRolling = r.rollTimer > 0;
+        const isDashing = r.dashTimer > 0;
+        const isRunning = world.phase === 'RACING' && !r.finished && r.y <= 0.15;
+
+        rig.hoverboard.visible = isDashing;
+        rig.bodyGroup.scale.y = isRolling ? 0.52 : 1.0;
+        rig.bodyGroup.position.y = isDashing ? 0.2 : 0;
+
+        if (isRunning && !isDashing) {
+          const swing = Math.sin(strideClock + r.slot) * 0.85;
+          rig.leftLeg.rotation.x = swing;
+          rig.rightLeg.rotation.x = -swing;
+          rig.leftArm.rotation.x = -swing * 0.85;
+          rig.rightArm.rotation.x = swing * 0.85;
+        } else if (isDashing) {
+          rig.leftLeg.rotation.x = 0.18;
+          rig.rightLeg.rotation.x = -0.18;
+          rig.leftArm.rotation.x = -0.5;
+          rig.rightArm.rotation.x = -0.5;
+        } else {
+          rig.leftLeg.rotation.x = 0.25;
+          rig.rightLeg.rotation.x = -0.25;
+          rig.leftArm.rotation.x = -0.6;
+          rig.rightArm.rotation.x = -0.6;
+        }
+
+        rig.shadow.position.y = Math.max(0.03, -r.y + 0.03);
+      }
+
+      // Smooth 3rd-person Subway Surfers chase camera behind local runner
+      if (localRunner) {
+        const desiredFov = localRunner.dashTimer > 0 ? 74 : 62;
+        if (Math.abs(camera.fov - desiredFov) > 0.15) {
+          camera.fov = THREE.MathUtils.damp(camera.fov, desiredFov, 7, dt);
+          camera.updateProjectionMatrix();
+        }
+        _camPos.set(localRunner.laneX * 0.65, localRunner.y + 5.6, -localRunner.z + 9.2);
+        camera.position.lerp(_camPos, Math.min(1, dt * 10));
+        _camTarget.set(localRunner.laneX * 0.5, localRunner.y + 1.8, -localRunner.z - 14);
+        camera.lookAt(_camTarget);
+      }
+
+      if (now - lastUiSync > 95) {
+        lastUiSync = now;
+        setSnapshot(world);
+      }
+
+      studio.renderer.render(scene, camera);
+      studio.scheduleNextFrame(animate);
+    };
+
+    studio.scheduleNextFrame(animate);
+
+    return () => {
+      window.removeEventListener('resize', onResize);
+      studio.dispose();
+    };
+  }, [isHost, localPlayerId, obstacles]);
+
+  const localRunner =
+    snapshot.runners.find((r) => r.id === localPlayerId) || snapshot.runners[0];
+
+  const handlePlayAgain = () => {
+    if (!isHost) return;
+    controller.startGame(Math.floor(Math.random() * 1_000_000));
+  };
+
+  const handleExit = () => {
+    if (isHost) controller.returnToLobby();
+    else onExitToLobby();
+  };
+
+  return (
+    <div className="relative h-[calc(100vh-76px)] min-h-[540px] w-full overflow-hidden rounded-2xl border border-white/10 bg-[#0B1120]">
+      {/* Dedicated WebGL Mount */}
+      <div
+        ref={mountRef}
+        onPointerDown={(e) => {
+          touchStartRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerUp={(e) => {
+          const start = touchStartRef.current;
+          touchStartRef.current = null;
+          if (!start) return;
+          const dx = e.clientX - start.x;
+          const dy = e.clientY - start.y;
+          if (Math.abs(dx) < 24 && Math.abs(dy) < 24) return;
+          if (Math.abs(dx) > Math.abs(dy)) {
+            dispatchAction(dx < 0 ? { left: true } : { right: true });
+          } else {
+            dispatchAction(dy < 0 ? { jump: true } : { roll: true });
+          }
+        }}
+        className="h-full w-full touch-none select-none"
+      />
+
+      {/* Minimal Top HUD Bar (Solid dark surface — no backdrop-filter over WebGL) */}
+      <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2">
+        <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/15 bg-[#0B1120]/90 px-3.5 py-2">
+          <button
+            type="button"
+            onClick={handleExit}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-amber-400 transition-colors whitespace-nowrap"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Lobby
+          </button>
+          <span className="text-slate-600">|</span>
+          <span className="font-display text-base font-bold text-white whitespace-nowrap">
+            Subway Dash 3D
+          </span>
+          <span className="text-xs text-slate-400 tabular-nums whitespace-nowrap">
+            {snapshot.runners.length} {snapshot.runners.length === 1 ? 'Player' : 'Players'}
+          </span>
+        </div>
+
+        <div className="pointer-events-auto flex items-center gap-4 rounded-xl border border-white/15 bg-[#0B1120]/90 px-4 py-2 text-xs">
+          <span className="font-mono font-bold text-amber-400 tabular-nums">
+            #{localRunner?.rank ?? 1}/{snapshot.runners.length}
+          </span>
+          <span className="font-mono text-white tabular-nums">
+            {Math.max(0, Math.round(localRunner?.z ?? 0))}m / {TRACK_FINISH_Z}m
+          </span>
+          <span className="font-mono text-amber-300 tabular-nums">
+            {localRunner?.coins ?? 0} Coins
+          </span>
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+            className="text-slate-300 hover:text-white"
+          >
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Countdown Overlay */}
+      {snapshot.phase === 'COUNTDOWN' && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-slate-950/35">
+          <div className="text-center">
+            <p className="text-xs font-semibold tracking-widest text-amber-400 uppercase">
+              3-Track Train Sprint
+            </p>
+            <p className="font-display text-8xl font-bold text-white tabular-nums">
+              {Math.max(1, Math.ceil(snapshot.countdownSec))}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Finished Podium Modal */}
+      {snapshot.phase === 'FINISHED' && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/85 p-4">
+          <div className="w-full max-w-md rounded-xl border border-white/15 bg-[#131C31] p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <Trophy className="h-5 w-5 text-amber-400" />
+                <h3 className="font-display text-2xl font-bold text-white">
+                  Finish Standings
+                </h3>
+              </div>
+              <span className="text-xs text-slate-400 tabular-nums">
+                {snapshot.runners.length} Racers
+              </span>
+            </div>
+
+            <div className="my-4 max-h-60 space-y-1.5 overflow-y-auto pr-1">
+              {[...snapshot.runners]
+                .sort((a, b) => a.rank - b.rank)
+                .map((r) => (
+                  <div
+                    key={r.id}
+                    className={`flex items-center justify-between rounded-lg px-3 py-2 text-xs ${
+                      r.id === localPlayerId
+                        ? 'bg-amber-500/20 border border-amber-500/40 text-white'
+                        : 'bg-[#0B1120] text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-5 font-mono font-bold text-amber-400">#{r.rank}</span>
+                      <span
+                        className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-950"
+                        style={{ backgroundColor: r.color }}
+                      >
+                        P{r.slot}
+                      </span>
+                      <span className="font-medium truncate max-w-[140px]">{r.name}</span>
+                    </div>
+                    <span className="font-mono text-slate-300 tabular-nums">
+                      {r.coins} coins ·{' '}
+                      {r.finishTimeMs !== null ? `${(r.finishTimeMs / 1000).toFixed(1)}s` : '—'}
+                    </span>
+                  </div>
+                ))}
+            </div>
+
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={handleExit}
+                className="rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+              >
+                Back to Lobby
+              </button>
+              {isHost && (
+                <button
+                  type="button"
+                  onClick={handlePlayAgain}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Play Again
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Unified Bottom Control Dock */}
+      <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-[min(680px,95%)] -translate-x-1/2">
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => setDockCollapsed((v) => !v)}
+            className="pointer-events-auto inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-[#0B1120]/90 px-3 py-1 text-[11px] font-medium text-slate-300 hover:text-white"
+          >
+            {dockCollapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            {dockCollapsed ? 'Show Controls' : 'Hide Controls'}
+          </button>
+        </div>
+
+        {!dockCollapsed && (
+          <div className="pointer-events-auto rounded-xl border border-white/15 bg-[#0B1120]/92 p-3">
+            <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
+              <span>WASD / Arrows / Swipe · 3 Tracks</span>
+              <span className="font-mono text-amber-400 tabular-nums">
+                Hoverboard {Math.round(localRunner?.energy ?? 0)}%
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-2">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  dispatchAction({ left: true });
+                }}
+                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#1E293B] text-xs font-semibold text-white active:scale-95"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Left
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  dispatchAction({ jump: true });
+                }}
+                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#1E293B] text-xs font-semibold text-white active:scale-95"
+              >
+                <ArrowUp className="h-4 w-4 text-sky-400" />
+                Jump
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  dispatchAction({ roll: true });
+                }}
+                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#1E293B] text-xs font-semibold text-white active:scale-95"
+              >
+                <ArrowDown className="h-4 w-4 text-emerald-400" />
+                Roll
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  dispatchAction({ right: true });
+                }}
+                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#1E293B] text-xs font-semibold text-white active:scale-95"
+              >
+                Right
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  dispatchAction({ dash: true });
+                }}
+                className={`flex min-h-[44px] items-center justify-center gap-1 rounded-lg text-xs font-semibold active:scale-95 ${
+                  (localRunner?.energy ?? 0) >= 45
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'border border-white/10 bg-white/5 text-slate-400'
+                }`}
+              >
+                <Zap className="h-4 w-4" />
+                Boost
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

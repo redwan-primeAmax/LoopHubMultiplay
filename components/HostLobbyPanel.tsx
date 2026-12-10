@@ -5,18 +5,19 @@ import {
   Bot,
   Camera,
   ExternalLink,
+  LogOut,
   Play,
   QrCode,
   Trash2,
   UserPlus,
   Wifi,
-  LogOut,
 } from 'lucide-react';
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { MAX_PLAYERS, RoomState } from '@/lib/p2p/types';
 import { inspectSdpCandidates } from '@/lib/p2p/sdpCodec';
 import { GAME_REGISTRY, getGameById } from '@/games/registry';
 import { QrCodeDisplay, QrScannerModal } from './QrPairWidgets';
+import { GameSquircleIcon } from './GameRoomGate';
 
 interface HostLobbyPanelProps {
   controller: LocalMultiplayerController;
@@ -77,7 +78,7 @@ export default function HostLobbyPanel({
     setPairingBusy(true);
     try {
       const added = await controller.acceptWebRtcAnswer(inviteState.inviteId, token);
-      setPairSuccess(`Connected ${added.name} (P${added.slot}) over WiFi / Hotspot P2P.`);
+      setPairSuccess(`Connected ${added.name} (P${added.slot}) over WiFi / Hotspot.`);
       setInviteState(null);
       setAnswerInput('');
     } catch (err) {
@@ -88,33 +89,34 @@ export default function HostLobbyPanel({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6">
       {/* Room Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#131C31] p-5">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span>{isHost ? 'Hosting Room' : 'Joined Room'}</span>
-            <span aria-hidden="true">·</span>
-            <span>Game: {selectedGame.title}</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">
-              {room.players.length}/{MAX_PLAYERS} Players
-            </span>
-          </div>
-          <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#131C31] p-5">
+        <div className="flex items-center gap-4">
+          <GameSquircleIcon game={selectedGame} size="md" />
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+              <span>{isHost ? 'Hosting' : 'Joined'}</span>
+              <span aria-hidden="true">·</span>
+              <span>{selectedGame.title}</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {room.players.length}/{MAX_PLAYERS} Players
+              </span>
+            </div>
             <h2 className="font-display text-3xl font-bold tracking-wide text-white">
               Room <span className="font-mono text-amber-400 tabular-nums">{room.roomCode}</span>
             </h2>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {isHost && (
             <a
-              href={`/?room=${room.roomCode}`}
+              href={`/?game=${room.gameId}&room=${room.roomCode}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               Open 2nd Tab
@@ -123,10 +125,10 @@ export default function HostLobbyPanel({
           <button
             type="button"
             onClick={onLeaveRoom}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-rose-500/15 hover:text-rose-200 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-rose-500/15 hover:text-rose-200 transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Leave Room
+            Leave
           </button>
           {isHost && (
             <button
@@ -141,21 +143,21 @@ export default function HostLobbyPanel({
         </div>
       </div>
 
-      {/* Main 2-Column Lobby Grid */}
+      {/* Main 2-Column Lobby */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: 10-Player Roster & Bot Controls */}
-        <div className="space-y-4 rounded-xl border border-white/10 bg-[#131C31] p-5 lg:col-span-7">
+        {/* Left: Player Slots (Zero default bots; optional Add Bot) */}
+        <div className="space-y-4 rounded-2xl border border-white/10 bg-[#131C31] p-5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
             <div>
               <h3 className="text-base font-semibold text-white">
-                Player Lineup (1–10 Slots)
+                Players ({room.players.length}/{MAX_PLAYERS})
               </h3>
               <p className="text-xs text-slate-400">
-                Each racer gets an assigned track lane and jersey color.
+                Play solo or wait for friends to join on WiFi / Hotspot.
               </p>
             </div>
             {isHost && (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => controller.addBot()}
@@ -163,21 +165,13 @@ export default function HostLobbyPanel({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Bot className="h-3.5 w-3.5" />
-                  Add Bot
-                </button>
-                <button
-                  type="button"
-                  onClick={() => controller.fillWithBots(MAX_PLAYERS)}
-                  disabled={room.players.length >= MAX_PLAYERS}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
-                >
-                  Fill to 10
+                  + Add Bot
                 </button>
                 {room.players.some((p) => p.kind === 'bot') && (
                   <button
                     type="button"
                     onClick={() => controller.clearBots()}
-                    className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-rose-300 transition-colors whitespace-nowrap shrink-0"
+                    className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-400 hover:text-rose-300 transition-colors whitespace-nowrap shrink-0"
                   >
                     Clear Bots
                   </button>
@@ -187,22 +181,7 @@ export default function HostLobbyPanel({
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {Array.from({ length: MAX_PLAYERS }, (_, i) => {
-              const slotNum = i + 1;
-              const player = room.players.find((p) => p.slot === slotNum);
-
-              if (!player) {
-                return (
-                  <div
-                    key={slotNum}
-                    className="flex items-center justify-between rounded-lg border border-dashed border-white/10 bg-[#0B1120]/40 px-3 py-2.5 text-xs text-slate-500"
-                  >
-                    <span className="font-mono">P{slotNum} · Open Slot</span>
-                    <span>Waiting</span>
-                  </div>
-                );
-              }
-
+            {room.players.map((player) => {
               const isMe = player.id === localPlayerId;
               const kindLabel =
                 player.kind === 'host'
@@ -216,7 +195,7 @@ export default function HostLobbyPanel({
               return (
                 <div
                   key={player.id}
-                  className={`flex items-center justify-between rounded-lg border px-3 py-2.5 ${
+                  className={`flex items-center justify-between rounded-xl border px-3 py-2.5 ${
                     isMe
                       ? 'border-amber-500/40 bg-amber-500/10'
                       : 'border-white/10 bg-[#0B1120]/80'
@@ -256,12 +235,21 @@ export default function HostLobbyPanel({
                 </div>
               );
             })}
+
+            {room.players.length < MAX_PLAYERS && (
+              <div className="flex items-center justify-between rounded-xl border border-dashed border-white/10 bg-[#0B1120]/40 px-3 py-2.5 text-xs text-slate-500">
+                <span>
+                  +{MAX_PLAYERS - room.players.length} open{' '}
+                  {MAX_PLAYERS - room.players.length === 1 ? 'slot' : 'slots'}
+                </span>
+                <span>Ready to join</span>
+              </div>
+            )}
           </div>
 
-          {/* Game Switcher inside Room */}
           {isHost && (
             <div className="border-t border-white/10 pt-3">
-              <p className="mb-2 text-xs font-medium text-slate-400">Active Game</p>
+              <p className="mb-2 text-xs font-medium text-slate-400">Switch Game</p>
               <div className="flex flex-wrap gap-2">
                 {playableGames.map((g) => (
                   <button
@@ -283,18 +271,18 @@ export default function HostLobbyPanel({
         </div>
 
         {/* Right: WiFi / Hotspot Cross-Device Pairing */}
-        <div className="space-y-4 rounded-xl border border-white/10 bg-[#131C31] p-5 lg:col-span-5">
+        <div className="space-y-4 rounded-2xl border border-white/10 bg-[#131C31] p-5 lg:col-span-5">
           <div className="border-b border-white/10 pb-3">
             <div className="flex items-center gap-2">
               <Wifi className="h-4 w-4 text-amber-400" />
               <h3 className="text-base font-semibold text-white">
-                WiFi & Hotspot Device Pairing
+                Invite Friends (WiFi / Hotspot)
               </h3>
             </div>
             <p className="mt-1 text-xs text-slate-400">
               {isHost
-                ? 'Connect phones or laptops on the same WiFi or mobile hotspot with zero server.'
-                : 'Connected to Host. Wait for Host to start the game.'}
+                ? 'Pair phones or laptops directly over the same WiFi or mobile hotspot.'
+                : `Connected to ${room.hostName}. Game starts when the Host clicks Start.`}
             </p>
           </div>
 
@@ -314,12 +302,10 @@ export default function HostLobbyPanel({
               {!inviteState ? (
                 <div className="space-y-3">
                   <div className="rounded-lg border border-white/10 bg-[#0B1120] p-3.5 text-xs leading-relaxed text-slate-300">
-                    <p className="font-semibold text-white">How to pair another phone / laptop:</p>
-                    <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-slate-400">
-                      <li>Connect both devices to the same WiFi or turn on your phone Hotspot.</li>
-                      <li>Generate an Invite QR below and scan it from the joining device.</li>
-                      <li>Scan or paste their short Answer code back here to link directly.</li>
-                    </ol>
+                    <p className="font-semibold text-white">Room Code (Same Device): <span className="font-mono text-amber-400">{room.roomCode}</span></p>
+                    <p className="mt-1.5 text-slate-400">
+                      For another phone/laptop on your WiFi or Hotspot, generate an Invite QR below, let them scan it, then scan or paste their Answer code back.
+                    </p>
                   </div>
 
                   <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
@@ -329,7 +315,7 @@ export default function HostLobbyPanel({
                       onChange={(e) => setUsePublicStun(e.target.checked)}
                       className="rounded border-white/20 bg-[#0B1120] text-amber-500"
                     />
-                    Include STUN fallback (helpful on strict WiFi routers if internet is active)
+                    Include STUN fallback (for strict WiFi routers)
                   </label>
 
                   <button
@@ -339,28 +325,25 @@ export default function HostLobbyPanel({
                     className="flex w-full items-center justify-center gap-2 rounded-lg bg-white/10 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-40 transition-colors"
                   >
                     <UserPlus className="h-4 w-4 text-amber-400" />
-                    {pairingBusy ? 'Preparing Local Offer...' : 'Generate WiFi / Hotspot Invite QR'}
+                    {pairingBusy ? 'Preparing Offer...' : 'Generate WiFi / Hotspot QR'}
                   </button>
                 </div>
               ) : (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-amber-400">
-                      Step 1 · Guest scans or copies Invite
+                      Step 1 · Guest scans Invite QR
                     </span>
                     <span className="font-mono text-slate-400 tabular-nums">
-                      {inviteState.hostCandidates} local candidates
+                      {inviteState.hostCandidates} ICE
                     </span>
                   </div>
 
-                  <QrCodeDisplay
-                    value={inviteState.offerToken}
-                    label="Host Offer Token"
-                  />
+                  <QrCodeDisplay value={inviteState.offerToken} label="Host Offer Token" />
 
                   <div className="space-y-2 border-t border-white/10 pt-3">
                     <p className="text-xs font-medium text-white">
-                      Step 2 · Paste or scan Guest&apos;s Answer Code
+                      Step 2 · Scan or paste Guest Answer
                     </p>
                     <div className="flex gap-2">
                       <input
@@ -373,7 +356,7 @@ export default function HostLobbyPanel({
                       <button
                         type="button"
                         onClick={() => setScannerOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
                       >
                         <Camera className="h-3.5 w-3.5" />
                         Scan
@@ -383,7 +366,7 @@ export default function HostLobbyPanel({
                       <button
                         type="button"
                         onClick={() => setInviteState(null)}
-                        className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-400 hover:text-white transition-colors"
+                        className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-400 hover:text-white"
                       >
                         Cancel
                       </button>
@@ -391,7 +374,7 @@ export default function HostLobbyPanel({
                         type="button"
                         onClick={() => handleAcceptAnswer(answerInput)}
                         disabled={!answerInput.trim() || pairingBusy}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 whitespace-nowrap shrink-0"
                       >
                         <QrCode className="h-3.5 w-3.5" />
                         {pairingBusy ? 'Linking...' : 'Connect Guest'}
@@ -408,7 +391,7 @@ export default function HostLobbyPanel({
                   Link Active · {selectedGame.title}
                 </p>
                 <p className="mt-1 text-emerald-100/80">
-                  You are synced directly with {room.hostName}. The race begins automatically when the Host starts.
+                  Waiting for {room.hostName} to start the match.
                 </p>
               </div>
               <div className="rounded-lg border border-white/10 bg-[#0B1120] p-3.5 text-slate-400">

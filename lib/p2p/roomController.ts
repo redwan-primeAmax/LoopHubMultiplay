@@ -644,7 +644,7 @@ export class LocalMultiplayerController {
       answerToken: session.answerToken,
       roomCode: session.offerMeta.r || 'WIFI',
       hostName: session.offerMeta.h || 'Host',
-      gameId: session.offerMeta.g || 'turbo-dash',
+      gameId: session.offerMeta.g || 'subway-dash',
       waitForConnection,
     };
   }
