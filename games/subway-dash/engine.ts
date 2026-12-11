@@ -174,7 +174,7 @@ export function createInitialSubwayWorld(
 
   return {
     phase: 'COUNTDOWN',
-    countdownSec: 3.0,
+    countdownSec: 1.5,
     elapsedMs: 0,
     seed,
     runners,
@@ -244,6 +244,7 @@ export function stepSubwayWorld(
   next: SubwayWorldSnapshot;
   events: Array<{ type: 'countdown' | 'go' | 'coin' | 'hit' | 'finish'; playerId?: string }>;
 } {
+  const countdownDt = Math.min(0.5, Math.max(0.001, dtSec));
   const dt = Math.min(0.05, Math.max(0.001, dtSec));
   const events: Array<{ type: 'countdown' | 'go' | 'coin' | 'hit' | 'finish'; playerId?: string }> = [];
 
@@ -252,19 +253,30 @@ export function stepSubwayWorld(
   }
 
   if (world.phase === 'COUNTDOWN') {
-    const prevInt = Math.ceil(world.countdownSec);
-    const nextCd = world.countdownSec - dt;
-    const nextInt = Math.ceil(nextCd);
+    const prevInt = Math.ceil(world.countdownSec * 2);
+    const nextCd = world.countdownSec - countdownDt;
+    const nextInt = Math.ceil(nextCd * 2);
     if (nextInt < prevInt && nextInt >= 1) events.push({ type: 'countdown' });
+
+    // Allow players to switch lanes immediately during countdown so controls feel responsive!
+    const updatedCountdownRunners = world.runners.map((orig) => {
+      const r = { ...orig };
+      const act = pendingInputs.get(r.id);
+      if (act?.left && r.lane > -1) r.lane = (r.lane - 1) as TrackLane;
+      else if (act?.right && r.lane < 1) r.lane = (r.lane + 1) as TrackLane;
+      r.laneX += (r.lane * LANE_SPACING - r.laneX) * Math.min(1, dt * 16);
+      return r;
+    });
+
     if (nextCd <= 0) {
       events.push({ type: 'go' });
       return {
-        next: { ...world, phase: 'RACING', countdownSec: 0 },
+        next: { ...world, phase: 'RACING', countdownSec: 0, runners: updatedCountdownRunners },
         events,
       };
     }
     return {
-      next: { ...world, countdownSec: nextCd },
+      next: { ...world, countdownSec: nextCd, runners: updatedCountdownRunners },
       events,
     };
   }
@@ -304,8 +316,9 @@ export function stepSubwayWorld(
     const targetX = r.lane * LANE_SPACING;
     r.laneX += (targetX - r.laneX) * Math.min(1, dt * 16);
 
-    // Jump & Roll controls
-    if (action.jump && r.vy === 0) {
+    // Jump & Roll controls (allow jumping from ground or train roof/ramp cleanly)
+    const isNearSurface = r.y <= 0.2 || Math.abs(r.y - TRAIN_ROOF_Y) <= 0.35 || Math.abs(r.vy) < 0.25;
+    if (action.jump && isNearSurface) {
       r.vy = jumpVel;
       r.rollTimer = 0;
     }

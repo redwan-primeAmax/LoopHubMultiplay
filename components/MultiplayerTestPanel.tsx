@@ -154,6 +154,7 @@ export default function MultiplayerTestPanel() {
       if (ow.players[0].vehicleId !== ow.vehicles[0].id) {
         throw new Error('Open World player failed to enter car');
       }
+      const startCarX = ow.vehicles[0].x;
       const startCarZ = ow.vehicles[0].z;
       for (let s = 0; s < 15; s++) {
         ow = stepOpenWorld(
@@ -163,7 +164,7 @@ export default function MultiplayerTestPanel() {
           0.033
         ).next;
       }
-      if (Math.hypot(ow.vehicles[0].x - 13, ow.vehicles[0].z - startCarZ) < 1) {
+      if (Math.hypot(ow.vehicles[0].x - startCarX, ow.vehicles[0].z - startCarZ) < 1) {
         throw new Error('Open World vehicle did not move');
       }
 
@@ -171,7 +172,7 @@ export default function MultiplayerTestPanel() {
       let br = createInitialBumperWorld(players);
       br = { ...br, phase: 'PLAYING', countdownSec: 0 };
       for (let s = 0; s < 25; s++) {
-        br = stepBumperWorld(br, new Map([['p_1', { forward: 1, turn: 0.2, ram: s === 2 }]]), 0.033).next;
+        br = stepBumperWorld(br, new Map([['p_1', { moveX: 0.3, moveZ: -1, ram: s === 2 }]]), 0.033).next;
       }
       if (br.karts.length !== 10 || br.arenaRadius >= 24) {
         throw new Error('Bumper Ring 3D shrinking arena check failed');

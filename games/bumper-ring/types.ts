@@ -4,8 +4,8 @@ export const INITIAL_ARENA_RADIUS = 24;
 export const MIN_ARENA_RADIUS = 7.5;
 
 export interface BumperInput {
-  forward: number; // -1..+1
-  turn: number; // -1..+1
+  moveX: number; // -1 (Left/-X) .. +1 (Right/+X)
+  moveZ: number; // -1 (Up/-Z) .. +1 (Down/+Z)
   ram?: boolean;
 }
 

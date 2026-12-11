@@ -3,10 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  ArrowDown,
   ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   ChevronDown,
   ChevronUp,
   RotateCcw,
@@ -18,6 +15,7 @@ import {
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
 import { soundFx } from '@/lib/audio/soundFx';
+import { GameActionButton, JoystickVector, VirtualJoystick } from '@/components/VirtualGamepad';
 import { createBumperKart, createStudioRenderer } from '@/lib/three/sceneKit';
 import { createInitialBumperWorld, stepBumperWorld } from './engine';
 import { BumperInput, BumperKartState, BumperWorldSnapshot, INITIAL_ARENA_RADIUS } from './types';
@@ -50,6 +48,7 @@ export default function BumperRing3D({
   const worldRef = useRef<BumperWorldSnapshot>(createInitialBumperWorld(room.players));
   const remoteTargetRef = useRef<BumperWorldSnapshot>(createInitialBumperWorld(room.players));
   const inputsRef = useRef<Map<string, BumperInput>>(new Map());
+  const joystickRef = useRef<JoystickVector>({ x: 0, y: 0 });
   const localInputRef = useRef({
     up: false,
     down: false,
@@ -68,28 +67,75 @@ export default function BumperRing3D({
     soundFx.playDash();
   }, []);
 
+  // Release button focus on mount so Space/Arrows always control the kart
   useEffect(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, []);
+
+  // Capture-phase keyboard listeners + blur safety reset
+  useEffect(() => {
+    const clearKeys = () => {
+      localInputRef.current.up = false;
+      localInputRef.current.down = false;
+      localInputRef.current.left = false;
+      localInputRef.current.right = false;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'KeyW' || e.code === 'ArrowUp') localInputRef.current.up = true;
-      if (e.code === 'KeyS' || e.code === 'ArrowDown') localInputRef.current.down = true;
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') localInputRef.current.left = true;
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') localInputRef.current.right = true;
-      if ((e.code === 'Space' || e.code === 'ShiftLeft') && !e.repeat) {
+      const tag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const key = e.key.toLowerCase();
+
+      if (e.code === 'KeyW' || e.code === 'ArrowUp' || key === 'w' || key === 'arrowup') {
         e.preventDefault();
-        triggerRam();
+        localInputRef.current.up = true;
+      } else if (e.code === 'KeyS' || e.code === 'ArrowDown' || key === 's' || key === 'arrowdown') {
+        e.preventDefault();
+        localInputRef.current.down = true;
+      } else if (e.code === 'KeyA' || e.code === 'ArrowLeft' || key === 'a' || key === 'arrowleft') {
+        e.preventDefault();
+        localInputRef.current.left = true;
+      } else if (e.code === 'KeyD' || e.code === 'ArrowRight' || key === 'd' || key === 'arrowright') {
+        e.preventDefault();
+        localInputRef.current.right = true;
+      } else if (
+        e.code === 'Space' ||
+        e.code === 'ShiftLeft' ||
+        e.code === 'ShiftRight' ||
+        key === ' '
+      ) {
+        e.preventDefault();
+        if (!e.repeat) {
+          triggerRam();
+        }
       }
     };
+
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'KeyW' || e.code === 'ArrowUp') localInputRef.current.up = false;
-      if (e.code === 'KeyS' || e.code === 'ArrowDown') localInputRef.current.down = false;
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') localInputRef.current.left = false;
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') localInputRef.current.right = false;
+      const key = e.key.toLowerCase();
+      if (e.code === 'KeyW' || e.code === 'ArrowUp' || key === 'w' || key === 'arrowup') {
+        localInputRef.current.up = false;
+      }
+      if (e.code === 'KeyS' || e.code === 'ArrowDown' || key === 's' || key === 'arrowdown') {
+        localInputRef.current.down = false;
+      }
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft' || key === 'a' || key === 'arrowleft') {
+        localInputRef.current.left = false;
+      }
+      if (e.code === 'KeyD' || e.code === 'ArrowRight' || key === 'd' || key === 'arrowright') {
+        localInputRef.current.right = false;
+      }
     };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', clearKeys);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', clearKeys);
     };
   }, [triggerRam]);
 
@@ -100,8 +146,8 @@ export default function BumperRing3D({
         const inc = payload as BumperInput;
         const prev = inputsRef.current.get(playerId);
         inputsRef.current.set(playerId, {
-          forward: inc.forward,
-          turn: inc.turn,
+          moveX: inc.moveX,
+          moveZ: inc.moveZ,
           ram: Boolean(prev?.ram || inc.ram),
         });
       },
@@ -121,9 +167,12 @@ export default function BumperRing3D({
   useEffect(() => {
     const timer = window.setInterval(() => {
       const li = localInputRef.current;
+      const joy = joystickRef.current;
+      const keyX = (li.right ? 1 : 0) - (li.left ? 1 : 0);
+      const keyZ = (li.down ? 1 : 0) - (li.up ? 1 : 0);
       const payload: BumperInput = {
-        forward: (li.up ? 1 : 0) - (li.down ? 1 : 0),
-        turn: (li.right ? 1 : 0) - (li.left ? 1 : 0),
+        moveX: Math.max(-1, Math.min(1, keyX + joy.x)),
+        moveZ: Math.max(-1, Math.min(1, keyZ - joy.y)),
         ram: li.ramQueued,
       };
       li.ramQueued = false;
@@ -139,7 +188,7 @@ export default function BumperRing3D({
 
     const timer = window.setInterval(() => {
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.005, (now - lastTime) / 1000));
+      const dt = Math.min(0.5, Math.max(0.005, (now - lastTime) / 1000));
       lastTime = now;
 
       const { next, bumpOccurred, knockoutOccurred } = stepBumperWorld(
@@ -254,6 +303,9 @@ export default function BumperRing3D({
     };
     worldRef.current.karts.forEach(ensureKart);
 
+    camera.position.set(0, 24, 28);
+    camera.lookAt(0, 0, 0);
+
     if (!studio.isSoftwareGl) {
       studio.renderer.compile(scene, camera);
     }
@@ -346,10 +398,6 @@ export default function BumperRing3D({
     else onExitToLobby();
   };
 
-  const holdKey = (key: 'up' | 'down' | 'left' | 'right', val: boolean) => {
-    localInputRef.current[key] = val;
-  };
-
   return (
     <div className="relative h-[calc(100vh-76px)] min-h-[540px] w-full overflow-hidden rounded-2xl border border-white/10 bg-[#0B1120]">
       <div ref={mountRef} className="h-full w-full touch-none select-none" />
@@ -359,6 +407,7 @@ export default function BumperRing3D({
         <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/15 bg-[#0B1120]/90 px-3.5 py-2">
           <button
             type="button"
+            tabIndex={-1}
             onClick={handleExit}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-amber-400"
           >
@@ -378,6 +427,7 @@ export default function BumperRing3D({
           </span>
           <button
             type="button"
+            tabIndex={-1}
             onClick={toggleMute}
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
             className="text-slate-300 hover:text-white"
@@ -394,7 +444,7 @@ export default function BumperRing3D({
               Knock Rivals Off The Ring
             </p>
             <p className="font-display text-8xl font-bold text-white tabular-nums">
-              {Math.max(1, Math.ceil(snapshot.countdownSec))}
+              {Math.max(1, Math.ceil(snapshot.countdownSec * 2))}
             </p>
           </div>
         </div>
@@ -456,13 +506,14 @@ export default function BumperRing3D({
         </div>
       )}
 
-      {/* Collapsible Bottom Control Dock */}
-      <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-[min(640px,95%)] -translate-x-1/2">
-        <div className="flex justify-center">
+      {/* Ergonomic Multi-Touch Virtual Gamepad & Collapsible Controls */}
+      <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10">
+        <div className="mb-1 flex justify-center">
           <button
             type="button"
+            tabIndex={-1}
             onClick={() => setDockCollapsed((v) => !v)}
-            className="pointer-events-auto inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-[#0B1120]/90 px-3 py-1 text-[11px] font-medium text-slate-300 hover:text-white"
+            className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#0B1120]/90 px-3 py-1 text-[11px] font-medium text-slate-300 hover:text-white"
           >
             {dockCollapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             {dockCollapsed ? 'Show Controls' : 'Hide Controls'}
@@ -470,69 +521,35 @@ export default function BumperRing3D({
         </div>
 
         {!dockCollapsed && (
-          <div className="pointer-events-auto rounded-xl border border-white/15 bg-[#0B1120]/92 p-3">
-            <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
-              <span>WASD / Arrows Steer · Space Turbo Ram</span>
+          <div className="mx-auto flex max-w-4xl items-end justify-between gap-3">
+            {/* Left 360° Steer Thumbstick */}
+            <div className="pointer-events-auto rounded-2xl border border-white/15 bg-[#0B1120]/85 p-2.5">
+              <VirtualJoystick
+                label="Steer"
+                onChange={(vec) => {
+                  joystickRef.current = vec;
+                }}
+              />
+            </div>
+
+            {/* Center Status & Keyboard Hint */}
+            <div className="hidden md:flex flex-col items-center gap-1 rounded-xl border border-white/15 bg-[#0B1120]/90 px-4 py-2 text-[11px] text-slate-300">
+              <span>WASD / Arrows Move Anywhere · Space Turbo Ram</span>
               <span className="font-mono text-amber-400 tabular-nums">
                 {me && me.ramCooldown > 0 ? `Ram CD ${me.ramCooldown.toFixed(1)}s` : 'Ram READY'}
               </span>
             </div>
-            <div className="grid grid-cols-5 gap-2">
-              <button
-                type="button"
-                onPointerDown={() => holdKey('left', true)}
-                onPointerUp={() => holdKey('left', false)}
-                onPointerLeave={() => holdKey('left', false)}
-                className="flex min-h-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#1E293B] text-white"
-                aria-label="Steer Left"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => holdKey('up', true)}
-                onPointerUp={() => holdKey('up', false)}
-                onPointerLeave={() => holdKey('up', false)}
-                className="flex min-h-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#1E293B] text-white"
-                aria-label="Accelerate"
-              >
-                <ArrowUp className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => holdKey('down', true)}
-                onPointerUp={() => holdKey('down', false)}
-                onPointerLeave={() => holdKey('down', false)}
-                className="flex min-h-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#1E293B] text-white"
-                aria-label="Reverse"
-              >
-                <ArrowDown className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => holdKey('right', true)}
-                onPointerUp={() => holdKey('right', false)}
-                onPointerLeave={() => holdKey('right', false)}
-                className="flex min-h-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#1E293B] text-white"
-                aria-label="Steer Right"
-              >
-                <ArrowRight className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  triggerRam();
-                }}
-                className={`flex min-h-[44px] items-center justify-center gap-1 rounded-lg text-xs font-semibold ${
-                  me && me.ramCooldown <= 0
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'border border-white/10 bg-white/5 text-slate-400'
-                }`}
-              >
-                <Zap className="h-4 w-4" />
-                Ram
-              </button>
+
+            {/* Right Turbo Ram Button */}
+            <div className="pointer-events-auto rounded-2xl border border-white/15 bg-[#0B1120]/85 p-2.5">
+              <GameActionButton
+                label="Turbo Ram"
+                sublabel={me && me.ramCooldown > 0 ? `${me.ramCooldown.toFixed(1)}s` : 'Space'}
+                variant={me && me.ramCooldown <= 0 ? 'primary' : 'default'}
+                icon={<Zap className="h-4 w-4" />}
+                onPress={triggerRam}
+                className="min-h-[64px] min-w-[110px]"
+              />
             </div>
           </div>
         )}

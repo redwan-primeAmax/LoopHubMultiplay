@@ -10,24 +10,48 @@ import {
 
 export function createInitialBumperWorld(players: PlayerInfo[]): BumperWorldSnapshot {
   const sorted = [...players].sort((a, b) => a.slot - b.slot);
-  const spawnR = Math.min(14, 7 + sorted.length * 0.7);
+  const spawnR = sorted.length === 1 ? 5 : Math.min(14, 7 + sorted.length * 0.7);
 
   const karts: BumperKartState[] = sorted.map((p, i) => {
+    if (sorted.length === 1) {
+      return {
+        id: p.id,
+        slot: p.slot,
+        name: p.name,
+        color: p.color,
+        kind: p.kind,
+        x: 0,
+        y: 0,
+        z: spawnR,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rotY: 0,
+        ramTimer: 0,
+        ramCooldown: 0,
+        eliminated: false,
+        eliminatedAtMs: null,
+        knockouts: 0,
+        lastHitBy: null,
+      };
+    }
     const angle = (i / Math.max(1, sorted.length)) * Math.PI * 2;
+    const sx = Math.cos(angle) * spawnR;
+    const sz = Math.sin(angle) * spawnR;
     return {
       id: p.id,
       slot: p.slot,
       name: p.name,
       color: p.color,
       kind: p.kind,
-      x: Math.cos(angle) * spawnR,
+      x: sx,
       y: 0,
-      z: Math.sin(angle) * spawnR,
+      z: sz,
       vx: 0,
       vy: 0,
       vz: 0,
       // Face inward toward arena center
-      rotY: Math.atan2(Math.cos(angle), Math.sin(angle)),
+      rotY: Math.atan2(sx, sz),
       ramTimer: 0,
       ramCooldown: 0,
       eliminated: false,
@@ -39,7 +63,7 @@ export function createInitialBumperWorld(players: PlayerInfo[]): BumperWorldSnap
 
   return {
     phase: 'COUNTDOWN',
-    countdownSec: 3.0,
+    countdownSec: 1.5,
     elapsedMs: 0,
     arenaRadius: INITIAL_ARENA_RADIUS,
     winnerId: null,
@@ -55,10 +79,10 @@ function computeBotBumperInput(
   const distFromCenter = Math.hypot(bot.x, bot.z);
   let targetX = 0;
   let targetZ = 0;
+  let bestDist = Infinity;
 
-  if (distFromCenter < arenaRadius * 0.65) {
+  if (distFromCenter < arenaRadius * 0.68) {
     // Hunt closest rival
-    let bestDist = Infinity;
     for (const other of allKarts) {
       if (other.id === bot.id || other.eliminated) continue;
       const d = Math.hypot(other.x - bot.x, other.z - bot.z);
@@ -70,14 +94,13 @@ function computeBotBumperInput(
     }
   }
 
-  const desiredAngle = Math.atan2(bot.x - targetX, bot.z - targetZ);
-  let diff = desiredAngle - bot.rotY;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-
-  const turn = Math.abs(diff) < 0.12 ? 0 : diff > 0 ? -1 : 1;
-  const ram = Math.abs(diff) < 0.35 && bot.ramCooldown <= 0 && distFromCenter < arenaRadius * 0.72;
-  return { forward: 1, turn, ram };
+  const dx = targetX - bot.x;
+  const dz = targetZ - bot.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  const moveX = dx / dist;
+  const moveZ = dz / dist;
+  const ram = bestDist < 10 && bot.ramCooldown <= 0 && distFromCenter < arenaRadius * 0.7;
+  return { moveX, moveZ, ram };
 }
 
 export function stepBumperWorld(
@@ -85,6 +108,7 @@ export function stepBumperWorld(
   inputs: Map<string, BumperInput>,
   dtSec: number
 ): { next: BumperWorldSnapshot; bumpOccurred: boolean; knockoutOccurred: boolean } {
+  const countdownDt = Math.min(0.5, Math.max(0.001, dtSec));
   const dt = Math.min(0.05, Math.max(0.001, dtSec));
   let bumpOccurred = false;
   let knockoutOccurred = false;
@@ -94,7 +118,7 @@ export function stepBumperWorld(
   }
 
   if (world.phase === 'COUNTDOWN') {
-    const nextCd = world.countdownSec - dt;
+    const nextCd = world.countdownSec - countdownDt;
     if (nextCd <= 0) {
       return {
         next: { ...world, phase: 'PLAYING', countdownSec: 0 },
@@ -106,7 +130,7 @@ export function stepBumperWorld(
   }
 
   const nextElapsed = world.elapsedMs + dt * 1000;
-  // Shrink arena steadily over 45 seconds
+  // Shrink arena steadily over 48 seconds
   const shrinkRate = (INITIAL_ARENA_RADIUS - MIN_ARENA_RADIUS) / 48;
   const arenaRadius = Math.max(
     MIN_ARENA_RADIUS,
@@ -128,28 +152,43 @@ export function stepBumperWorld(
     const inp: BumperInput =
       k.kind === 'bot'
         ? computeBotBumperInput(k, karts, arenaRadius)
-        : inputs.get(k.id) || { forward: 0, turn: 0 };
+        : inputs.get(k.id) || { moveX: 0, moveZ: 0 };
 
     k.ramTimer = Math.max(0, k.ramTimer - dt);
     k.ramCooldown = Math.max(0, k.ramCooldown - dt);
 
-    k.rotY -= inp.turn * 3.1 * dt;
+    const mag = Math.hypot(inp.moveX, inp.moveZ);
+    let dirX = 0;
+    let dirZ = 0;
+    if (mag > 0.08) {
+      const clampedMag = Math.min(1, mag);
+      dirX = (inp.moveX / mag) * clampedMag;
+      dirZ = (inp.moveZ / mag) * clampedMag;
+      // Rotate kart nose smoothly toward desired travel vector (-sin(rotY), -cos(rotY))
+      const targetRotY = Math.atan2(-dirX, -dirZ);
+      let diff = targetRotY - k.rotY;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      k.rotY += diff * Math.min(1, dt * 12);
+    }
 
     if (inp.ram && k.ramCooldown <= 0) {
       k.ramTimer = 0.45;
-      k.ramCooldown = 2.4;
-      k.vx -= Math.sin(k.rotY) * 24;
-      k.vz -= Math.cos(k.rotY) * 24;
+      k.ramCooldown = 2.2;
+      const burstX = mag > 0.08 ? inp.moveX / mag : -Math.sin(k.rotY);
+      const burstZ = mag > 0.08 ? inp.moveZ / mag : -Math.cos(k.rotY);
+      k.vx += burstX * 26;
+      k.vz += burstZ * 26;
     }
 
-    const thrust = k.ramTimer > 0 ? 34 : 24;
-    if (inp.forward !== 0) {
-      k.vx -= Math.sin(k.rotY) * inp.forward * thrust * dt;
-      k.vz -= Math.cos(k.rotY) * inp.forward * thrust * dt;
+    const thrust = k.ramTimer > 0 ? 40 : 30;
+    if (mag > 0.08) {
+      k.vx += dirX * thrust * dt;
+      k.vz += dirZ * thrust * dt;
     }
 
     // Damping
-    const drag = Math.max(0, 1 - dt * 2.1);
+    const drag = Math.max(0, 1 - dt * 2.2);
     k.vx *= drag;
     k.vz *= drag;
 

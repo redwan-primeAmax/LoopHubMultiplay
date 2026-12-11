@@ -18,6 +18,7 @@ import {
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
 import { soundFx } from '@/lib/audio/soundFx';
+import { GameActionButton } from '@/components/VirtualGamepad';
 import {
   createRunnerAvatar,
   createStudioRenderer,
@@ -94,29 +95,38 @@ export default function SubwayDash3D({
     [controller]
   );
 
-  // Keyboard controls (A/D or Left/Right for 3 tracks, W/Up jump, S/Down roll, Space dash)
+  // Release button focus on mount so Space/Arrows always control the game
+  useEffect(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, []);
+
+  // Keyboard controls (capture phase + both e.code and e.key support)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-      if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+      const tag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const key = e.key.toLowerCase();
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA' || key === 'arrowleft' || key === 'a') {
         e.preventDefault();
-        dispatchAction({ left: true });
-      } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+        if (!e.repeat) dispatchAction({ left: true });
+      } else if (e.code === 'ArrowRight' || e.code === 'KeyD' || key === 'arrowright' || key === 'd') {
         e.preventDefault();
-        dispatchAction({ right: true });
-      } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+        if (!e.repeat) dispatchAction({ right: true });
+      } else if (e.code === 'ArrowUp' || e.code === 'KeyW' || key === 'arrowup' || key === 'w') {
         e.preventDefault();
-        dispatchAction({ jump: true });
-      } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+        if (!e.repeat) dispatchAction({ jump: true });
+      } else if (e.code === 'ArrowDown' || e.code === 'KeyS' || key === 'arrowdown' || key === 's') {
         e.preventDefault();
-        dispatchAction({ roll: true });
-      } else if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        if (!e.repeat) dispatchAction({ roll: true });
+      } else if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || key === ' ') {
         e.preventDefault();
-        dispatchAction({ dash: true });
+        if (!e.repeat) dispatchAction({ dash: true });
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [dispatchAction]);
 
   // Network handlers
@@ -155,7 +165,7 @@ export default function SubwayDash3D({
 
     const timer = window.setInterval(() => {
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.005, (now - lastTime) / 1000));
+      const dt = Math.min(0.5, Math.max(0.005, (now - lastTime) / 1000));
       lastTime = now;
 
       const { next, events } = stepSubwayWorld(
@@ -570,18 +580,24 @@ export default function SubwayDash3D({
         onPointerDown={(e) => {
           touchStartRef.current = { x: e.clientX, y: e.clientY };
         }}
-        onPointerUp={(e) => {
+        onPointerMove={(e) => {
           const start = touchStartRef.current;
-          touchStartRef.current = null;
           if (!start) return;
           const dx = e.clientX - start.x;
           const dy = e.clientY - start.y;
-          if (Math.abs(dx) < 24 && Math.abs(dy) < 24) return;
+          if (Math.abs(dx) < 28 && Math.abs(dy) < 28) return;
+          touchStartRef.current = null;
           if (Math.abs(dx) > Math.abs(dy)) {
             dispatchAction(dx < 0 ? { left: true } : { right: true });
           } else {
             dispatchAction(dy < 0 ? { jump: true } : { roll: true });
           }
+        }}
+        onPointerUp={() => {
+          touchStartRef.current = null;
+        }}
+        onPointerCancel={() => {
+          touchStartRef.current = null;
         }}
         className="h-full w-full touch-none select-none"
       />
@@ -591,6 +607,7 @@ export default function SubwayDash3D({
         <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/15 bg-[#0B1120]/90 px-3.5 py-2">
           <button
             type="button"
+            tabIndex={-1}
             onClick={handleExit}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-amber-400 transition-colors whitespace-nowrap"
           >
@@ -618,6 +635,7 @@ export default function SubwayDash3D({
           </span>
           <button
             type="button"
+            tabIndex={-1}
             onClick={toggleMute}
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
             className="text-slate-300 hover:text-white"
@@ -635,7 +653,7 @@ export default function SubwayDash3D({
               3-Track Train Sprint
             </p>
             <p className="font-display text-8xl font-bold text-white tabular-nums">
-              {Math.max(1, Math.ceil(snapshot.countdownSec))}
+              {Math.max(1, Math.ceil(snapshot.countdownSec * 2))}
             </p>
           </div>
         </div>
@@ -711,10 +729,11 @@ export default function SubwayDash3D({
       )}
 
       {/* Collapsible Unified Bottom Control Dock */}
-      <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-[min(680px,95%)] -translate-x-1/2">
+      <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-[min(700px,96%)] -translate-x-1/2">
         <div className="flex justify-center">
           <button
             type="button"
+            tabIndex={-1}
             onClick={() => setDockCollapsed((v) => !v)}
             className="pointer-events-auto inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-[#0B1120]/90 px-3 py-1 text-[11px] font-medium text-slate-300 hover:text-white"
           >
@@ -726,71 +745,48 @@ export default function SubwayDash3D({
         {!dockCollapsed && (
           <div className="pointer-events-auto rounded-xl border border-white/15 bg-[#0B1120]/92 p-3">
             <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
-              <span>WASD / Arrows / Swipe · 3 Tracks</span>
+              <span>WASD / Arrows / Swipe on Track</span>
               <span className="font-mono text-amber-400 tabular-nums">
                 Hoverboard {Math.round(localRunner?.energy ?? 0)}%
               </span>
             </div>
             <div className="grid grid-cols-5 gap-2">
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  dispatchAction({ left: true });
-                }}
-                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#1E293B] text-xs font-semibold text-white active:scale-95"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                Left
-              </button>
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  dispatchAction({ jump: true });
-                }}
-                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#1E293B] text-xs font-semibold text-white active:scale-95"
-              >
-                <ArrowUp className="h-4 w-4 text-sky-400" />
-                Jump
-              </button>
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  dispatchAction({ roll: true });
-                }}
-                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#1E293B] text-xs font-semibold text-white active:scale-95"
-              >
-                <ArrowDown className="h-4 w-4 text-emerald-400" />
-                Roll
-              </button>
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  dispatchAction({ right: true });
-                }}
-                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#1E293B] text-xs font-semibold text-white active:scale-95"
-              >
-                Right
-                <ArrowRight className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  dispatchAction({ dash: true });
-                }}
-                className={`flex min-h-[44px] items-center justify-center gap-1 rounded-lg text-xs font-semibold active:scale-95 ${
-                  (localRunner?.energy ?? 0) >= 45
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'border border-white/10 bg-white/5 text-slate-400'
-                }`}
-              >
-                <Zap className="h-4 w-4" />
-                Boost
-              </button>
+              <GameActionButton
+                label="Left"
+                sublabel="A / ←"
+                icon={<ArrowLeft className="h-4 w-4" />}
+                onPress={() => dispatchAction({ left: true })}
+                className="min-h-[50px]"
+              />
+              <GameActionButton
+                label="Jump"
+                sublabel="W / ↑"
+                icon={<ArrowUp className="h-4 w-4 text-sky-400" />}
+                onPress={() => dispatchAction({ jump: true })}
+                className="min-h-[50px]"
+              />
+              <GameActionButton
+                label="Roll"
+                sublabel="S / ↓"
+                icon={<ArrowDown className="h-4 w-4 text-emerald-400" />}
+                onPress={() => dispatchAction({ roll: true })}
+                className="min-h-[50px]"
+              />
+              <GameActionButton
+                label="Right"
+                sublabel="D / →"
+                icon={<ArrowRight className="h-4 w-4" />}
+                onPress={() => dispatchAction({ right: true })}
+                className="min-h-[50px]"
+              />
+              <GameActionButton
+                label="Boost"
+                sublabel="Space"
+                variant={(localRunner?.energy ?? 0) >= 45 ? 'primary' : 'default'}
+                icon={<Zap className="h-4 w-4" />}
+                onPress={() => dispatchAction({ dash: true })}
+                className="min-h-[50px]"
+              />
             </div>
           </div>
         )}

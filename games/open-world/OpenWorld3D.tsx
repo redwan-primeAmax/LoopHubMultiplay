@@ -3,10 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  ArrowDown,
   ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   Car,
   ChevronDown,
   ChevronUp,
@@ -18,6 +15,7 @@ import {
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
 import { soundFx } from '@/lib/audio/soundFx';
+import { GameActionButton, JoystickVector, VirtualJoystick } from '@/components/VirtualGamepad';
 import {
   createLowPolyCar,
   createRunnerAvatar,
@@ -64,7 +62,8 @@ export default function OpenWorld3D({
   const remoteTargetRef = useRef<OpenWorldSnapshot>(createInitialOpenWorld(room.players, seed));
   const inputsMapRef = useRef<Map<string, OpenWorldInput>>(new Map());
 
-  // Local continuous input state (keys + touch buttons)
+  // Local continuous input state (keyboard + multi-touch joystick)
+  const joystickRef = useRef<JoystickVector>({ x: 0, y: 0 });
   const localInputRef = useRef<{
     up: boolean;
     down: boolean;
@@ -98,38 +97,88 @@ export default function OpenWorld3D({
     soundFx.playJump();
   }, []);
 
-  // Keyboard listeners
+  // Release button focus on mount so Space/Arrows always control the game
   useEffect(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, []);
+
+  // Capture-phase keyboard listeners + blur safety reset
+  useEffect(() => {
+    const clearKeys = () => {
+      localInputRef.current.up = false;
+      localInputRef.current.down = false;
+      localInputRef.current.left = false;
+      localInputRef.current.right = false;
+      localInputRef.current.boost = false;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'KeyW' || e.code === 'ArrowUp') localInputRef.current.up = true;
-      if (e.code === 'KeyS' || e.code === 'ArrowDown') localInputRef.current.down = true;
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') localInputRef.current.left = true;
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') localInputRef.current.right = true;
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') localInputRef.current.boost = true;
-      if (e.code === 'Space' && !e.repeat) {
+      const tag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const key = e.key.toLowerCase();
+
+      if (e.code === 'KeyW' || e.code === 'ArrowUp' || key === 'w' || key === 'arrowup') {
         e.preventDefault();
-        localInputRef.current.jumpQueued = true;
+        localInputRef.current.up = true;
+      } else if (e.code === 'KeyS' || e.code === 'ArrowDown' || key === 's' || key === 'arrowdown') {
+        e.preventDefault();
+        localInputRef.current.down = true;
+      } else if (e.code === 'KeyA' || e.code === 'ArrowLeft' || key === 'a' || key === 'arrowleft') {
+        e.preventDefault();
+        localInputRef.current.left = true;
+      } else if (e.code === 'KeyD' || e.code === 'ArrowRight' || key === 'd' || key === 'arrowright') {
+        e.preventDefault();
+        localInputRef.current.right = true;
+      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || key === 'shift') {
         localInputRef.current.boost = true;
-      }
-      if ((e.code === 'KeyE' || e.code === 'KeyF') && !e.repeat) {
+      } else if (e.code === 'Space' || key === ' ') {
         e.preventDefault();
-        triggerToggleVehicle();
+        if (!e.repeat) {
+          localInputRef.current.jumpQueued = true;
+        }
+        localInputRef.current.boost = true;
+      } else if (e.code === 'KeyE' || e.code === 'KeyF' || key === 'e' || key === 'f') {
+        e.preventDefault();
+        if (!e.repeat) {
+          triggerToggleVehicle();
+        }
       }
     };
+
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'KeyW' || e.code === 'ArrowUp') localInputRef.current.up = false;
-      if (e.code === 'KeyS' || e.code === 'ArrowDown') localInputRef.current.down = false;
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') localInputRef.current.left = false;
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') localInputRef.current.right = false;
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Space') {
+      const key = e.key.toLowerCase();
+      if (e.code === 'KeyW' || e.code === 'ArrowUp' || key === 'w' || key === 'arrowup') {
+        localInputRef.current.up = false;
+      }
+      if (e.code === 'KeyS' || e.code === 'ArrowDown' || key === 's' || key === 'arrowdown') {
+        localInputRef.current.down = false;
+      }
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft' || key === 'a' || key === 'arrowleft') {
+        localInputRef.current.left = false;
+      }
+      if (e.code === 'KeyD' || e.code === 'ArrowRight' || key === 'd' || key === 'arrowright') {
+        localInputRef.current.right = false;
+      }
+      if (
+        e.code === 'ShiftLeft' ||
+        e.code === 'ShiftRight' ||
+        e.code === 'Space' ||
+        key === 'shift' ||
+        key === ' '
+      ) {
         localInputRef.current.boost = false;
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', clearKeys);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', clearKeys);
     };
   }, [triggerToggleVehicle]);
 
@@ -158,12 +207,15 @@ export default function OpenWorld3D({
     });
   }, [controller, isHost]);
 
-  // Send local continuous input to host at 30Hz
+  // Send local continuous input (keyboard + joystick blended) to host at 30Hz
   useEffect(() => {
     const timer = window.setInterval(() => {
       const li = localInputRef.current;
-      const forward = (li.up ? 1 : 0) - (li.down ? 1 : 0);
-      const turn = (li.right ? 1 : 0) - (li.left ? 1 : 0);
+      const joy = joystickRef.current;
+      const keyForward = (li.up ? 1 : 0) - (li.down ? 1 : 0);
+      const keyTurn = (li.right ? 1 : 0) - (li.left ? 1 : 0);
+      const forward = Math.max(-1, Math.min(1, keyForward + joy.y));
+      const turn = Math.max(-1, Math.min(1, keyTurn + joy.x));
       const payload: OpenWorldInput = {
         forward,
         turn,
@@ -469,6 +521,22 @@ export default function OpenWorld3D({
     };
     worldRef.current.players.forEach(ensureRig);
 
+    // Position camera directly behind local player on frame 0
+    const initialMe =
+      worldRef.current.players.find((p) => p.id === localPlayerId) || worldRef.current.players[0];
+    if (initialMe) {
+      camera.position.set(
+        initialMe.x + Math.sin(initialMe.rotY) * 7.2,
+        initialMe.y + 3.8,
+        initialMe.z + Math.cos(initialMe.rotY) * 7.2
+      );
+      camera.lookAt(
+        initialMe.x - Math.sin(initialMe.rotY) * 6,
+        initialMe.y + 1.6,
+        initialMe.z - Math.cos(initialMe.rotY) * 6
+      );
+    }
+
     if (!studio.isSoftwareGl) {
       studio.renderer.compile(scene, camera);
     }
@@ -602,20 +670,19 @@ export default function OpenWorld3D({
 
   const me = snapshot.players.find((p) => p.id === localPlayerId) || snapshot.players[0];
   const inCar = Boolean(me?.vehicleId);
-  const nearCar =
-    !inCar &&
-    me &&
-    snapshot.vehicles.some(
-      (v) => !v.driverId && Math.hypot(v.x - me.x, v.z - me.z) < 5.5
-    );
+  let nearestCarDist = Infinity;
+  if (!inCar && me) {
+    for (const v of snapshot.vehicles) {
+      if (v.driverId) continue;
+      const d = Math.hypot(v.x - me.x, v.z - me.z);
+      if (d < nearestCarDist) nearestCarDist = d;
+    }
+  }
+  const nearCar = !inCar && nearestCarDist < 8.0;
 
   const handleExit = () => {
     if (isHost) controller.returnToLobby();
     else onExitToLobby();
-  };
-
-  const holdKey = (key: 'up' | 'down' | 'left' | 'right' | 'boost', val: boolean) => {
-    localInputRef.current[key] = val;
   };
 
   return (
@@ -627,6 +694,7 @@ export default function OpenWorld3D({
         <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/15 bg-[#0B1120]/90 px-3.5 py-2">
           <button
             type="button"
+            tabIndex={-1}
             onClick={handleExit}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-amber-400 transition-colors whitespace-nowrap"
           >
@@ -652,6 +720,7 @@ export default function OpenWorld3D({
           </span>
           <button
             type="button"
+            tabIndex={-1}
             onClick={toggleMute}
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
             className="text-slate-300 hover:text-white"
@@ -690,13 +759,14 @@ export default function OpenWorld3D({
         </div>
       </div>
 
-      {/* Collapsible Bottom Control Dock */}
-      <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-[min(700px,95%)] -translate-x-1/2">
-        <div className="flex justify-center">
+      {/* Ergonomic Multi-Touch Virtual Gamepad & Collapsible Bottom Controls */}
+      <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10">
+        <div className="mb-1 flex justify-center">
           <button
             type="button"
+            tabIndex={-1}
             onClick={() => setDockCollapsed((v) => !v)}
-            className="pointer-events-auto inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-[#0B1120]/90 px-3 py-1 text-[11px] font-medium text-slate-300 hover:text-white"
+            className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#0B1120]/90 px-3 py-1 text-[11px] font-medium text-slate-300 hover:text-white"
           >
             {dockCollapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             {dockCollapsed ? 'Show Controls' : 'Hide Controls'}
@@ -704,77 +774,54 @@ export default function OpenWorld3D({
         </div>
 
         {!dockCollapsed && (
-          <div className="pointer-events-auto rounded-xl border border-white/15 bg-[#0B1120]/92 p-3">
-            <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
-              <span>WASD / Arrows Move &amp; Drive · E/F Enter/Exit Car · Space Jump / Nitro</span>
-              {nearCar && <span className="font-semibold text-emerald-400">Car nearby — press E</span>}
-            </div>
-            <div className="grid grid-cols-6 gap-2">
-              <button
-                type="button"
-                onPointerDown={() => holdKey('left', true)}
-                onPointerUp={() => holdKey('left', false)}
-                onPointerLeave={() => holdKey('left', false)}
-                className="flex min-h-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#1E293B] text-white active:bg-slate-700"
-                aria-label="Turn Left"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => holdKey('up', true)}
-                onPointerUp={() => holdKey('up', false)}
-                onPointerLeave={() => holdKey('up', false)}
-                className="flex min-h-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#1E293B] text-white active:bg-slate-700"
-                aria-label="Move Forward"
-              >
-                <ArrowUp className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => holdKey('down', true)}
-                onPointerUp={() => holdKey('down', false)}
-                onPointerLeave={() => holdKey('down', false)}
-                className="flex min-h-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#1E293B] text-white active:bg-slate-700"
-                aria-label="Move Backward"
-              >
-                <ArrowDown className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => holdKey('right', true)}
-                onPointerUp={() => holdKey('right', false)}
-                onPointerLeave={() => holdKey('right', false)}
-                className="flex min-h-[44px] items-center justify-center rounded-lg border border-white/10 bg-[#1E293B] text-white active:bg-slate-700"
-                aria-label="Turn Right"
-              >
-                <ArrowRight className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => {
-                  if (inCar) holdKey('boost', true);
-                  else triggerJump();
+          <div className="mx-auto flex max-w-4xl items-end justify-between gap-3">
+            {/* Left Virtual Thumbstick */}
+            <div className="pointer-events-auto rounded-2xl border border-white/15 bg-[#0B1120]/85 p-2.5">
+              <VirtualJoystick
+                label={inCar ? 'Drive' : 'Move'}
+                onChange={(vec) => {
+                  joystickRef.current = vec;
                 }}
-                onPointerUp={() => holdKey('boost', false)}
-                onPointerLeave={() => holdKey('boost', false)}
-                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg bg-amber-500 text-xs font-semibold text-slate-950 active:scale-95"
-              >
-                <Zap className="h-3.5 w-3.5" />
-                {inCar ? 'Nitro' : 'Jump'}
-              </button>
-              <button
-                type="button"
-                onClick={triggerToggleVehicle}
-                className={`flex min-h-[44px] items-center justify-center gap-1 rounded-lg text-xs font-semibold transition-colors ${
-                  inCar || nearCar
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'border border-white/10 bg-white/5 text-slate-300'
-                }`}
-              >
-                <Car className="h-3.5 w-3.5" />
-                {inCar ? 'Exit' : 'Car'}
-              </button>
+              />
+            </div>
+
+            {/* Center Hint Pill (Desktop) */}
+            <div className="hidden md:flex flex-col items-center gap-1 rounded-xl border border-white/15 bg-[#0B1120]/90 px-4 py-2 text-[11px] text-slate-300">
+              <span>WASD / Arrows Move &amp; Drive · Space Jump/Nitro · E/F Car</span>
+              <span className={nearCar || inCar ? 'font-semibold text-emerald-400' : 'text-slate-400'}>
+                {inCar
+                  ? 'Driving vehicle — press E or Exit Car to step out'
+                  : nearCar
+                  ? `Car ${Math.round(nearestCarDist)}m away — press E or tap Enter Car`
+                  : Number.isFinite(nearestCarDist)
+                  ? `Nearest parked car: ${Math.round(nearestCarDist)}m`
+                  : 'Explore the city'}
+              </span>
+            </div>
+
+            {/* Right Tactile Action Buttons */}
+            <div className="pointer-events-auto flex items-center gap-2.5 rounded-2xl border border-white/15 bg-[#0B1120]/85 p-2.5">
+              <GameActionButton
+                label={inCar ? 'Nitro' : 'Jump'}
+                sublabel="Space"
+                variant="primary"
+                icon={<Zap className="h-4 w-4" />}
+                onPress={() => {
+                  if (!inCar) triggerJump();
+                }}
+                onHoldChange={(held) => {
+                  localInputRef.current.boost = held;
+                }}
+                className="min-h-[60px] min-w-[84px]"
+              />
+              <GameActionButton
+                label={inCar ? 'Exit Car' : nearCar ? 'Enter Car' : 'Car'}
+                sublabel={inCar || nearCar ? 'E / F' : Number.isFinite(nearestCarDist) ? `${Math.round(nearestCarDist)}m` : 'E / F'}
+                variant={inCar || nearCar ? 'success' : 'default'}
+                icon={<Car className="h-4 w-4" />}
+                onPress={triggerToggleVehicle}
+                className="min-h-[60px] min-w-[92px]"
+              />
             </div>
           </div>
         )}

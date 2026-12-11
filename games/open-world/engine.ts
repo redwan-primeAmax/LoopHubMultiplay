@@ -109,8 +109,25 @@ export function createInitialOpenWorld(
   const sorted = [...players].sort((a, b) => a.slot - b.slot);
 
   const worldPlayers: OpenWorldPlayer[] = sorted.map((p, idx) => {
+    if (idx === 0) {
+      return {
+        id: p.id,
+        slot: p.slot,
+        name: p.name,
+        color: p.color,
+        kind: p.kind,
+        x: 0,
+        y: 0,
+        z: 7.5,
+        vy: 0,
+        rotY: 0,
+        speed: 0,
+        vehicleId: null,
+        stars: 0,
+      };
+    }
     const angle = (idx / Math.max(1, sorted.length)) * Math.PI * 2;
-    const radius = 5.5 + (idx % 2) * 2;
+    const radius = 7.5 + (idx % 2) * 1.8;
     return {
       id: p.id,
       slot: p.slot,
@@ -121,14 +138,14 @@ export function createInitialOpenWorld(
       y: 0,
       z: Math.sin(angle) * radius,
       vy: 0,
-      rotY: angle + Math.PI,
+      rotY: 0,
       speed: 0,
       vehicleId: null,
       stars: 0,
     };
   });
 
-  // 8 parked drivable low-poly city vehicles around the central plaza & avenues
+  // 8 parked drivable low-poly city vehicles (4 right by the spawn plaza for instant boarding)
   const carColors = [
     '#F59E0B',
     '#EF4444',
@@ -140,10 +157,10 @@ export function createInitialOpenWorld(
     '#EC4899',
   ];
   const carSpawns: Array<[number, number, number]> = [
-    [13, 0, 0],
-    [-13, 0, Math.PI],
-    [0, 13, Math.PI / 2],
-    [0, -13, -Math.PI / 2],
+    [5.2, 6.5, 0],
+    [-5.2, 6.5, 0],
+    [9.5, -5.5, -Math.PI / 2],
+    [-9.5, -5.5, Math.PI / 2],
     [20, 38, 0],
     [-20, -38, Math.PI],
     [58, 20, Math.PI / 2],
@@ -280,9 +297,9 @@ export function stepOpenWorld(
         }
         p.vehicleId = null;
       } else {
-        // Find nearest unoccupied car within 5.5m
+        // Find nearest unoccupied car within 8.0m
         let bestCar: OpenWorldVehicle | null = null;
-        let bestDist = 5.5;
+        let bestDist = 8.0;
         for (const car of vehicles) {
           if (car.driverId) continue;
           const dist = Math.hypot(car.x - p.x, car.z - p.z);
@@ -302,20 +319,23 @@ export function stepOpenWorld(
       // Driving vehicle physics
       const car = vehicles.find((v) => v.id === p.vehicleId);
       if (car) {
-        const maxSpeed = inp.boost ? 34 : 23;
-        const accel = inp.forward > 0 ? 22 : inp.forward < 0 ? 18 : 0;
-        if (inp.forward !== 0) {
+        const maxSpeed = inp.boost ? 36 : 25;
+        const accel = inp.forward > 0 ? 28 : inp.forward < 0 ? 22 : 0;
+        if (Math.abs(inp.forward) > 0.05) {
           car.speed += inp.forward * accel * dt;
         } else {
           // Rolling friction
           car.speed *= Math.max(0, 1 - dt * 3.2);
           if (Math.abs(car.speed) < 0.2) car.speed = 0;
         }
-        car.speed = Math.max(-12, Math.min(maxSpeed, car.speed));
+        car.speed = Math.max(-14, Math.min(maxSpeed, car.speed));
 
-        if (Math.abs(car.speed) > 0.4) {
+        if (Math.abs(car.speed) > 0.15) {
           const dirSign = car.speed >= 0 ? 1 : -1;
-          car.rotY -= inp.turn * 2.35 * dt * dirSign;
+          car.rotY -= inp.turn * 2.55 * dt * dirSign;
+        } else if (Math.abs(inp.turn) > 0.15) {
+          // Gentle pivot steering when stationary so mobile joystick feels responsive immediately
+          car.rotY -= inp.turn * 1.4 * dt;
         }
 
         const prevRampY = getRampHeight(car.x, car.z, layout.ramps);
@@ -347,8 +367,8 @@ export function stepOpenWorld(
       }
     } else {
       // On-foot character exploration
-      const walkSpeed = inp.boost ? 12.5 : 8.2;
-      p.rotY -= inp.turn * 3.0 * dt;
+      const walkSpeed = inp.boost ? 16.5 : 11.0;
+      p.rotY -= inp.turn * 3.2 * dt;
       p.speed = inp.forward * walkSpeed;
 
       const nextX = p.x - Math.sin(p.rotY) * p.speed * dt;
@@ -358,8 +378,8 @@ export function stepOpenWorld(
       p.z = col.z;
 
       const floorY = getRampHeight(p.x, p.z, layout.ramps);
-      if (inp.jump && p.y <= floorY + 0.08) {
-        p.vy = 10.5;
+      if (inp.jump && p.y <= floorY + 0.14) {
+        p.vy = 11.0;
       }
       p.y += p.vy * dt;
       p.vy -= 26 * dt;
