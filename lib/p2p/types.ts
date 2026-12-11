@@ -33,6 +33,7 @@ export interface PlayerInfo {
 }
 
 export type RoomPhase = 'LOBBY' | 'PLAYING';
+export type WifiLinkStatus = 'connecting' | 'ready' | 'offline';
 
 export interface RoomState {
   roomCode: string;
@@ -43,6 +44,7 @@ export interface RoomState {
   maxPlayers: number;
   players: PlayerInfo[];
   seed: number;
+  wifiStatus?: WifiLinkStatus;
 }
 
 export interface DiscoveredLocalRoom {

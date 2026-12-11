@@ -1,3 +1,5 @@
+import type Peer from 'peerjs';
+import type { DataConnection } from 'peerjs';
 import {
   DiscoveredLocalRoom,
   MAX_PLAYERS,
@@ -30,8 +32,21 @@ interface ConnectedPeerLink {
   transport: 'webrtc' | 'broadcast';
   dc?: RTCDataChannel;
   pc?: RTCPeerConnection;
+  peerConn?: DataConnection;
   lastPongAt: number;
 }
+
+// Verified fast STUN servers (including port 80 for strict WiFi firewalls) alongside direct LAN host candidates.
+// Explicitly avoids PeerJS's unresponsive built-in turn:eu-0.turn.peerjs.com which can stall ICE gathering.
+const PEER_ICE_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.relay.metered.ca:80' },
+  ],
+  iceCandidatePoolSize: 4,
+};
 
 function makeId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -42,6 +57,26 @@ function makeId(prefix: string): string {
 
 function makeRoomCode(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+function peerIdForRoom(roomCode: string): string {
+  const clean = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return `lanplay-rm-${clean}`;
+}
+
+function parseIncomingPayload(raw: unknown): P2PMessage | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) as P2PMessage;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof raw === 'object' && 'type' in raw) {
+    return raw as P2PMessage;
+  }
+  return null;
 }
 
 export class LocalMultiplayerController {
@@ -55,13 +90,19 @@ export class LocalMultiplayerController {
   private discoveryTimer: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
 
+  // Host-side transports (PeerJS WiFi room code + manual WebRTC QR + BroadcastChannel)
+  private hostPeer: Peer | null = null;
   private peers = new Map<string, ConnectedPeerLink>();
   private pendingInvites = new Map<string, PendingHostInvite>();
+  private sessionNonce = 0;
 
   // Guest-side transport references
+  private guestPeer: Peer | null = null;
+  private guestPeerConn: DataConnection | null = null;
   private guestWebRtcSession: GuestAnswerSession | null = null;
   private guestDataChannel: RTCDataChannel | null = null;
   private guestPc: RTCPeerConnection | null = null;
+
   private inputSeq = 0;
   private sentCount = 0;
   private receivedCount = 0;
@@ -75,7 +116,9 @@ export class LocalMultiplayerController {
     this.callbacks = callbacks;
   }
 
-  public setGamePlayCallbacks(gameCallbacks: Pick<ControllerCallbacks, 'onGameInput' | 'onGameState'>) {
+  public setGamePlayCallbacks(
+    gameCallbacks: Pick<ControllerCallbacks, 'onGameInput' | 'onGameState'>
+  ) {
     this.callbacks = {
       ...this.callbacks,
       onGameInput: gameCallbacks.onGameInput,
@@ -88,27 +131,41 @@ export class LocalMultiplayerController {
   }
 
   private emitRoom() {
-    this.callbacks.onRoomChange?.(this.room ? { ...this.room, players: [...this.room.players] } : null);
+    this.callbacks.onRoomChange?.(
+      this.room ? { ...this.room, players: this.room.players.map((p) => ({ ...p })) } : null
+    );
   }
 
   private bumpSent() {
     this.sentCount++;
-    this.callbacks.onPacketStats?.({ sentCount: this.sentCount, receivedCount: this.receivedCount });
+    this.callbacks.onPacketStats?.({
+      sentCount: this.sentCount,
+      receivedCount: this.receivedCount,
+    });
   }
 
   private bumpReceived() {
     this.receivedCount++;
-    this.callbacks.onPacketStats?.({ sentCount: this.sentCount, receivedCount: this.receivedCount });
+    this.callbacks.onPacketStats?.({
+      sentCount: this.sentCount,
+      receivedCount: this.receivedCount,
+    });
   }
 
   // ---------------- HOST FLOW ----------------
 
-  public createHostRoom(hostName: string, gameId: string, customCode?: string): RoomState {
+  public createHostRoom(
+    hostName: string,
+    gameId = 'subway-dash',
+    customCode?: string,
+    options?: { skipPeerJs?: boolean }
+  ): RoomState {
     this.disconnect();
 
     const cleanName = hostName.trim() || 'Host';
-    const roomCode = customCode || makeRoomCode();
+    const roomCode = (customCode || makeRoomCode()).trim().toUpperCase();
     this.role = 'host';
+    const nonce = ++this.sessionNonce;
 
     const hostPlayer: PlayerInfo = {
       id: this.localId,
@@ -130,12 +187,145 @@ export class LocalMultiplayerController {
       maxPlayers: MAX_PLAYERS,
       players: [hostPlayer],
       seed: Math.floor(Math.random() * 1_000_000),
+      wifiStatus: options?.skipPeerJs ? 'offline' : 'connecting',
     };
 
     this.openHostBroadcastChannels(roomCode);
     this.startHostHeartbeat();
     this.emitRoom();
+
+    if (!options?.skipPeerJs && typeof window !== 'undefined') {
+      void this.openHostPeerJs(roomCode, nonce, !customCode, 0);
+    }
+
     return this.room;
+  }
+
+  private async openHostPeerJs(
+    roomCode: string,
+    nonce: number,
+    allowCodeRetry: boolean,
+    attempt: number
+  ) {
+    try {
+      const { default: PeerCtor } = await import('peerjs');
+      if (this.sessionNonce !== nonce || this.role !== 'host' || !this.room) return;
+
+      if (this.hostPeer) {
+        try {
+          this.hostPeer.destroy();
+        } catch {
+          // Ignore
+        }
+        this.hostPeer = null;
+      }
+
+      const peer = new PeerCtor(peerIdForRoom(roomCode), {
+        debug: 0,
+        config: PEER_ICE_CONFIG,
+      });
+      this.hostPeer = peer;
+
+      peer.on('open', () => {
+        if (this.sessionNonce !== nonce || !this.room) return;
+        this.room.wifiStatus = 'ready';
+        this.emitRoom();
+      });
+
+      peer.on('connection', (conn) => {
+        if (this.sessionNonce !== nonce || this.role !== 'host') {
+          conn.close();
+          return;
+        }
+        this.attachHostPeerConnection(conn);
+      });
+
+      peer.on('disconnected', () => {
+        if (this.sessionNonce !== nonce || this.role !== 'host') return;
+        if (!peer.destroyed) {
+          try {
+            peer.reconnect();
+          } catch {
+            // Ignore reconnect failure
+          }
+        }
+      });
+
+      peer.on('error', (err: { type?: string }) => {
+        if (this.sessionNonce !== nonce || !this.room) return;
+        // If 4-digit room code is already in use on signaling network, rotate code automatically
+        if (err?.type === 'unavailable-id' && allowCodeRetry && attempt < 3) {
+          const freshCode = makeRoomCode();
+          this.room.roomCode = freshCode;
+          this.room.wifiStatus = 'connecting';
+          this.closeBroadcastChannelsOnly();
+          this.openHostBroadcastChannels(freshCode);
+          this.emitRoom();
+          void this.openHostPeerJs(freshCode, nonce, true, attempt + 1);
+          return;
+        }
+        if (
+          err?.type === 'network' ||
+          err?.type === 'server-error' ||
+          err?.type === 'socket-error' ||
+          err?.type === 'socket-closed'
+        ) {
+          this.room.wifiStatus = 'offline';
+          this.emitRoom();
+        }
+      });
+    } catch {
+      if (this.sessionNonce === nonce && this.room) {
+        this.room.wifiStatus = 'offline';
+        this.emitRoom();
+      }
+    }
+  }
+
+  private attachHostPeerConnection(conn: DataConnection) {
+    let boundPlayerId: string | null = null;
+
+    const cleanup = () => {
+      if (boundPlayerId) {
+        const pid = boundPlayerId;
+        boundPlayerId = null;
+        this.removePlayer(pid);
+      }
+    };
+
+    conn.on('data', (raw) => {
+      const msg = parseIncomingPayload(raw);
+      if (!msg) return;
+      if (msg.type === 'JOIN_REQUEST') {
+        const added = this.registerRemotePlayer(
+          msg.playerId,
+          msg.name,
+          'webrtc',
+          undefined,
+          undefined,
+          conn
+        );
+        if (added) {
+          boundPlayerId = added.id;
+        }
+      } else {
+        this.handleHostIncomingMessage(msg, 'webrtc', undefined, undefined, conn);
+      }
+    });
+
+    conn.on('close', cleanup);
+    conn.on('error', cleanup);
+  }
+
+  private closeBroadcastChannelsOnly() {
+    if (this.discoveryTimer) {
+      clearInterval(this.discoveryTimer);
+      this.discoveryTimer = null;
+    }
+    this.roomChannel?.close();
+    this.roomChannel = null;
+    this.discoveryChannel?.close();
+    this.discoveryChannel = null;
   }
 
   private openHostBroadcastChannels(roomCode: string) {
@@ -182,7 +372,7 @@ export class LocalMultiplayerController {
     sdp: string;
   }> {
     if (this.role !== 'host' || !this.room) {
-      throw new Error('Create a room before generating WiFi/Hotspot invites.');
+      throw new Error('Create a room before generating Offline QR invites.');
     }
     if (this.room.players.length >= MAX_PLAYERS) {
       throw new Error(`Room is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`);
@@ -218,7 +408,6 @@ export class LocalMultiplayerController {
     const { channel, guestName } = await finalizeHostWithAnswer(invite, answerToken);
     this.pendingInvites.delete(inviteId);
 
-    // Wait briefly for JOIN_REQUEST from guest OR register directly if guest sends immediately
     return new Promise<PlayerInfo>((resolve, reject) => {
       let resolved = false;
 
@@ -230,16 +419,19 @@ export class LocalMultiplayerController {
       };
 
       channel.onmessage = (ev: MessageEvent<string>) => {
-        try {
-          const msg = JSON.parse(ev.data) as P2PMessage;
-          if (msg.type === 'JOIN_REQUEST') {
-            const added = this.registerRemotePlayer(msg.playerId, msg.name || guestName, 'webrtc', channel, invite.pc);
-            if (added) onJoinRegistered(added);
-          } else {
-            this.handleHostIncomingMessage(msg, 'webrtc', channel, invite.pc);
-          }
-        } catch {
-          // Ignore malformed packet
+        const msg = parseIncomingPayload(ev.data);
+        if (!msg) return;
+        if (msg.type === 'JOIN_REQUEST') {
+          const added = this.registerRemotePlayer(
+            msg.playerId,
+            msg.name || guestName,
+            'webrtc',
+            channel,
+            invite.pc
+          );
+          if (added) onJoinRegistered(added);
+        } else {
+          this.handleHostIncomingMessage(msg, 'webrtc', channel, invite.pc);
         }
       };
 
@@ -252,7 +444,6 @@ export class LocalMultiplayerController {
         }
       };
 
-      // Fallback in case JOIN_REQUEST hasn't arrived within 2.5s
       setTimeout(() => {
         if (!resolved) {
           reject(new Error('Connected DataChannel, but guest handshake timed out.'));
@@ -275,7 +466,8 @@ export class LocalMultiplayerController {
     name: string,
     transport: 'webrtc' | 'broadcast',
     dc?: RTCDataChannel,
-    pc?: RTCPeerConnection
+    pc?: RTCPeerConnection,
+    peerConn?: DataConnection
   ): PlayerInfo | null {
     if (!this.room) return null;
 
@@ -283,22 +475,33 @@ export class LocalMultiplayerController {
     const existing = this.room.players.find((p) => p.id === playerId);
     if (existing) {
       existing.connected = true;
+      this.peers.set(playerId, {
+        playerId,
+        transport,
+        dc,
+        pc,
+        peerConn,
+        lastPongAt: Date.now(),
+      });
       this.sendToTarget(playerId, { type: 'JOIN_ACCEPT', slot: existing.slot, room: this.room });
       this.syncLobby();
       return existing;
     }
 
-    const slot = this.getNextAvailableSlot();
-    if (!slot) {
-      const rejectMsg: P2PMessage = {
-        type: 'JOIN_REJECT',
-        reason: `Room is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`,
-      };
-      if (dc && dc.readyState === 'open') {
+    const sendReject = (reason: string) => {
+      const rejectMsg: P2PMessage = { type: 'JOIN_REJECT', reason };
+      if (peerConn && peerConn.open) {
+        peerConn.send(rejectMsg);
+      } else if (dc && dc.readyState === 'open') {
         dc.send(JSON.stringify(rejectMsg));
       } else {
         this.roomChannel?.postMessage(rejectMsg);
       }
+    };
+
+    const slot = this.getNextAvailableSlot();
+    if (!slot) {
+      sendReject(`Room is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`);
       return null;
     }
 
@@ -309,9 +512,10 @@ export class LocalMultiplayerController {
       name: name.trim().slice(0, 18) || `Player ${slot}`,
       color: palette.hex,
       kind: transport,
-      ready: true,
+      // Guests always start Not Ready so they explicitly tap the Ready button in lobby
+      ready: false,
       connected: true,
-      pingMs: transport === 'broadcast' ? 1 : 4,
+      pingMs: transport === 'broadcast' ? 1 : 6,
     };
 
     this.room.players.push(player);
@@ -322,6 +526,7 @@ export class LocalMultiplayerController {
       transport,
       dc,
       pc,
+      peerConn,
       lastPongAt: Date.now(),
     });
 
@@ -374,6 +579,7 @@ export class LocalMultiplayerController {
 
     const peer = this.peers.get(playerId);
     if (peer) {
+      peer.peerConn?.close();
       peer.dc?.close();
       peer.pc?.close();
       this.peers.delete(playerId);
@@ -405,6 +611,12 @@ export class LocalMultiplayerController {
   public returnToLobby() {
     if (this.role !== 'host' || !this.room) return;
     this.room.phase = 'LOBBY';
+    // Reset human guests' ready state for the next round
+    for (const p of this.room.players) {
+      if (p.kind !== 'host' && p.kind !== 'bot') {
+        p.ready = false;
+      }
+    }
     this.syncLobby();
     this.broadcastFromHost({ type: 'GAME_RETURN_LOBBY' });
     this.callbacks.onReturnLobby?.();
@@ -432,7 +644,16 @@ export class LocalMultiplayerController {
     const peer = this.peers.get(playerId);
     if (!peer) return;
     this.bumpSent();
-    if (peer.transport === 'webrtc' && peer.dc && peer.dc.readyState === 'open') {
+    if (peer.peerConn) {
+      if (peer.peerConn.open) {
+        peer.peerConn.send(msg);
+      } else {
+        const pc = peer.peerConn;
+        pc.once('open', () => {
+          if (pc.open) pc.send(msg);
+        });
+      }
+    } else if (peer.transport === 'webrtc' && peer.dc && peer.dc.readyState === 'open') {
       peer.dc.send(JSON.stringify(msg));
     } else if (peer.transport === 'broadcast') {
       this.roomChannel?.postMessage(msg);
@@ -442,7 +663,10 @@ export class LocalMultiplayerController {
   private broadcastFromHost(msg: P2PMessage) {
     let sentBroadcast = false;
     for (const peer of this.peers.values()) {
-      if (peer.transport === 'webrtc' && peer.dc && peer.dc.readyState === 'open') {
+      if (peer.peerConn && peer.peerConn.open) {
+        peer.peerConn.send(msg);
+        this.bumpSent();
+      } else if (peer.transport === 'webrtc' && peer.dc && peer.dc.readyState === 'open') {
         peer.dc.send(JSON.stringify(msg));
         this.bumpSent();
       } else if (peer.transport === 'broadcast' && !sentBroadcast) {
@@ -451,8 +675,14 @@ export class LocalMultiplayerController {
         this.bumpSent();
       }
     }
-    // Always post lobby/start updates to BroadcastChannel if open so newly joining tabs hear it
-    if (!sentBroadcast && this.roomChannel && (msg.type === 'LOBBY_SYNC' || msg.type === 'GAME_START' || msg.type === 'GAME_RETURN_LOBBY')) {
+    if (
+      !sentBroadcast &&
+      this.roomChannel &&
+      (msg.type === 'LOBBY_SYNC' ||
+        msg.type === 'GAME_START' ||
+        msg.type === 'GAME_RETURN_LOBBY' ||
+        msg.type === 'GAME_SELECT')
+    ) {
       this.roomChannel.postMessage(msg);
       this.bumpSent();
     }
@@ -462,14 +692,15 @@ export class LocalMultiplayerController {
     msg: P2PMessage,
     transport: 'webrtc' | 'broadcast',
     dc?: RTCDataChannel,
-    pc?: RTCPeerConnection
+    pc?: RTCPeerConnection,
+    peerConn?: DataConnection
   ) {
     if (this.role !== 'host' || !this.room) return;
     this.bumpReceived();
 
     switch (msg.type) {
       case 'JOIN_REQUEST': {
-        this.registerRemotePlayer(msg.playerId, msg.name, transport, dc, pc);
+        this.registerRemotePlayer(msg.playerId, msg.name, transport, dc, pc, peerConn);
         break;
       }
       case 'LEAVE': {
@@ -512,13 +743,45 @@ export class LocalMultiplayerController {
 
   // ---------------- GUEST FLOW ----------------
 
-  public async joinBroadcastRoom(roomCode: string, playerName: string): Promise<RoomState> {
+  /**
+   * Unified Room-Code Join:
+   * 1) Checks same-device BroadcastChannel first (fast 350ms path for multi-tab play)
+   * 2) Automatically connects across different phones/laptops on the same WiFi/Hotspot via WebRTC P2P!
+   */
+  public async joinRoomByCode(roomCode: string, playerName: string): Promise<RoomState> {
+    const cleanCode = roomCode.trim().toUpperCase();
+    const cleanName = playerName.trim() || 'Player';
+    if (!cleanCode) {
+      throw new Error('Please enter a 4-digit Room Code.');
+    }
+
+    // Fast path: check same-device BroadcastChannel (350ms)
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        return await this.joinBroadcastRoom(cleanCode, cleanName, 350);
+      } catch (err) {
+        // If room explicitly rejected (e.g. full), surface that immediately
+        if (err instanceof Error && err.message.includes('Room is full')) {
+          throw err;
+        }
+        // Otherwise fall through to Cross-Device WiFi P2P!
+      }
+    }
+
+    return this.joinPeerJsRoom(cleanCode, cleanName);
+  }
+
+  public async joinBroadcastRoom(
+    roomCode: string,
+    playerName: string,
+    timeoutMs = 3500
+  ): Promise<RoomState> {
     this.disconnect();
     if (typeof BroadcastChannel === 'undefined') {
       throw new Error('BroadcastChannel is not supported in this browser.');
     }
 
-    const cleanCode = roomCode.trim();
+    const cleanCode = roomCode.trim().toUpperCase();
     const cleanName = playerName.trim() || 'Player';
     this.role = 'guest';
 
@@ -533,12 +796,11 @@ export class LocalMultiplayerController {
           this.disconnect();
           reject(new Error(`No active local room found with code "${cleanCode}".`));
         }
-      }, 3500);
+      }, timeoutMs);
 
       channel.onmessage = (ev: MessageEvent<P2PMessage>) => {
         const msg = ev.data;
         if (msg.type === 'JOIN_ACCEPT' && !settled) {
-          // Ensure this accept is for a room containing our playerId
           const me = msg.room.players.find((p) => p.id === this.localId);
           if (!me) return;
           settled = true;
@@ -566,6 +828,138 @@ export class LocalMultiplayerController {
       };
       this.bumpSent();
       channel.postMessage(joinMsg);
+    });
+  }
+
+  private async joinPeerJsRoom(
+    roomCode: string,
+    playerName: string,
+    attempt = 0
+  ): Promise<RoomState> {
+    this.disconnect();
+    this.role = 'guest';
+    const nonce = ++this.sessionNonce;
+    const targetPeerId = peerIdForRoom(roomCode);
+
+    const { default: PeerCtor } = await import('peerjs');
+    if (this.sessionNonce !== nonce) {
+      throw new Error('Join cancelled.');
+    }
+
+    return new Promise<RoomState>((resolve, reject) => {
+      let settled = false;
+      let retryTimer: ReturnType<typeof setInterval> | null = null;
+      const peer = new PeerCtor({
+        debug: 0,
+        config: PEER_ICE_CONFIG,
+      });
+      this.guestPeer = peer;
+
+      const clearTimers = () => {
+        clearTimeout(timer);
+        if (retryTimer) {
+          clearInterval(retryTimer);
+          retryTimer = null;
+        }
+      };
+
+      const fail = (message: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimers();
+        this.disconnect();
+        reject(new Error(message));
+      };
+
+      const timer = setTimeout(() => {
+        fail(
+          `Could not join Room ${roomCode}. Check that the Host room is open and both devices are connected on WiFi/Hotspot (or use Offline QR).`
+        );
+      }, 15000);
+
+      peer.on('open', () => {
+        if (settled || this.sessionNonce !== nonce) return;
+        const conn = peer.connect(targetPeerId, {
+          reliable: true,
+          serialization: 'json',
+        });
+        this.guestPeerConn = conn;
+
+        const sendJoinReq = () => {
+          if (settled || this.sessionNonce !== nonce || !conn.open) return;
+          const req: P2PMessage = {
+            type: 'JOIN_REQUEST',
+            playerId: this.localId,
+            name: playerName,
+            transport: 'webrtc',
+          };
+          this.bumpSent();
+          conn.send(req);
+        };
+
+        conn.on('open', () => {
+          if (settled || this.sessionNonce !== nonce) return;
+          sendJoinReq();
+          if (!retryTimer) {
+            retryTimer = setInterval(sendJoinReq, 1200);
+          }
+        });
+
+        conn.on('data', (raw) => {
+          const msg = parseIncomingPayload(raw);
+          if (!msg) return;
+          if (msg.type === 'JOIN_ACCEPT' && !settled) {
+            settled = true;
+            clearTimers();
+            this.room = { ...msg.room, wifiStatus: 'ready' };
+            this.emitRoom();
+            resolve(this.room);
+            return;
+          }
+          if (msg.type === 'JOIN_REJECT' && !settled) {
+            fail(msg.reason);
+            return;
+          }
+          this.handleGuestIncomingMessage(msg);
+        });
+
+        conn.on('close', () => {
+          if (!settled) {
+            fail(`Connection to Room ${roomCode} closed.`);
+          } else if (this.role === 'guest') {
+            this.callbacks.onError?.('Disconnected from Host.');
+            this.disconnect();
+          }
+        });
+
+        conn.on('error', () => {
+          if (!settled) {
+            fail(`Could not connect to Room ${roomCode} over WiFi/Hotspot.`);
+          }
+        });
+      });
+
+      peer.on('error', (err: { type?: string }) => {
+        if (settled) return;
+        if (err?.type === 'peer-unavailable') {
+          if (attempt < 1) {
+            settled = true;
+            clearTimers();
+            this.disconnect();
+            setTimeout(() => {
+              this.joinPeerJsRoom(roomCode, playerName, attempt + 1)
+                .then(resolve)
+                .catch(reject);
+            }, 1200);
+            return;
+          }
+          fail(`Room ${roomCode} not found. Ask the Host to confirm the 4-digit Room Code.`);
+        } else if (err?.type === 'network' || err?.type === 'server-error') {
+          fail('No internet reach for WiFi Room Code signaling. Use Offline Hotspot QR instead.');
+        } else {
+          fail(`Unable to join Room ${roomCode}.`);
+        }
+      });
     });
   }
 
@@ -602,26 +996,23 @@ export class LocalMultiplayerController {
         }, 10000);
 
         dc.onmessage = (ev: MessageEvent<string>) => {
-          try {
-            const msg = JSON.parse(ev.data) as P2PMessage;
-            if (msg.type === 'JOIN_ACCEPT' && !settled) {
-              settled = true;
-              clearTimeout(timer);
-              this.room = msg.room;
-              this.emitRoom();
-              resolve(msg.room);
-              return;
-            }
-            if (msg.type === 'JOIN_REJECT' && !settled) {
-              settled = true;
-              clearTimeout(timer);
-              reject(new Error(msg.reason));
-              return;
-            }
-            this.handleGuestIncomingMessage(msg);
-          } catch {
-            // Ignore
+          const msg = parseIncomingPayload(ev.data);
+          if (!msg) return;
+          if (msg.type === 'JOIN_ACCEPT' && !settled) {
+            settled = true;
+            clearTimeout(timer);
+            this.room = msg.room;
+            this.emitRoom();
+            resolve(msg.room);
+            return;
           }
+          if (msg.type === 'JOIN_REJECT' && !settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error(msg.reason));
+            return;
+          }
+          this.handleGuestIncomingMessage(msg);
         };
 
         dc.onclose = () => {
@@ -649,13 +1040,27 @@ export class LocalMultiplayerController {
     };
   }
 
+  public setLocalReady(ready: boolean) {
+    if (this.role !== 'guest' || !this.room) return;
+    const me = this.room.players.find((p) => p.id === this.localId);
+    if (me) {
+      me.ready = ready;
+      this.emitRoom();
+    }
+    this.sendFromGuest({
+      type: 'PLAYER_READY',
+      playerId: this.localId,
+      ready,
+    });
+  }
+
   private handleGuestIncomingMessage(msg: P2PMessage) {
     if (this.role !== 'guest') return;
     this.bumpReceived();
 
     switch (msg.type) {
       case 'LOBBY_SYNC': {
-        this.room = msg.room;
+        this.room = { ...msg.room, wifiStatus: this.guestPeerConn ? 'ready' : msg.room.wifiStatus };
         this.emitRoom();
         break;
       }
@@ -719,7 +1124,9 @@ export class LocalMultiplayerController {
 
   private sendFromGuest(msg: P2PMessage) {
     this.bumpSent();
-    if (this.guestDataChannel && this.guestDataChannel.readyState === 'open') {
+    if (this.guestPeerConn && this.guestPeerConn.open) {
+      this.guestPeerConn.send(msg);
+    } else if (this.guestDataChannel && this.guestDataChannel.readyState === 'open') {
       this.guestDataChannel.send(JSON.stringify(msg));
     } else if (this.roomChannel) {
       this.roomChannel.postMessage(msg);
@@ -727,6 +1134,8 @@ export class LocalMultiplayerController {
   }
 
   public disconnect() {
+    this.sessionNonce++;
+
     if (this.role === 'guest') {
       try {
         this.sendFromGuest({ type: 'LEAVE', playerId: this.localId });
@@ -735,16 +1144,15 @@ export class LocalMultiplayerController {
       }
     }
 
-    if (this.discoveryTimer) {
-      clearInterval(this.discoveryTimer);
-      this.discoveryTimer = null;
-    }
+    this.closeBroadcastChannelsOnly();
+
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
 
     for (const peer of this.peers.values()) {
+      peer.peerConn?.close();
       peer.dc?.close();
       peer.pc?.close();
     }
@@ -756,16 +1164,31 @@ export class LocalMultiplayerController {
     }
     this.pendingInvites.clear();
 
+    if (this.hostPeer) {
+      try {
+        this.hostPeer.destroy();
+      } catch {
+        // Ignore
+      }
+      this.hostPeer = null;
+    }
+
+    this.guestPeerConn?.close();
+    this.guestPeerConn = null;
+    if (this.guestPeer) {
+      try {
+        this.guestPeer.destroy();
+      } catch {
+        // Ignore
+      }
+      this.guestPeer = null;
+    }
+
     this.guestDataChannel?.close();
     this.guestDataChannel = null;
     this.guestPc?.close();
     this.guestPc = null;
     this.guestWebRtcSession = null;
-
-    this.roomChannel?.close();
-    this.roomChannel = null;
-    this.discoveryChannel?.close();
-    this.discoveryChannel = null;
 
     this.role = 'none';
     this.room = null;

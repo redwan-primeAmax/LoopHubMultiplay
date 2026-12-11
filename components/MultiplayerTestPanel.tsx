@@ -45,7 +45,7 @@ export default function MultiplayerTestPanel() {
       const testCode = `T${Math.floor(100 + Math.random() * 899)}`;
       const host = new LocalMultiplayerController();
       controllers.push(host);
-      host.createHostRoom('Host-P1', 'subway-dash', testCode);
+      host.createHostRoom('Host-P1', 'subway-dash', testCode, { skipPeerJs: true });
 
       const guestReceivesState = new Set<string>();
       const guestStarts = new Set<string>();
@@ -69,6 +69,7 @@ export default function MultiplayerTestPanel() {
         });
         controllers.push(guest);
         await guest.joinBroadcastRoom(testCode, `Player-${i}`);
+        guest.setLocalReady(true);
       }
 
       if (host.room?.players.length !== MAX_PLAYERS) {
