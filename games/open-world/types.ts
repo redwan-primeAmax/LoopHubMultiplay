@@ -1,13 +1,69 @@
 import { PlayerTransportKind } from '@/lib/p2p/types';
 
-export const WORLD_HALF_SIZE = 105; // playable city radius (-105..+105m)
+export const WORLD_HALF_SIZE = 220; // Expanded city + airport + Jurassic Dino Park + stunt park + railway
+
+export type VehicleCategory =
+  | 'superbike'
+  | 'cruiser'
+  | 'scooter'
+  | 'suv'
+  | 'supercar'
+  | 'monster'
+  | 'helicopter'
+  | 'plane'
+  | 'tank'
+  | 'truck'
+  | 'police';
+
+export type VehicleSpecialFx = 'none' | 'flames' | 'neon';
+
+export type WeaponId = 'fists' | 'pistol' | 'ak47' | 'rpg';
+
+export type OutfitId = 'casual' | 'suit' | 'swat' | 'punk' | 'soldier' | 'rgb';
+
+export type RgsPropKind = 'ramp' | 'house' | 'tree' | 'crate' | 'barrier' | 'boostpad';
+
+export type CreatureKind = 'trex' | 'raptor' | 'horse' | 'dog' | 'npc';
+
+export interface VehicleSpec {
+  code: string;
+  modelId: string;
+  name: string;
+  category: VehicleCategory;
+  defaultColor: string;
+  accentColor: string;
+  maxSpeed: number; // world units/sec (~x3.8 for km/h display)
+  boostSpeed: number;
+  accel: number;
+  turnRate: number;
+  canWheelie?: boolean;
+  canFly?: boolean;
+  fx?: VehicleSpecialFx;
+}
+
+export interface WorldModifiers {
+  nightMode: boolean;
+  slowMotion: boolean;
+  superJumpLevel: 0 | 1 | 2; // 0 normal, 1 super jump (1215), 2 ultra jump (1216)
+}
+
+export interface OpenWorldCommand {
+  kind: 'cheat' | 'paint' | 'outfit' | 'rgs_prop' | 'rgs_clear' | 'teleport' | 'weapon';
+  value: string;
+  seq: number;
+}
 
 export interface OpenWorldInput {
-  forward: number; // -1..+1
-  turn: number; // -1 (left) .. +1 (right)
+  forward: number; // -1..+1 (throttle/brake in vehicle, camera-forward on foot)
+  turn: number; // -1 (left) .. +1 (right) (steer in vehicle, camera-strafe on foot)
+  cameraYaw?: number; // Player camera yaw (radians) for Unity/Unreal camera-relative on-foot movement!
   jump?: boolean;
-  boost?: boolean;
+  boost?: boolean; // Nitro / Sprint / Climb (Heli/Plane/Jetpack)
+  descend?: boolean; // Brake / Wheelie (on bikes) / Descend (Heli/Plane)
+  wheelie?: boolean;
+  fire?: boolean; // Punch / Shoot Pistol / AK-47 / RPG / Tank Cannon
   toggleVehicle?: boolean;
+  command?: OpenWorldCommand;
 }
 
 export interface CityBuilding {
@@ -19,6 +75,15 @@ export interface CityBuilding {
   h: number;
   color: number;
   roofAccent: number;
+  glbVariant?: number;
+  rotY?: number;
+  isMansion?: boolean;
+  isAirportTower?: boolean;
+  isHangar?: boolean;
+  isShowroom?: boolean;
+  isHospital?: boolean;
+  isPoliceStation?: boolean;
+  isConstruction?: boolean;
 }
 
 export interface StuntRamp {
@@ -29,18 +94,89 @@ export interface StuntRamp {
   l: number;
   h: number;
   rotY: number;
+  color: number;
+}
+
+export interface RgsProp {
+  id: number;
+  kind: RgsPropKind;
+  x: number;
+  z: number;
+  rotY: number;
+}
+
+export interface WorldCreature {
+  id: string;
+  kind: CreatureKind;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  speed: number;
+  hp: number;
+  ownerId?: string | null; // For spawned Horse / Dog companion
+  homeX: number;
+  homeZ: number;
+  wanderAngle: number;
+  state: 'idle' | 'walk' | 'run' | 'attack';
+  variant: number;
+}
+
+export interface PoliceUnit {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  speed: number;
+  targetPlayerId: string | null;
+}
+
+export interface WorldProjectile {
+  id: number;
+  ownerId: string;
+  kind: 'bullet' | 'rpg';
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  ttl: number;
+}
+
+export interface WorldExplosion {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  age: number; // 0..0.7s
 }
 
 export interface OpenWorldVehicle {
   id: string;
+  modelId: string;
+  name: string;
+  category: VehicleCategory;
   x: number;
   y: number;
   z: number;
   vy: number;
   rotY: number;
+  pitch: number; // wheelie / ramp / helicopter / plane nose pitch
+  roll: number; // motorcycle corner lean / helicopter / plane bank
   speed: number;
+  maxSpeed: number;
+  boostSpeed: number;
+  accel: number;
+  turnRate: number;
+  canWheelie: boolean;
+  canFly: boolean;
+  fx: VehicleSpecialFx;
   color: string;
+  accentColor: string;
   driverId: string | null;
+  spawnedByCheat?: boolean;
+  brakeHoldSec?: number; // Smooth Unity-style brake-to-stop before engaging reverse
 }
 
 export interface OpenWorldPlayer {
@@ -56,7 +192,16 @@ export interface OpenWorldPlayer {
   rotY: number;
   speed: number;
   vehicleId: string | null;
+  hasJetpack: boolean;
+  jetpackActive: boolean;
+  health: number; // 0..100
+  infinityHealth: boolean;
+  wantedStars: number; // 0..5
+  weapon: WeaponId;
+  outfitId: OutfitId;
+  fireCooldown: number;
   stars: number;
+  stuntScore: number;
 }
 
 export interface CityStar {
@@ -67,10 +212,32 @@ export interface CityStar {
   active: boolean;
 }
 
+export interface TrainState {
+  progress: number; // 0..1 around the outer railway loop
+  x: number;
+  z: number;
+  rotY: number;
+}
+
+export interface CheatToast {
+  id: number;
+  text: string;
+  byName: string;
+}
+
 export interface OpenWorldSnapshot {
   elapsedMs: number;
   seed: number;
+  modifiers: WorldModifiers;
   players: OpenWorldPlayer[];
   vehicles: OpenWorldVehicle[];
   stars: CityStar[];
+  dynamicRamps: StuntRamp[];
+  rgsProps: RgsProp[];
+  creatures: WorldCreature[];
+  policeUnits: PoliceUnit[];
+  projectiles: WorldProjectile[];
+  explosions: WorldExplosion[];
+  train: TrainState;
+  lastToast: CheatToast | null;
 }

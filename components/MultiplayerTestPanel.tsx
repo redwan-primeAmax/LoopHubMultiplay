@@ -21,6 +21,11 @@ import {
   stepOpenWorld,
 } from '@/games/open-world/engine';
 import { createInitialBumperWorld, stepBumperWorld } from '@/games/bumper-ring/engine';
+import {
+  createBaperSeqTracker,
+  createInitialBaperWorld,
+  stepBaperWorld,
+} from '@/games/baper-rasta/engine';
 
 interface TestResult {
   id: string;
@@ -140,33 +145,48 @@ export default function MultiplayerTestPanel() {
         pingMs: 0,
       }));
 
-      // Open World vehicle enter & drive check
+      // Indian Bikes 3D vehicle riding + cheat code spawn check
       const city = generateCityLayout(555);
+      const cmdSeq = new Map<string, number>();
       let ow = createInitialOpenWorld(players, 555);
-      // Place P1 right next to car_1 and enter + drive
       ow.players[0].x = ow.vehicles[0].x + 1.5;
       ow.players[0].z = ow.vehicles[0].z;
       ow = stepOpenWorld(
         ow,
         city,
-        new Map([['p_1', { forward: 0, turn: 0, toggleVehicle: true }]]),
-        0.033
+        new Map([
+          [
+            'p_1',
+            {
+              forward: 0,
+              turn: 0,
+              toggleVehicle: true,
+              command: { kind: 'cheat', value: '8000', seq: 1 },
+            },
+          ],
+        ]),
+        0.033,
+        cmdSeq
       ).next;
       if (ow.players[0].vehicleId !== ow.vehicles[0].id) {
-        throw new Error('Open World player failed to enter car');
+        throw new Error('Bangladesh Bikes Driving 3D player failed to mount bike');
       }
-      const startCarX = ow.vehicles[0].x;
-      const startCarZ = ow.vehicles[0].z;
+      if (!ow.vehicles.some((v) => v.category === 'helicopter' && v.spawnedByCheat)) {
+        throw new Error('Cheat code 8000 failed to spawn Helicopter');
+      }
+      const startX = ow.vehicles[0].x;
+      const startZ = ow.vehicles[0].z;
       for (let s = 0; s < 15; s++) {
         ow = stepOpenWorld(
           ow,
           city,
-          new Map([['p_1', { forward: 1, turn: 0, boost: true }]]),
-          0.033
+          new Map([['p_1', { forward: 1, turn: 0, boost: true, wheelie: true }]]),
+          0.033,
+          cmdSeq
         ).next;
       }
-      if (Math.hypot(ow.vehicles[0].x - startCarX, ow.vehicles[0].z - startCarZ) < 1) {
-        throw new Error('Open World vehicle did not move');
+      if (Math.hypot(ow.vehicles[0].x - startX, ow.vehicles[0].z - startZ) < 1) {
+        throw new Error('Bangladesh Bikes Driving 3D motorcycle did not move');
       }
 
       // Bumper Ring 3D 10-kart simulation
@@ -179,17 +199,44 @@ export default function MultiplayerTestPanel() {
         throw new Error('Bumper Ring 3D shrinking arena check failed');
       }
 
+      // Baper Rasta 3D 10-player Dhaka chaos simulation
+      let bp = createInitialBaperWorld(players, 777);
+      const bpTracker = createBaperSeqTracker();
+      bp.players[0].x = -5.5; // Drive Wrong Side (2x)
+      for (let s = 0; s < 20; s++) {
+        bp = stepBaperWorld(
+          bp,
+          new Map([
+            [
+              'p_1',
+              {
+                forward: 1,
+                turn: 0,
+                boost: true,
+                soundBombSeq: s === 2 ? 1 : 0,
+                switchVehicleSeq: s === 10 ? 1 : 0,
+              },
+            ],
+          ]),
+          0.033,
+          bpTracker
+        ).next;
+      }
+      if (bp.players[0].nationalLoss <= 0 || bp.players[0].vehicleType !== 'cng') {
+        throw new Error('Baper Rasta 3D chaos/vehicle switch check failed');
+      }
+
       out.push({
         id: 'worlds-check',
-        name: 'Metro Open World Cars & Bumper Ring 3D Physics',
+        name: 'BD Bikes 3D, Baper Rasta 3D & Bumper Ring Physics',
         passed: true,
-        detail: 'Open World vehicle boarding/driving verified · 10-kart shrinking Bumper Ring verified',
+        detail: 'BD3D phone/bike, Baper Rasta 10P chaos & Bumper Ring arena verified',
         durationMs: Math.round(performance.now() - t2Start),
       });
     } catch (err) {
       out.push({
         id: 'worlds-check',
-        name: 'Metro Open World Cars & Bumper Ring 3D Physics',
+        name: 'BD Bikes 3D, Baper Rasta 3D & Bumper Ring Physics',
         passed: false,
         detail: err instanceof Error ? err.message : 'Engine verification failed',
         durationMs: Math.round(performance.now() - t2Start),
@@ -331,7 +378,7 @@ export default function MultiplayerTestPanel() {
       ) : (
         <div className="mt-4 flex items-center gap-2 text-xs text-slate-400">
           <ShieldCheck className="h-4 w-4 text-slate-500" />
-          Run the live diagnostics suite to verify all 3 games and 10-player local P2P sync.
+          Run the live diagnostics suite to verify all 4 games and 10-player local P2P sync.
         </div>
       )}
     </section>

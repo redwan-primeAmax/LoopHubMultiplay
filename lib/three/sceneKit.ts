@@ -33,6 +33,7 @@ export function createStudioRenderer(
   const renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl,
     powerPreference: 'high-performance',
+    preserveDrawingBuffer: isSoftwareGl,
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -51,11 +52,14 @@ export function createStudioRenderer(
   container.innerHTML = '';
   container.appendChild(renderer.domElement);
 
-  // Zero-dependency procedural studio environment map on every device
-  const pmremGenerator = new THREE.PMREMGenerator(renderer);
-  const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environment = envTex;
-  pmremGenerator.dispose();
+  // Zero-dependency procedural studio environment map on hardware GPUs
+  let envTex: THREE.Texture | null = null;
+  if (!isSoftwareGl) {
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    pmremGenerator.dispose();
+  }
 
   let frameId = 0;
   let timerId = 0;
@@ -105,7 +109,7 @@ export function createStudioRenderer(
   const dispose = () => {
     disposed = true;
     cancelPendingFrame();
-    envTex.dispose();
+    envTex?.dispose();
     renderer.dispose();
     if (renderer.domElement.parentNode === container) {
       container.removeChild(renderer.domElement);
@@ -193,113 +197,168 @@ export interface RunnerRig {
 }
 
 /**
- * Composite 10-part procedural low-poly character rig pivoted at bottom-center (y = 0).
+ * Smooth, anatomically proportioned 3D human character rig pivoted at bottom-center (y = 0).
+ * Uses CapsuleGeometry, SphereGeometry, and tapered CylinderGeometry for realistic Play-Store visuals at 60fps.
  */
 export function createRunnerAvatar(colorHex: string, label: string): RunnerRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const jacketMat = new THREE.MeshStandardMaterial({
+  const jacketMat = new THREE.MeshLambertMaterial({
     color: new THREE.Color(colorHex),
-    roughness: 0.45,
-    metalness: 0.1,
   });
-  const pantsMat = new THREE.MeshStandardMaterial({
+  const shirtInnerMat = new THREE.MeshLambertMaterial({
+    color: 0xf1f5f9,
+  });
+  const pantsMat = new THREE.MeshLambertMaterial({
     color: 0x1e293b,
-    roughness: 0.8,
-    metalness: 0.05,
   });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xf1c27d,
-    roughness: 0.72,
-    metalness: 0.0,
+  const skinMat = new THREE.MeshLambertMaterial({
+    color: 0xdca57c,
+  });
+  const hairMat = new THREE.MeshLambertMaterial({
+    color: 0x18181b,
   });
   const visorMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    roughness: 0.12,
+    color: 0x090d16,
+    roughness: 0.14,
     metalness: 0.85,
   });
   const shoeMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
-    roughness: 0.5,
-    metalness: 0.05,
+    roughness: 0.42,
+    metalness: 0.08,
   });
-  const packMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
-    roughness: 0.55,
-    metalness: 0.35,
+  const trimMat = new THREE.MeshLambertMaterial({
+    color: 0x0f172a,
   });
 
-  // Torso jacket
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.36), jacketMat);
-  torso.position.y = 1.06;
-  torso.castShadow = true;
-  bodyGroup.add(torso);
+  // Sculpted athletic upper torso (tapered chest -> waist)
+  const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.19, 0.56, 12), jacketMat);
+  chest.scale.set(1.25, 1, 0.72);
+  chest.position.y = 1.12;
+  chest.castShadow = true;
+  bodyGroup.add(chest);
 
-  // Collar / hoodie trim
-  const collar = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.4), packMat);
-  collar.position.set(0, 1.42, 0.02);
+  // Rounded shoulders cap
+  const shoulders = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.36, 6, 10), jacketMat);
+  shoulders.rotation.z = Math.PI / 2;
+  shoulders.scale.set(1, 1, 0.82);
+  shoulders.position.set(0, 1.36, 0);
+  shoulders.castShadow = true;
+  bodyGroup.add(shoulders);
+
+  // Subtle front T-shirt V-panel + jacket collar + waist belt
+  const frontShirt = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.06, 0.48, 8), shirtInnerMat);
+  frontShirt.position.set(0, 1.14, -0.13);
+  bodyGroup.add(frontShirt);
+
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.035, 6, 12), trimMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 1.44, 0.01);
   bodyGroup.add(collar);
 
-  // Backpack
-  const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.48, 0.22), packMat);
-  backpack.position.set(0, 1.08, 0.27);
-  backpack.castShadow = true;
-  bodyGroup.add(backpack);
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.08, 12), trimMat);
+  belt.scale.set(1.2, 1, 0.75);
+  belt.position.set(0, 0.84, 0);
+  bodyGroup.add(belt);
 
-  // Head + Cap + Visor
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), skinMat);
-  head.position.y = 1.68;
+  // Rounded pelvis / hips
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), pantsMat);
+  pelvis.scale.set(1.18, 0.78, 0.78);
+  pelvis.position.set(0, 0.78, 0);
+  bodyGroup.add(pelvis);
+
+  // Smooth Neck
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.16, 10), skinMat);
+  neck.position.set(0, 1.49, 0);
+  bodyGroup.add(neck);
+
+  // Realistic Smooth Oval Head + Styled Hair + Ears + Aviator Shades
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.185, 14, 12), skinMat);
+  head.scale.set(0.92, 1.12, 0.96);
+  head.position.set(0, 1.71, -0.01);
   head.castShadow = true;
   bodyGroup.add(head);
 
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.48), jacketMat);
-  cap.position.set(0, 1.9, -0.04);
-  bodyGroup.add(cap);
+  const hairCrown = new THREE.Mesh(
+    new THREE.SphereGeometry(0.196, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    hairMat
+  );
+  hairCrown.scale.set(0.95, 1.08, 1.02);
+  hairCrown.position.set(0, 1.73, 0.01);
+  bodyGroup.add(hairCrown);
 
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.11, 0.08), visorMat);
-  visor.position.set(0, 1.71, -0.21);
-  bodyGroup.add(visor);
+  // Styled front hair quiff + back hair fade
+  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), hairMat);
+  hairBack.scale.set(1.0, 0.85, 0.65);
+  hairBack.position.set(0, 1.69, 0.09);
+  bodyGroup.add(hairBack);
 
-  // Arms (pivoted at shoulder)
+  const glasses = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.17, 4, 8), visorMat);
+  glasses.rotation.z = Math.PI / 2;
+  glasses.position.set(0, 1.72, -0.17);
+  bodyGroup.add(glasses);
+
+  // Smooth Articulated Arms (pivoted at shoulder)
   const makeArm = (side: -1 | 1) => {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 0.42, 1.34, 0);
-    const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.18), jacketMat);
-    armMesh.position.y = -0.24;
-    armMesh.castShadow = true;
-    pivot.add(armMesh);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.14, 0.15), skinMat);
-    hand.position.y = -0.55;
+    pivot.position.set(side * 0.31, 1.35, 0);
+
+    const upperSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.24, 6, 10), jacketMat);
+    upperSleeve.position.set(0, -0.14, 0);
+    upperSleeve.castShadow = true;
+    pivot.add(upperSleeve);
+
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.22, 6, 8), skinMat);
+    forearm.position.set(0, -0.39, -0.02);
+    forearm.rotation.x = 0.08;
+    pivot.add(forearm);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), skinMat);
+    hand.scale.set(0.85, 1.1, 0.9);
+    hand.position.set(0, -0.54, -0.03);
     pivot.add(hand);
+
     return pivot;
   };
   const leftArm = makeArm(-1);
   const rightArm = makeArm(1);
   bodyGroup.add(leftArm, rightArm);
 
-  // Legs (pivoted at hip)
+  // Smooth Tapered Athletic Legs + Sneakers (pivoted at hip)
   const makeLeg = (side: -1 | 1) => {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 0.17, 0.7, 0);
-    const legMesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.56, 0.22), pantsMat);
-    legMesh.position.y = -0.28;
-    legMesh.castShadow = true;
-    pivot.add(legMesh);
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.34), shoeMat);
-    shoe.position.set(0, -0.62, -0.05);
+    pivot.position.set(side * 0.125, 0.74, 0);
+
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.092, 0.26, 6, 10), pantsMat);
+    thigh.position.set(0, -0.18, 0);
+    thigh.castShadow = true;
+    pivot.add(thigh);
+
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.28, 6, 10), pantsMat);
+    shin.position.set(0, -0.46, 0.01);
+    shin.castShadow = true;
+    pivot.add(shin);
+
+    // Smooth athletic sneaker
+    const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.14, 5, 8), shoeMat);
+    shoe.rotation.x = Math.PI / 2;
+    shoe.scale.set(1.05, 1.0, 0.78);
+    shoe.position.set(0, -0.66, -0.055);
     pivot.add(shoe);
+
     return pivot;
   };
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
   bodyGroup.add(leftLeg, rightLeg);
 
-  // Hoverboard (visible during Turbo Dash burst)
+  // Sleek Hoverboard (visible during Turbo Dash burst)
   const hoverboard = new THREE.Group();
   const deck = new THREE.Mesh(
-    new THREE.BoxGeometry(0.74, 0.1, 1.5),
+    new THREE.CapsuleGeometry(0.28, 0.96, 6, 10),
     new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       roughness: 0.2,
@@ -308,6 +367,8 @@ export function createRunnerAvatar(colorHex: string, label: string): RunnerRig {
       emissiveIntensity: 0.35,
     })
   );
+  deck.rotation.x = Math.PI / 2;
+  deck.scale.set(1.25, 1.0, 0.22);
   deck.position.y = 0.08;
   hoverboard.add(deck);
   hoverboard.visible = false;
@@ -315,11 +376,11 @@ export function createRunnerAvatar(colorHex: string, label: string): RunnerRig {
 
   // Floating player tag
   const sprite = createLabelSprite(label, colorHex);
-  sprite.position.set(0, 2.55, 0);
+  sprite.position.set(0, 2.38, 0);
   root.add(sprite);
 
   // Contact shadow
-  const shadow = createContactShadow(0.65);
+  const shadow = createContactShadow(0.58);
   root.add(shadow);
 
   return {
@@ -606,23 +667,32 @@ export function createBumperKart(colorHex: string, label: string): THREE.Group {
   hull.castShadow = true;
   root.add(hull);
 
-  // Seat backrest
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.65, 0.22), bumperMat);
-  seat.position.set(0, 0.85, 0.35);
+  // Smooth sculpted seat backrest
+  const seat = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.25, 6, 10), bumperMat);
+  seat.scale.set(1.1, 1.0, 0.45);
+  seat.position.set(0, 0.85, 0.34);
   root.add(seat);
 
-  // Driver torso + helmet + visor
-  const driverBody = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.52, 0.38), bodyMat);
-  driverBody.position.set(0, 0.92, 0.02);
+  // Smooth rounded racing driver torso + shoulders + helmet + tinted visor
+  const driverBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.26, 6, 12), bodyMat);
+  driverBody.scale.set(1.12, 1.0, 0.82);
+  driverBody.position.set(0, 0.94, 0.02);
   root.add(driverBody);
 
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), helmetMat);
-  helmet.position.set(0, 1.38, 0.02);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.29, 16, 12), helmetMat);
+  helmet.position.set(0, 1.38, 0.01);
   helmet.castShadow = true;
   root.add(helmet);
 
+  const helmetVisor = new THREE.Mesh(
+    new THREE.SphereGeometry(0.296, 12, 8, -Math.PI * 0.78, Math.PI * 0.56, Math.PI * 0.34, Math.PI * 0.28),
+    bumperMat
+  );
+  helmetVisor.position.set(0, 1.38, 0.01);
+  root.add(helmetVisor);
+
   // Front nose pointer (-Z is forward)
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.55, 4), glowMat);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.55, 10), glowMat);
   nose.rotation.x = -Math.PI / 2;
   nose.position.set(0, 0.55, -1.18);
   root.add(nose);

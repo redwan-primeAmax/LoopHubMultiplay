@@ -1,0 +1,921 @@
+import * as THREE from 'three';
+import { createContactShadow } from '@/lib/three/sceneKit';
+import { VehicleCategory, VehicleSpecialFx } from './types';
+
+export interface VehicleMeshHandle {
+  root: THREE.Group;
+  bodyPivot: THREE.Group; // pitches for wheelie & leans for cornering!
+  paintMat: THREE.MeshStandardMaterial;
+  wheels: THREE.Object3D[];
+  rotors: THREE.Object3D[];
+  seatAnchor: THREE.Vector3; // where rider sits on bikes/scooters
+  dispose: () => void;
+}
+
+/**
+ * Shared geometry & static material pool to keep draw calls & GC minimal
+ * even when 10 players spam cheat codes to spawn bikes, SUVs, and helicopters.
+ */
+export class VehicleAssetPool {
+  // Shared static materials
+  public readonly tireMat: THREE.MeshLambertMaterial;
+  public readonly chromeMat: THREE.MeshStandardMaterial;
+  public readonly darkMetalMat: THREE.MeshStandardMaterial;
+  public readonly glassMat: THREE.MeshStandardMaterial;
+  public readonly headlightMat: THREE.MeshBasicMaterial;
+  public readonly taillightMat: THREE.MeshBasicMaterial;
+  public readonly flameMat: THREE.MeshBasicMaterial;
+  public readonly neonMat: THREE.MeshBasicMaterial;
+  public readonly seatMat: THREE.MeshLambertMaterial;
+
+  // Shared geometries (1 unit box reused across all vehicle bodies!)
+  public readonly unitBoxGeo: THREE.BoxGeometry;
+  public readonly bikeWheelGeo: THREE.CylinderGeometry;
+  public readonly bikeRimGeo: THREE.CylinderGeometry;
+  public readonly carWheelGeo: THREE.CylinderGeometry;
+  public readonly monsterWheelGeo: THREE.CylinderGeometry;
+  public readonly monsterRimGeo: THREE.CylinderGeometry;
+  public readonly scooterWheelGeo: THREE.CylinderGeometry;
+
+  private readonly ownedGeometries: THREE.BufferGeometry[] = [];
+  private readonly ownedMaterials: THREE.Material[] = [];
+
+  constructor() {
+    this.tireMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x111827 }));
+    this.chromeMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.16, metalness: 0.9 })
+    );
+    this.darkMetalMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.5 })
+    );
+    this.glassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.85 })
+    );
+    this.headlightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+    this.taillightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    this.flameMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+    this.neonMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
+    this.seatMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x18181b }));
+
+    this.unitBoxGeo = this.trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    this.bikeWheelGeo = this.trackGeo(new THREE.CylinderGeometry(0.37, 0.37, 0.2, 12));
+    this.bikeWheelGeo.rotateZ(Math.PI / 2);
+    this.bikeRimGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.22, 8));
+    this.bikeRimGeo.rotateZ(Math.PI / 2);
+
+    this.scooterWheelGeo = this.trackGeo(new THREE.CylinderGeometry(0.27, 0.27, 0.18, 10));
+    this.scooterWheelGeo.rotateZ(Math.PI / 2);
+
+    this.carWheelGeo = this.trackGeo(new THREE.CylinderGeometry(0.4, 0.4, 0.3, 12));
+    this.carWheelGeo.rotateZ(Math.PI / 2);
+
+    this.monsterWheelGeo = this.trackGeo(new THREE.CylinderGeometry(0.86, 0.86, 0.62, 14));
+    this.monsterWheelGeo.rotateZ(Math.PI / 2);
+    this.monsterRimGeo = this.trackGeo(new THREE.CylinderGeometry(0.48, 0.48, 0.65, 8));
+    this.monsterRimGeo.rotateZ(Math.PI / 2);
+  }
+
+  private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
+    this.ownedGeometries.push(g);
+    return g;
+  }
+
+  private trackMat<T extends THREE.Material>(m: T): T {
+    this.ownedMaterials.push(m);
+    return m;
+  }
+
+  public createVehicleMesh(
+    category: VehicleCategory,
+    colorHex: string,
+    accentHex: string,
+    fx: VehicleSpecialFx = 'none'
+  ): VehicleMeshHandle {
+    const root = new THREE.Group();
+    const bodyPivot = new THREE.Group();
+    root.add(bodyPivot);
+
+    const paintMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(colorHex),
+      roughness: category === 'supercar' || category === 'superbike' ? 0.24 : 0.36,
+      metalness: category === 'supercar' || category === 'superbike' ? 0.55 : 0.35,
+    });
+    const accentMat = new THREE.MeshLambertMaterial({
+      color: new THREE.Color(accentHex),
+    });
+
+    const addBox = (
+      parent: THREE.Object3D,
+      w: number,
+      h: number,
+      d: number,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+      castShadow = false
+    ) => {
+      const m = new THREE.Mesh(this.unitBoxGeo, mat);
+      m.scale.set(w, h, d);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = castShadow;
+      parent.add(m);
+      return m;
+    };
+
+    const wheels: THREE.Object3D[] = [];
+    const rotors: THREE.Object3D[] = [];
+    const seatAnchor = new THREE.Vector3(0, 0.9, 0.15);
+
+    const specialRimMat =
+      fx === 'flames' ? this.flameMat : fx === 'neon' ? this.neonMat : this.chromeMat;
+
+    if (category === 'superbike' || category === 'cruiser') {
+      const isCruiser = category === 'cruiser';
+
+      // Front & rear wheels
+      for (const wz of [-0.9, 0.86]) {
+        const wGrp = new THREE.Group();
+        wGrp.position.set(0, 0.37, wz);
+        const tire = new THREE.Mesh(this.bikeWheelGeo, this.tireMat);
+        tire.castShadow = true;
+        wGrp.add(tire);
+        const rim = new THREE.Mesh(this.bikeRimGeo, specialRimMat);
+        wGrp.add(rim);
+        bodyPivot.add(wGrp);
+        wheels.push(wGrp);
+      }
+
+      // Engine block & lower frame
+      addBox(bodyPivot, 0.42, 0.42, 0.88, this.darkMetalMat, 0, 0.52, 0, 0, 0, 0, true);
+      // Chrome / glowing dual exhaust pipes
+      const exhaustMat = fx === 'flames' ? this.flameMat : this.chromeMat;
+      addBox(bodyPivot, 0.12, 0.14, 1.05, exhaustMat, 0.25, 0.42, 0.42, -0.1, 0, 0);
+      if (!isCruiser) {
+        addBox(bodyPivot, 0.12, 0.14, 1.05, exhaustMat, -0.25, 0.42, 0.42, -0.1, 0, 0);
+      }
+
+      // Sculpted fuel tank
+      addBox(
+        bodyPivot,
+        isCruiser ? 0.46 : 0.54,
+        isCruiser ? 0.34 : 0.38,
+        0.78,
+        paintMat,
+        0,
+        0.92,
+        -0.2,
+        isCruiser ? 0.08 : 0.18,
+        0,
+        0,
+        true
+      );
+
+      // Front fairing cowl (superbike) or classic headlamp & forks (cruiser)
+      if (!isCruiser) {
+        addBox(bodyPivot, 0.52, 0.56, 0.65, paintMat, 0, 0.86, -0.7, 0.34, 0, 0, true);
+        addBox(bodyPivot, 0.38, 0.28, 0.35, this.glassMat, 0, 1.18, -0.78, 0.55, 0, 0);
+        // Rear aerodynamic tail
+        addBox(bodyPivot, 0.36, 0.2, 0.72, paintMat, 0, 0.96, 0.65, -0.2, 0, 0);
+      } else {
+        // Classic twin forks & rear mudguard
+        addBox(bodyPivot, 0.07, 0.78, 0.07, this.chromeMat, -0.15, 0.78, -0.75, -0.3, 0, 0);
+        addBox(bodyPivot, 0.07, 0.78, 0.07, this.chromeMat, 0.15, 0.78, -0.75, -0.3, 0, 0);
+        addBox(bodyPivot, 0.3, 0.14, 0.65, accentMat, 0, 0.74, 0.85, -0.18, 0, 0);
+      }
+
+      // Seat
+      addBox(bodyPivot, 0.36, 0.14, 0.74, this.seatMat, 0, 0.82, 0.32);
+      // Handlebars
+      addBox(bodyPivot, isCruiser ? 0.88 : 0.72, 0.07, 0.08, this.chromeMat, 0, 1.12, -0.6);
+      // Headlight & taillight
+      addBox(bodyPivot, 0.24, 0.18, 0.1, this.headlightMat, 0, 0.95, -1.03);
+      addBox(bodyPivot, 0.2, 0.1, 0.08, this.taillightMat, 0, 0.95, 1.03);
+
+      // Tron neon side strips or Ghost Rider flame crests
+      if (fx === 'neon') {
+        addBox(bodyPivot, 0.58, 0.08, 1.35, this.neonMat, 0, 0.78, -0.05);
+      } else if (fx === 'flames') {
+        addBox(bodyPivot, 0.38, 0.22, 0.52, this.flameMat, 0, 1.14, -0.24, 0.25, 0, 0);
+        addBox(bodyPivot, 0.18, 0.22, 0.35, this.flameMat, 0, 1.02, 0.95, -0.3, 0, 0);
+      }
+
+      seatAnchor.set(0, 0.72, 0.2);
+      const shadow = createContactShadow(1.1);
+      shadow.scale.set(0.55, 1.25, 1);
+      root.add(shadow);
+    } else if (category === 'scooter') {
+      // Activa 4G Scooter
+      for (const wz of [-0.72, 0.68]) {
+        const wGrp = new THREE.Group();
+        wGrp.position.set(0, 0.27, wz);
+        wGrp.add(new THREE.Mesh(this.scooterWheelGeo, this.tireMat));
+        bodyPivot.add(wGrp);
+        wheels.push(wGrp);
+      }
+      addBox(bodyPivot, 0.52, 0.16, 1.1, this.darkMetalMat, 0, 0.34, 0);
+      addBox(bodyPivot, 0.54, 0.78, 0.32, paintMat, 0, 0.72, -0.58, -0.15, 0, 0, true);
+      addBox(bodyPivot, 0.54, 0.44, 0.84, paintMat, 0, 0.6, 0.42, 0, 0, 0, true);
+      addBox(bodyPivot, 0.46, 0.16, 0.76, this.seatMat, 0, 0.86, 0.38);
+      addBox(bodyPivot, 0.7, 0.12, 0.16, paintMat, 0, 1.14, -0.52);
+      addBox(bodyPivot, 0.24, 0.16, 0.08, this.headlightMat, 0, 1.12, -0.62);
+      addBox(bodyPivot, 0.26, 0.12, 0.08, this.taillightMat, 0, 0.74, 0.86);
+      seatAnchor.set(0, 0.74, 0.25);
+      const shadow = createContactShadow(0.95);
+      shadow.scale.set(0.6, 1.1, 1);
+      root.add(shadow);
+    } else if (category === 'suv' || category === 'monster') {
+      const isMonster = category === 'monster';
+      const liftY = isMonster ? 0.72 : 0;
+
+      // Tall boxy SUV body (Thar / Scorpio / Fortuner / G-Wagon)
+      addBox(bodyPivot, 2.18, 0.84, 4.35, paintMat, 0, 0.86 + liftY, 0, 0, 0, 0, true);
+      // Hood + rugged front bumper bullbar
+      addBox(bodyPivot, 2.24, 0.28, 0.35, accentMat, 0, 0.56 + liftY, -2.18);
+      addBox(bodyPivot, 1.5, 0.45, 0.12, this.darkMetalMat, 0, 0.84 + liftY, -2.19);
+      // Boxy cabin & roof rack
+      addBox(bodyPivot, 2.02, 0.86, 2.6, paintMat, 0, 1.66 + liftY, 0.32, 0, 0, 0, true);
+      addBox(bodyPivot, 1.88, 0.64, 2.66, this.glassMat, 0, 1.64 + liftY, 0.32);
+      addBox(bodyPivot, 2.06, 0.6, 2.18, this.glassMat, 0, 1.64 + liftY, 0.32);
+      addBox(bodyPivot, 1.82, 0.1, 2.2, this.darkMetalMat, 0, 2.15 + liftY, 0.32);
+
+      // Rear-mounted spare tire (signature Thar / G-Wagon detail!)
+      const spare = new THREE.Mesh(this.carWheelGeo, this.tireMat);
+      spare.rotation.y = Math.PI / 2;
+      spare.position.set(0, 1.05 + liftY, 2.26);
+      bodyPivot.add(spare);
+
+      // Headlights & Taillights
+      for (const sx of [-0.72, 0.72]) {
+        addBox(bodyPivot, 0.36, 0.24, 0.08, this.headlightMat, sx, 0.92 + liftY, -2.2);
+        addBox(bodyPivot, 0.36, 0.24, 0.08, this.taillightMat, sx, 0.92 + liftY, 2.2);
+      }
+
+      if (isMonster) {
+        // Heavy suspension axles underneath
+        addBox(bodyPivot, 2.5, 0.26, 0.26, this.chromeMat, 0, 0.86, -1.42);
+        addBox(bodyPivot, 2.5, 0.26, 0.26, this.chromeMat, 0, 0.86, 1.42);
+        addBox(bodyPivot, 0.95, 0.4, 2.9, this.darkMetalMat, 0, 1.05, 0);
+      }
+
+      const wheelY = isMonster ? 0.86 : 0.42;
+      const wheelX = isMonster ? 1.38 : 1.12;
+      const wheelZ = isMonster ? 1.42 : 1.34;
+      for (const [wx, wz] of [
+        [-wheelX, -wheelZ],
+        [wheelX, -wheelZ],
+        [-wheelX, wheelZ],
+        [wheelX, wheelZ],
+      ]) {
+        const wGrp = new THREE.Group();
+        wGrp.position.set(wx, wheelY, wz);
+        const tire = new THREE.Mesh(
+          isMonster ? this.monsterWheelGeo : this.carWheelGeo,
+          this.tireMat
+        );
+        tire.castShadow = true;
+        wGrp.add(tire);
+        if (isMonster) {
+          wGrp.add(new THREE.Mesh(this.monsterRimGeo, this.chromeMat));
+        }
+        bodyPivot.add(wGrp);
+        wheels.push(wGrp);
+      }
+
+      const shadow = createContactShadow(isMonster ? 2.75 : 2.3);
+      shadow.scale.set(0.75, 1.18, 1);
+      root.add(shadow);
+    } else if (category === 'supercar') {
+      // Bugatti / Lamborghini / Ferrari low aerodynamic wedge
+      addBox(bodyPivot, 2.22, 0.56, 4.55, paintMat, 0, 0.54, 0, 0, 0, 0, true);
+      addBox(bodyPivot, 2.28, 0.16, 4.65, accentMat, 0, 0.26, 0);
+      // Aerodynamic sloped front nose
+      addBox(bodyPivot, 2.08, 0.34, 1.35, paintMat, 0, 0.62, -1.62, 0.16, 0, 0);
+      // Sleek canopy cockpit
+      addBox(bodyPivot, 1.66, 0.52, 2.05, this.glassMat, 0, 1.04, 0.1);
+      addBox(bodyPivot, 1.54, 0.12, 1.55, paintMat, 0, 1.31, 0.15);
+      // Racing GT rear wing
+      addBox(bodyPivot, 2.1, 0.08, 0.42, accentMat, 0, 1.18, 2.04);
+      addBox(bodyPivot, 0.1, 0.38, 0.25, this.darkMetalMat, -0.68, 0.98, 2.0);
+      addBox(bodyPivot, 0.1, 0.38, 0.25, this.darkMetalMat, 0.68, 0.98, 2.0);
+
+      for (const sx of [-0.74, 0.74]) {
+        addBox(bodyPivot, 0.48, 0.14, 0.08, this.headlightMat, sx, 0.56, -2.3);
+        addBox(bodyPivot, 0.54, 0.14, 0.08, this.taillightMat, sx, 0.62, 2.3);
+      }
+
+      for (const [wx, wz] of [
+        [-1.12, -1.36],
+        [1.12, -1.36],
+        [-1.12, 1.36],
+        [1.12, 1.36],
+      ]) {
+        const w = new THREE.Mesh(this.carWheelGeo, this.tireMat);
+        w.position.set(wx, 0.4, wz);
+        w.castShadow = true;
+        bodyPivot.add(w);
+        wheels.push(w);
+      }
+
+      const shadow = createContactShadow(2.35);
+      shadow.scale.set(0.74, 1.2, 1);
+      root.add(shadow);
+    } else if (category === 'helicopter') {
+      // Flyable City Helicopter (Code 8000)
+      // Landing skids
+      addBox(bodyPivot, 0.12, 0.1, 3.6, this.darkMetalMat, -0.95, 0.1, -0.1);
+      addBox(bodyPivot, 0.12, 0.1, 3.6, this.darkMetalMat, 0.95, 0.1, -0.1);
+      addBox(bodyPivot, 0.1, 0.65, 0.1, this.darkMetalMat, -0.82, 0.4, -0.85, 0, 0, -0.2);
+      addBox(bodyPivot, 0.1, 0.65, 0.1, this.darkMetalMat, 0.82, 0.4, -0.85, 0, 0, 0.2);
+      addBox(bodyPivot, 0.1, 0.65, 0.1, this.darkMetalMat, -0.82, 0.4, 0.75, 0, 0, -0.2);
+      addBox(bodyPivot, 0.1, 0.65, 0.1, this.darkMetalMat, 0.82, 0.4, 0.75, 0, 0, 0.2);
+
+      // Cabin fuselage & nose glass canopy
+      addBox(bodyPivot, 1.85, 1.48, 3.2, paintMat, 0, 1.38, -0.1, 0, 0, 0, true);
+      addBox(bodyPivot, 1.72, 0.95, 1.45, this.glassMat, 0, 1.48, -1.25, 0.22, 0, 0);
+      addBox(bodyPivot, 1.9, 0.28, 2.75, accentMat, 0, 1.05, 0.05);
+
+      // Tail boom + tail fin
+      addBox(bodyPivot, 0.42, 0.45, 3.6, paintMat, 0, 1.56, 3.05, 0, 0, 0, true);
+      addBox(bodyPivot, 0.14, 1.15, 0.65, accentMat, 0, 2.02, 4.68, -0.2, 0, 0);
+
+      // Rotor mast
+      addBox(bodyPivot, 0.24, 0.55, 0.24, this.darkMetalMat, 0, 2.38, 0);
+
+      // Spinning main rotor (4 blades)
+      const mainRotor = new THREE.Group();
+      mainRotor.position.set(0, 2.66, 0);
+      addBox(mainRotor, 7.6, 0.06, 0.28, this.darkMetalMat, 0, 0, 0);
+      addBox(mainRotor, 0.28, 0.06, 7.6, this.darkMetalMat, 0, 0, 0);
+      bodyPivot.add(mainRotor);
+      rotors.push(mainRotor);
+
+      // Spinning tail rotor
+      const tailRotor = new THREE.Group();
+      tailRotor.position.set(0.16, 2.0, 4.72);
+      addBox(tailRotor, 0.06, 1.25, 0.14, this.chromeMat, 0, 0, 0);
+      bodyPivot.add(tailRotor);
+      rotors.push(tailRotor);
+
+      // Searchlight
+      addBox(bodyPivot, 0.35, 0.2, 0.15, this.headlightMat, 0, 0.85, -1.85);
+
+      const shadow = createContactShadow(2.9);
+      root.add(shadow);
+    } else if (category === 'plane') {
+      // Flyable Aero Stunt Plane (Code 555)
+      addBox(bodyPivot, 1.25, 1.15, 5.2, paintMat, 0, 1.25, 0, 0, 0, 0, true);
+      addBox(bodyPivot, 1.1, 0.65, 1.8, this.glassMat, 0, 1.92, -0.35);
+      addBox(bodyPivot, 8.6, 0.18, 1.65, accentMat, 0, 1.35, -0.55, 0, 0, 0, true);
+      addBox(bodyPivot, 2.8, 0.14, 0.78, accentMat, 0, 1.5, 2.35);
+      addBox(bodyPivot, 0.16, 1.55, 1.05, paintMat, 0, 2.15, 2.32, -0.18, 0, 0);
+      for (const lx of [-0.95, 0.95]) {
+        addBox(bodyPivot, 0.12, 0.75, 0.14, this.darkMetalMat, lx, 0.6, -1.1);
+        const w = new THREE.Mesh(this.scooterWheelGeo, this.tireMat);
+        w.position.set(lx, 0.28, -1.1);
+        bodyPivot.add(w);
+        wheels.push(w);
+      }
+      const prop = new THREE.Group();
+      prop.position.set(0, 1.25, -2.7);
+      addBox(prop, 2.1, 0.14, 0.06, this.chromeMat, 0, 0, 0);
+      addBox(prop, 0.14, 2.1, 0.06, this.chromeMat, 0, 0, 0);
+      bodyPivot.add(prop);
+      rotors.push(prop);
+      root.add(createContactShadow(3.6));
+    } else if (category === 'police') {
+      // Police Patrol SUV with Flashing Red/Blue Lightbar (Code 100)
+      addBox(bodyPivot, 2.22, 0.78, 4.45, paintMat, 0, 0.76, 0, 0, 0, 0, true);
+      addBox(bodyPivot, 2.26, 0.24, 4.48, accentMat, 0, 0.78, 0);
+      addBox(bodyPivot, 2.04, 0.74, 2.55, paintMat, 0, 1.52, 0.15, 0, 0, 0, true);
+      addBox(bodyPivot, 1.9, 0.52, 2.62, this.glassMat, 0, 1.5, 0.15);
+      addBox(bodyPivot, 0.58, 0.2, 0.26, this.taillightMat, -0.34, 1.98, 0.05);
+      addBox(bodyPivot, 0.58, 0.2, 0.26, this.neonMat, 0.34, 1.98, 0.05);
+      for (const sx of [-0.72, 0.72]) {
+        addBox(bodyPivot, 0.42, 0.22, 0.1, this.headlightMat, sx, 0.84, -2.25);
+        addBox(bodyPivot, 0.42, 0.2, 0.1, this.taillightMat, sx, 0.84, 2.25);
+      }
+      for (const [wx, wz] of [
+        [-1.14, -1.34],
+        [1.14, -1.34],
+        [-1.14, 1.34],
+        [1.14, 1.34],
+      ]) {
+        const w = new THREE.Mesh(this.carWheelGeo, this.tireMat);
+        w.position.set(wx, 0.42, wz);
+        bodyPivot.add(w);
+        wheels.push(w);
+      }
+      const shadow = createContactShadow(2.35);
+      shadow.scale.set(0.75, 1.18, 1);
+      root.add(shadow);
+    } else if (category === 'tank') {
+      // Army Battle Tank (Code 4040) — loads real /models/tank.glb!
+      const fallback = new THREE.Group();
+      addBox(fallback, 2.8, 0.95, 4.9, paintMat, 0, 0.75, 0, 0, 0, 0, true);
+      addBox(fallback, 0.55, 0.75, 5.1, this.tireMat, -1.45, 0.45, 0);
+      addBox(fallback, 0.55, 0.75, 5.1, this.tireMat, 1.45, 0.45, 0);
+      addBox(fallback, 1.9, 0.72, 2.1, paintMat, 0, 1.56, 0.15, 0, 0, 0, true);
+      addBox(fallback, 0.24, 0.24, 3.6, this.darkMetalMat, 0, 1.62, -2.15);
+      bodyPivot.add(fallback);
+      import('@/lib/three/glbLibrary').then(({ instantiateStaticGlb }) => {
+        instantiateStaticGlb('/models/tank.glb', {
+          targetHeight: 2.5,
+          yawOffset: Math.PI,
+          castShadow: false,
+        })
+          .then((glb) => {
+            bodyPivot.remove(fallback);
+            bodyPivot.add(glb);
+          })
+          .catch(() => {});
+      });
+      root.add(createContactShadow(3.1));
+    } else if (category === 'truck') {
+      // Heavy Cargo Truck (Code 1212) — loads real /models/truck-red.glb!
+      const fallback = new THREE.Group();
+      addBox(fallback, 2.4, 1.6, 2.2, paintMat, 0, 1.25, -1.9, 0, 0, 0, true);
+      addBox(fallback, 2.5, 2.3, 4.4, accentMat, 0, 1.7, 1.35, 0, 0, 0, true);
+      bodyPivot.add(fallback);
+      import('@/lib/three/glbLibrary').then(({ instantiateStaticGlb }) => {
+        instantiateStaticGlb('/models/truck-red.glb', {
+          targetHeight: 2.8,
+          yawOffset: Math.PI,
+          castShadow: false,
+        })
+          .then((glb) => {
+            bodyPivot.remove(fallback);
+            bodyPivot.add(glb);
+          })
+          .catch(() => {});
+      });
+      root.add(createContactShadow(3.0));
+    }
+
+    return {
+      root,
+      bodyPivot,
+      paintMat,
+      wheels,
+      rotors,
+      seatAnchor,
+      dispose: () => {
+        paintMat.dispose();
+        accentMat.dispose();
+      },
+    };
+  }
+
+  public dispose() {
+    this.ownedGeometries.forEach((g) => g.dispose());
+    this.ownedMaterials.forEach((m) => m.dispose());
+  }
+}
+
+/**
+ * Iconic White Indian Modern Safehouse Mansion + Turquoise Swimming Pool
+ */
+export function createIndianSafehouse(): THREE.Group {
+  const group = new THREE.Group();
+
+  const whiteWall = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+  const warmStone = new THREE.MeshLambertMaterial({ color: 0xd6d3d1 });
+  const accentDark = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+  const woodMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    roughness: 0.14,
+    metalness: 0.72,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.12,
+  });
+  const poolWater = new THREE.MeshLambertMaterial({
+    color: 0x06b6d4,
+    emissive: 0x0891b2,
+    emissiveIntensity: 0.25,
+  });
+
+  // Ground courtyard terrace pad
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(28, 0.22, 24), warmStone);
+  pad.position.set(0, 0.11, 0);
+  pad.receiveShadow = true;
+  group.add(pad);
+
+  // Ground floor main villa block
+  const floor1 = new THREE.Mesh(new THREE.BoxGeometry(16, 4.6, 11.5), whiteWall);
+  floor1.position.set(-2, 2.4, -3.5);
+  floor1.castShadow = true;
+  floor1.receiveShadow = true;
+  group.add(floor1);
+
+  // Second floor cantilevered modern block
+  const floor2 = new THREE.Mesh(new THREE.BoxGeometry(13.5, 4.2, 10.5), whiteWall);
+  floor2.position.set(-1.2, 6.7, -3.2);
+  floor2.castShadow = true;
+  floor2.receiveShadow = true;
+  group.add(floor2);
+
+  // Roof parapet dark trim
+  const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.45, 11.2), accentDark);
+  roofTrim.position.set(-1.2, 9.0, -3.2);
+  group.add(roofTrim);
+
+  // Balcony deck & glass railing
+  const balcony = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.3, 3.2), accentDark);
+  balcony.position.set(1.5, 4.65, 3.2);
+  group.add(balcony);
+
+  const balconyGlass = new THREE.Mesh(new THREE.BoxGeometry(8.4, 1.0, 0.12), glassMat);
+  balconyGlass.position.set(1.5, 5.25, 4.72);
+  group.add(balconyGlass);
+
+  // Large panoramic windows + wooden entrance door
+  const win1 = new THREE.Mesh(new THREE.BoxGeometry(5.5, 2.6, 0.15), glassMat);
+  win1.position.set(-4.5, 2.5, 2.32);
+  group.add(win1);
+
+  const win2 = new THREE.Mesh(new THREE.BoxGeometry(6.8, 2.4, 0.15), glassMat);
+  win2.position.set(0.8, 6.7, 2.12);
+  group.add(win2);
+
+  const door = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.2, 0.2), woodMat);
+  door.position.set(2.2, 1.75, 2.3);
+  group.add(door);
+
+  // Courtyard Swimming Pool on the right
+  const poolRim = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.32, 10.2), whiteWall);
+  poolRim.position.set(9.8, 0.22, -1.0);
+  group.add(poolRim);
+
+  const pool = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.36, 9.2), poolWater);
+  pool.position.set(9.8, 0.25, -1.0);
+  group.add(pool);
+
+  // Compound Boundary Walls + Front Gate Pillars (Authentic Villa Courtyard!)
+  const wallBack = new THREE.Mesh(new THREE.BoxGeometry(28.2, 1.9, 0.45), whiteWall);
+  wallBack.position.set(0, 0.95, -12.0);
+  const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.9, 24.0), whiteWall);
+  wallLeft.position.set(-14.0, 0.95, 0);
+  const wallRight = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.9, 24.0), whiteWall);
+  wallRight.position.set(14.0, 0.95, 0);
+  const pillarL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.7, 1.1), accentDark);
+  pillarL.position.set(-8.5, 1.35, 11.8);
+  const pillarR = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.7, 1.1), accentDark);
+  pillarR.position.set(8.5, 1.35, 11.8);
+  const gateLampMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  const lampL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.32, 0.55), gateLampMat);
+  lampL.position.set(-8.5, 2.86, 11.8);
+  const lampR = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.32, 0.55), gateLampMat);
+  lampR.position.set(8.5, 2.86, 11.8);
+  group.add(wallBack, wallLeft, wallRight, pillarL, pillarR, lampL, lampR);
+
+  return group;
+}
+
+/**
+ * Iconic Bangladesh Express 3-Car Passenger Train (Green & Red Locomotive + Coaches)
+ */
+export function createIndianExpressTrain(): THREE.Group {
+  const group = new THREE.Group();
+
+  const locoMat = new THREE.MeshLambertMaterial({ color: 0x059669 });
+  const coachGreen = new THREE.MeshLambertMaterial({ color: 0x047857 });
+  const stripeRed = new THREE.MeshLambertMaterial({ color: 0xdc2626 });
+  const stripeGold = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+  const roofMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+  const lightMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+
+  const makeCar = (zOffset: number, isLoco: boolean) => {
+    const car = new THREE.Group();
+    const len = 13.5;
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(3.1, 3.3, len), isLoco ? locoMat : coachGreen);
+    hull.position.y = 2.0;
+    hull.castShadow = true;
+    car.add(hull);
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.48, len + 0.04), stripeRed);
+    stripe.position.y = 1.65;
+    car.add(stripe);
+
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(3.18, 0.14, len + 0.06), stripeGold);
+    trim.position.y = 1.98;
+    car.add(trim);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.28, len - 0.2), roofMat);
+    roof.position.y = 3.74;
+    car.add(roof);
+
+    const windows = new THREE.Mesh(new THREE.BoxGeometry(3.18, 0.85, len - 2.0), glassMat);
+    windows.position.y = 2.68;
+    car.add(windows);
+
+    if (isLoco) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, 0.14), lightMat);
+      hl.position.set(0, 1.25, -len / 2 - 0.05);
+      car.add(hl);
+    }
+
+    car.position.z = zOffset;
+    group.add(car);
+  };
+
+  makeCar(-14.5, true);
+  makeCar(0, false);
+  makeCar(14.5, false);
+
+  return group;
+}
+
+/**
+ * Modern Glass-Front Bike & Car Showroom Landmark
+ */
+export function createVehicleShowroom(): THREE.Group {
+  const g = new THREE.Group();
+  const baseMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+  const wallMat = new THREE.MeshLambertMaterial({ color: 0xf1f5f9 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    roughness: 0.12,
+    metalness: 0.8,
+  });
+  const signMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+  const hall = new THREE.Mesh(new THREE.BoxGeometry(20, 8.2, 18), wallMat);
+  hall.position.y = 4.1;
+  hall.castShadow = true;
+  g.add(hall);
+
+  const glassFront = new THREE.Mesh(new THREE.BoxGeometry(0.25, 5.4, 15.2), glassMat);
+  glassFront.position.set(-10.05, 3.0, 0);
+  g.add(glassFront);
+
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.75, 19.4), baseMat);
+  canopy.position.y = 8.4;
+  g.add(canopy);
+
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.4, 11.5), signMat);
+  sign.position.set(-10.5, 7.6, 0);
+  g.add(sign);
+
+  return g;
+}
+
+/**
+ * City Hospital Landmark with Red Cross Emblem & Rooftop Helipad
+ */
+export function createCityHospital(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+  const redMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
+  const roofMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+
+  const main = new THREE.Mesh(new THREE.BoxGeometry(22, 14, 18), whiteMat);
+  main.position.y = 7;
+  main.castShadow = true;
+  g.add(main);
+
+  // Red Cross on East Wall facing Avenue
+  const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.4, 1.4), redMat);
+  crossV.position.set(11.1, 9.5, 0);
+  const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.4, 4.4), redMat);
+  crossH.position.set(11.1, 9.5, 0);
+  g.add(crossV, crossH);
+
+  // Window bands
+  for (const wy of [3.5, 7.2, 11.2]) {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(22.2, 1.1, 14.5), glassMat);
+    band.position.y = wy;
+    g.add(band);
+  }
+
+  // Rooftop Helipad Pad
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.8, 0.25, 16), roofMat);
+  pad.position.set(0, 14.15, 0);
+  g.add(pad);
+
+  return g;
+}
+
+/**
+ * Police Station Landmark with Twin Red/Blue Roof Beacons
+ */
+export function createPoliceStation(): THREE.Group {
+  const g = new THREE.Group();
+  const navyMat = new THREE.MeshLambertMaterial({ color: 0x1e3a8a });
+  const whiteMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+  const redGlow = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const blueGlow = new THREE.MeshBasicMaterial({ color: 0x3b82f6 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(18, 9, 16), whiteMat);
+  body.position.y = 4.5;
+  body.castShadow = true;
+  g.add(body);
+
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(18.4, 1.6, 16.4), navyMat);
+  trim.position.y = 8.4;
+  g.add(trim);
+
+  const beaconR = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.6, 2.2), redGlow);
+  beaconR.position.set(-9.1, 9.5, -1.6);
+  const beaconB = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.6, 2.2), blueGlow);
+  beaconB.position.set(-9.1, 9.5, 1.6);
+  g.add(beaconR, beaconB);
+
+  return g;
+}
+
+/**
+ * Iconic Yellow Tower Crane & Construction Site Structure
+ */
+export function createConstructionCrane(): THREE.Group {
+  const g = new THREE.Group();
+  const yellowMat = new THREE.MeshLambertMaterial({ color: 0xeab308 });
+  const concreteMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+  const steelMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+
+  // Half-built concrete slabs + pillars
+  for (let floor = 0; floor < 4; floor++) {
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(15, 0.55, 15), concreteMat);
+    slab.position.y = floor * 4.2 + 0.3;
+    g.add(slab);
+  }
+  for (const [px, pz] of [
+    [-6.5, -6.5],
+    [6.5, -6.5],
+    [-6.5, 6.5],
+    [6.5, 6.5],
+  ]) {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(1.1, 16.5, 1.1), concreteMat);
+    col.position.set(px, 8.25, pz);
+    g.add(col);
+  }
+
+  // Tall Yellow Crane Mast + Horizontal Jib Arm
+  const mast = new THREE.Mesh(new THREE.BoxGeometry(1.5, 34, 1.5), yellowMat);
+  mast.position.set(8.2, 17, 0);
+  g.add(mast);
+
+  const jib = new THREE.Mesh(new THREE.BoxGeometry(28, 1.3, 1.3), yellowMat);
+  jib.position.set(-1.5, 33.2, 0);
+  g.add(jib);
+
+  const cable = new THREE.Mesh(new THREE.BoxGeometry(0.16, 12, 0.16), steelMat);
+  cable.position.set(-11, 27, 0);
+  g.add(cable);
+
+  return g;
+}
+
+/**
+ * Parked Commercial Jumbo Jetliner at the International Airport Apron
+ */
+export function createAirportJetliner(): THREE.Group {
+  const g = new THREE.Group();
+  const fuselageMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+  const greenMat = new THREE.MeshLambertMaterial({ color: 0x059669 });
+  const redMat = new THREE.MeshLambertMaterial({ color: 0xdc2626 });
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.0, 26, 14), fuselageMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.y = 3.2;
+  body.castShadow = true;
+  g.add(body);
+
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(2.05, 5.2, 14), fuselageMat);
+  nose.rotation.x = -Math.PI / 2;
+  nose.position.set(0, 3.2, -15.5);
+  g.add(nose);
+
+  const wings = new THREE.Mesh(new THREE.BoxGeometry(27, 0.45, 5.4), fuselageMat);
+  wings.position.set(0, 2.7, -1.5);
+  g.add(wings);
+
+  const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.45, 6.2, 4.6), greenMat);
+  tailFin.position.set(0, 6.2, 11.2);
+  g.add(tailFin);
+
+  const tailDot = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.52, 12), redMat);
+  tailDot.rotation.z = Math.PI / 2;
+  tailDot.position.set(0, 6.6, 11.4);
+  g.add(tailDot);
+
+  for (const ex of [-6.8, 6.8]) {
+    const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 3.6, 10), darkMat);
+    engine.rotation.x = Math.PI / 2;
+    engine.position.set(ex, 1.9, -2.5);
+    g.add(engine);
+  }
+
+  return g;
+}
+
+/**
+ * Wearable Dual-Thruster Jetpack attached to runner avatar back when Code 320/330 active
+ */
+export function createJetpackAttachment(): { group: THREE.Group; flameMesh: THREE.Mesh } {
+  const group = new THREE.Group();
+  const metal = new THREE.MeshLambertMaterial({ color: 0x334155 });
+  const accent = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.9,
+  });
+
+  const tankGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.54, 10);
+  const leftTank = new THREE.Mesh(tankGeo, metal);
+  leftTank.position.set(-0.15, 1.12, 0.32);
+  const rightTank = new THREE.Mesh(tankGeo, metal);
+  rightTank.position.set(0.15, 1.12, 0.32);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.14), accent);
+  bridge.position.set(0, 1.22, 0.32);
+
+  const flameMesh = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.65, 8), flameMat);
+  flameMesh.rotation.x = Math.PI;
+  flameMesh.position.set(0, 0.52, 0.32);
+  flameMesh.visible = false;
+
+  group.add(leftTank, rightTank, bridge, flameMesh);
+  group.visible = false;
+  return { group, flameMesh };
+}
+
+/**
+ * Jurassic Dino Park Entrance Gate & Perimeter Fence (NW Zone)
+ */
+export function createJurassicDinoParkGate(): THREE.Group {
+  const g = new THREE.Group();
+  const stoneMat = new THREE.MeshLambertMaterial({ color: 0x44403c });
+  const timberMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+  const torchMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+  const fenceMat = new THREE.MeshLambertMaterial({ color: 0x57534e });
+
+  // Ground dirt clearing inside Dino Park
+  const dirt = new THREE.Mesh(
+    new THREE.CircleGeometry(33, 28),
+    new THREE.MeshLambertMaterial({ color: 0x5c5346 })
+  );
+  dirt.rotation.x = -Math.PI / 2;
+  dirt.position.y = 0.04;
+  g.add(dirt);
+
+  // Iconic Jurassic Twin Stone Arch Pillars at South Entrance (z = +32)
+  for (const sx of [-5.2, 5.2]) {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 9.5, 2.2), stoneMat);
+    pillar.position.set(sx, 4.75, 32);
+    g.add(pillar);
+    const flame = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 8), torchMat);
+    flame.position.set(sx, 10.1, 32);
+    g.add(flame);
+  }
+  const archBeam = new THREE.Mesh(new THREE.BoxGeometry(13.2, 2.1, 2.4), timberMat);
+  archBeam.position.set(0, 8.8, 32);
+  g.add(archBeam);
+
+  // Canvas Signboard: "JURASSIC DINO PARK"
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 96;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#1c1917';
+    ctx.fillRect(0, 0, 512, 96);
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, 504, 88);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '900 40px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('JURASSIC DINO PARK', 256, 50);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const signMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(11.4, 1.85),
+    new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })
+  );
+  signMesh.position.set(0, 8.8, 33.25);
+  g.add(signMesh);
+
+  // Octagonal Perimeter Electric Fence Posts (leaving entrance gap on south)
+  const postCount = 24;
+  for (let i = 0; i < postCount; i++) {
+    const angle = (i / postCount) * Math.PI * 2;
+    const px = Math.sin(angle) * 33;
+    const pz = Math.cos(angle) * 33;
+    if (pz > 28 && Math.abs(px) < 7.5) continue; // Entrance gate opening
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.55, 5.2, 0.55), fenceMat);
+    post.position.set(px, 2.6, pz);
+    g.add(post);
+  }
+
+  return g;
+}

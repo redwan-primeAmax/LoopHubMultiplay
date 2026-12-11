@@ -15,12 +15,12 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { GAME_REGISTRY, getGameById } from '@/games/registry';
+import { getGameById } from '@/games/registry';
 import SubwayDash3D from '@/games/subway-dash/SubwayDash3D';
 import OpenWorld3D from '@/games/open-world/OpenWorld3D';
 import BumperRing3D from '@/games/bumper-ring/BumperRing3D';
+import BaperRasta3D from '@/games/baper-rasta/BaperRasta3D';
 import { useLocalRoomDiscovery, useMultiplayerRoom } from '@/lib/p2p/useMultiplayerRoom';
-import { GameSquircleIcon } from './GameRoomGate';
 import HostLobbyPanel from './HostLobbyPanel';
 import MultiplayerTestPanel from './MultiplayerTestPanel';
 import { QrCodeDisplay, QrScannerModal } from './QrPairWidgets';
@@ -82,7 +82,7 @@ export default function ArcadeHub({
     clearError();
     setJoinError(null);
     setShowDiagnostics(false);
-    const startGameId = preferredGameId || (initialGameId ? getGameById(initialGameId).id : 'subway-dash');
+    const startGameId = preferredGameId || (initialGameId ? getGameById(initialGameId).id : 'open-world');
     controller.createHostRoom(playerName || 'Host', startGameId);
     setActiveView('lobby');
   };
@@ -148,92 +148,70 @@ export default function ArcadeHub({
     setActiveView('home');
   };
 
-  const playableGames = GAME_REGISTRY.filter((g) => g.status === 'playable');
+  const isPlaying = Boolean(room && activeView === 'playing');
 
   return (
     <div className="min-h-screen bg-[#0B1120] text-[#F8FAFC]">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B1120]/95">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-5 py-3.5">
-          <button
-            type="button"
-            onClick={() => {
-              if (activeView === 'playing') return;
-              setShowDiagnostics(false);
-              setActiveView(room ? 'lobby' : 'home');
-            }}
-            className="font-display text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0"
-          >
-            LanPlay Arcade
-          </button>
-
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
+      {/* Strict 3-Zone Top Bar (Hidden during native fullscreen Play-Store gameplay) */}
+      {!isPlaying && (
+        <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B1120]/95">
+          <div className="mx-auto flex max-w-5xl items-center justify-between gap-8 px-5 py-3.5">
             <button
               type="button"
               onClick={() => {
-                if (activeView === 'playing') return;
                 setShowDiagnostics(false);
                 setActiveView(room ? 'lobby' : 'home');
               }}
-              className={`transition-colors whitespace-nowrap shrink-0 hover:text-white ${
-                !showDiagnostics && activeView !== 'playing'
-                  ? 'text-amber-400 underline underline-offset-4'
-                  : ''
-              }`}
+              className="font-display text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0"
             >
-              {room ? 'Room Lobby' : 'Create / Join'}
+              LanPlay Arcade
             </button>
-            <a
-              href="#games-catalog"
-              onClick={() => {
-                if (activeView === 'playing') return;
-                setShowDiagnostics(false);
-                if (!room) setActiveView('home');
-              }}
-              className="transition-colors whitespace-nowrap shrink-0 hover:text-white"
-            >
-              Games
-            </a>
-            <button
-              type="button"
-              onClick={() => {
-                if (activeView === 'playing') return;
-                setShowDiagnostics((v) => !v);
-              }}
-              className={`transition-colors whitespace-nowrap shrink-0 hover:text-white ${
-                showDiagnostics ? 'text-amber-400 underline underline-offset-4' : ''
-              }`}
-            >
-              Network Test
-            </button>
-          </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (room) {
+            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
+              <button
+                type="button"
+                onClick={() => {
                   setShowDiagnostics(false);
-                  setActiveView(room.phase === 'PLAYING' ? 'playing' : 'lobby');
-                } else {
-                  handleCreateRoom();
-                }
-              }}
-              className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
-            >
-              {room ? `Room ${room.roomCode}` : 'Create Room'}
-            </button>
-          </div>
-        </div>
-      </header>
+                  setActiveView(room ? 'lobby' : 'home');
+                }}
+                className={`transition-colors whitespace-nowrap shrink-0 hover:text-white ${
+                  !showDiagnostics ? 'text-amber-400 underline underline-offset-4' : ''
+                }`}
+              >
+                {room ? 'Room Lobby' : 'Create / Join'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDiagnostics((v) => !v)}
+                className={`transition-colors whitespace-nowrap shrink-0 hover:text-white ${
+                  showDiagnostics ? 'text-amber-400 underline underline-offset-4' : ''
+                }`}
+              >
+                Network Test
+              </button>
+            </nav>
 
-      <main
-        className={
-          activeView === 'playing'
-            ? 'mx-auto max-w-[1440px] px-3 py-3'
-            : 'mx-auto max-w-6xl px-5 py-7'
-        }
-      >
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (room) {
+                    setShowDiagnostics(false);
+                    setActiveView(room.phase === 'PLAYING' ? 'playing' : 'lobby');
+                  } else {
+                    handleCreateRoom();
+                  }
+                }}
+                className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
+              >
+                {room ? `Room ${room.roomCode}` : 'Create Room'}
+              </button>
+            </div>
+          </div>
+        </header>
+      )}
+
+      <main className={isPlaying ? '' : 'mx-auto max-w-5xl px-5 py-8'}>
         {error && (
           <div className="mb-5 flex items-center justify-between rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
             <span>{error}</span>
@@ -259,6 +237,16 @@ export default function ArcadeHub({
             >
               {room.gameId === 'open-world' ? (
                 <OpenWorld3D
+                  key={activeSeed}
+                  controller={controller}
+                  room={room}
+                  localPlayerId={localPlayerId}
+                  isHost={isHost}
+                  seed={activeSeed}
+                  onExitToLobby={() => setActiveView('lobby')}
+                />
+              ) : room.gameId === 'baper-rasta' ? (
+                <BaperRasta3D
                   key={activeSeed}
                   controller={controller}
                   room={room}
@@ -544,65 +532,6 @@ export default function ArcadeHub({
                       </div>
                     )}
                   </div>
-                </div>
-              </section>
-
-              {/* Games Included in Every Room (Preview Catalog) */}
-              <section id="games-catalog" className="space-y-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <div>
-                    <h2 className="font-display text-2xl font-bold text-white">
-                      Games Inside Every Room
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      Create a room above first — then the Host chooses any of these 3D games in the lobby.
-                    </p>
-                  </div>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    {playableGames.length} 3D Multiplayer Games
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-                  {playableGames.map((game) => (
-                    <div
-                      key={game.id}
-                      className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#131C31] p-5"
-                    >
-                      <div className="space-y-3.5">
-                        <div className="flex items-start justify-between gap-3">
-                          <GameSquircleIcon game={game} size="md" />
-                          <button
-                            type="button"
-                            onClick={() => handleCreateRoom(game.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-amber-500/50 hover:text-amber-400 transition-colors whitespace-nowrap shrink-0"
-                          >
-                            Host Room
-                          </button>
-                        </div>
-                        <div className="space-y-1">
-                          <h3 className="font-display text-xl font-bold text-white">
-                            {game.title}
-                          </h3>
-                          <div className="flex items-center gap-2 text-xs text-slate-400 tabular-nums">
-                            <span>{game.category}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              {game.minPlayers}–{game.maxPlayers} Players
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>{game.avgDuration}</span>
-                          </div>
-                          <p className="pt-1 text-xs leading-relaxed text-slate-300">
-                            {game.tagline}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="mt-4 border-t border-white/10 pt-3 text-[11px] text-slate-400">
-                        {game.controlsSummary}
-                      </div>
-                    </div>
-                  ))}
                 </div>
               </section>
             </motion.div>

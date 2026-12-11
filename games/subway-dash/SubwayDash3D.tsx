@@ -19,6 +19,7 @@ import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
 import { soundFx } from '@/lib/audio/soundFx';
 import { GameActionButton } from '@/components/VirtualGamepad';
+import LandscapeGameShell from '@/components/LandscapeGameShell';
 import {
   createRunnerAvatar,
   createStudioRenderer,
@@ -573,8 +574,9 @@ export default function SubwayDash3D({
   };
 
   return (
-    <div className="relative h-[calc(100vh-76px)] min-h-[540px] w-full overflow-hidden rounded-2xl border border-white/10 bg-[#0B1120]">
-      {/* Dedicated WebGL Mount */}
+    <LandscapeGameShell gameTitle="Subway Dash 3D">
+      <div className="relative h-full w-full overflow-hidden bg-[#0B1120]">
+        {/* Dedicated WebGL Mount */}
       <div
         ref={mountRef}
         onPointerDown={(e) => {
@@ -792,5 +794,6 @@ export default function SubwayDash3D({
         )}
       </div>
     </div>
+    </LandscapeGameShell>
   );
 }

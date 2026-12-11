@@ -16,6 +16,7 @@ import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
 import { soundFx } from '@/lib/audio/soundFx';
 import { GameActionButton, JoystickVector, VirtualJoystick } from '@/components/VirtualGamepad';
+import LandscapeGameShell from '@/components/LandscapeGameShell';
 import { createBumperKart, createStudioRenderer } from '@/lib/three/sceneKit';
 import { createInitialBumperWorld, stepBumperWorld } from './engine';
 import { BumperInput, BumperKartState, BumperWorldSnapshot, INITIAL_ARENA_RADIUS } from './types';
@@ -355,16 +356,23 @@ export default function BumperRing3D({
         mesh.visible = k.y > -22;
       }
 
-      // Dynamic Arena Camera framing local player + ring center
+      // Tight Player-Tracking Camera: follows your kart right up to & beyond the arena border!
       const me = world.karts.find((k) => k.id === localPlayerId);
-      if (me && !me.eliminated) {
-        _camPos.set(me.x * 0.65, 22, me.z * 0.65 + 24);
-        _camTarget.set(me.x * 0.35, 0, me.z * 0.35);
+      if (me && (!me.eliminated || me.y > -16)) {
+        const clampedY = Math.max(-12, me.y);
+        _camPos.set(me.x * 0.98, clampedY + 17.5, me.z * 0.98 + 19.5);
+        _camTarget.set(me.x, clampedY + 0.4, me.z);
       } else {
-        _camPos.set(0, 26, 28);
-        _camTarget.set(0, 0, 0);
+        const alive = world.karts.find((k) => !k.eliminated);
+        if (alive) {
+          _camPos.set(alive.x * 0.92, 18.5, alive.z * 0.92 + 21);
+          _camTarget.set(alive.x, 0.4, alive.z);
+        } else {
+          _camPos.set(0, 24, 26);
+          _camTarget.set(0, 0, 0);
+        }
       }
-      camera.position.lerp(_camPos, Math.min(1, dt * 6));
+      camera.position.lerp(_camPos, 1 - Math.exp(-9.5 * dt));
       camera.lookAt(_camTarget);
 
       if (now - lastUiSync > 95) {
@@ -399,8 +407,9 @@ export default function BumperRing3D({
   };
 
   return (
-    <div className="relative h-[calc(100vh-76px)] min-h-[540px] w-full overflow-hidden rounded-2xl border border-white/10 bg-[#0B1120]">
-      <div ref={mountRef} className="h-full w-full touch-none select-none" />
+    <LandscapeGameShell gameTitle="Bumper Ring 3D">
+      <div className="relative h-full w-full overflow-hidden bg-[#0B1120]">
+        <div ref={mountRef} className="h-full w-full touch-none select-none" />
 
       {/* Top HUD */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2">
@@ -555,5 +564,6 @@ export default function BumperRing3D({
         )}
       </div>
     </div>
+    </LandscapeGameShell>
   );
 }

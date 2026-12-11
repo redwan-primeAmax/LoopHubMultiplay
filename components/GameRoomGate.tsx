@@ -4,8 +4,9 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bike,
   Camera,
-  Car,
+  Flame,
   Link2,
   Play,
   Radio,
@@ -36,12 +37,14 @@ export function GameSquircleIcon({
 
   return (
     <div
-      className={`${dims} bg-gradient-to-br ${game.iconBg} flex shrink-0 items-center justify-center shadow-lg ring-1 ring-white/20`}
+      className={`${dims} bg-gradient-to-br ${game.iconBg} flex shrink-0 items-center justify-center shadow-lg ring-1 ring-white/25`}
     >
       {game.id === 'subway-dash' ? (
         <TrainFront className={`${iconDims} text-white`} />
       ) : game.id === 'open-world' ? (
-        <Car className={`${iconDims} text-white`} />
+        <Bike className={`${iconDims} text-white`} />
+      ) : game.id === 'baper-rasta' ? (
+        <Flame className={`${iconDims} text-white`} />
       ) : (
         <Shield className={`${iconDims} text-white`} />
       )}

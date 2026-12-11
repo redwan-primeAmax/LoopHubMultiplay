@@ -79,6 +79,21 @@ class SoundEngine {
     setTimeout(() => this.playTone(659.25, 783.99, 0.15, 'triangle', 0.08), 110);
     setTimeout(() => this.playTone(783.99, 1046.5, 0.3, 'triangle', 0.09), 220);
   }
+
+  playHorn() {
+    // Classic twin-tone Indian bike/SUV horn beep
+    this.playTone(420, 420, 0.16, 'sawtooth', 0.055);
+    this.playTone(525, 525, 0.16, 'triangle', 0.045);
+  }
+
+  playKeypadBeep(digitIndex = 0) {
+    this.playTone(640 + (digitIndex % 10) * 38, 640 + (digitIndex % 10) * 38, 0.055, 'sine', 0.05);
+  }
+
+  playCheatSuccess() {
+    this.playTone(587.33, 880, 0.11, 'triangle', 0.075);
+    setTimeout(() => this.playTone(880, 1174.66, 0.16, 'triangle', 0.08), 95);
+  }
 }
 
 export const soundFx = new SoundEngine();

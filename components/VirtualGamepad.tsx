@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export interface JoystickVector {
   x: number; // -1 (left) .. +1 (right)
@@ -14,13 +14,33 @@ interface VirtualJoystickProps {
 
 /**
  * Multi-touch safe 360° virtual thumbstick using Pointer Capture + touch-none.
- * Never scrolls the page or gets stuck on pointercancel/leave.
+ * Never scrolls the page or gets stuck on unmount, blur, pointercancel, or leave.
  */
 export function VirtualJoystick({ onChange, label = 'Move' }: VirtualJoystickProps) {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const activePointerId = useRef<number | null>(null);
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
   const [knob, setKnob] = useState({ x: 0, y: 0, active: false });
-  const maxRadius = 40;
+  const maxRadius = 38;
+
+  // Always zero-out vector on unmount, blur, or tab switch so vehicle transitions never inherit stale input
+  useEffect(() => {
+    const clearAll = () => {
+      activePointerId.current = null;
+      setKnob({ x: 0, y: 0, active: false });
+      onChangeRef.current({ x: 0, y: 0 });
+    };
+    window.addEventListener('blur', clearAll);
+    document.addEventListener('visibilitychange', clearAll);
+    return () => {
+      window.removeEventListener('blur', clearAll);
+      document.removeEventListener('visibilitychange', clearAll);
+      onChangeRef.current({ x: 0, y: 0 });
+    };
+  }, []);
 
   const updateFromClient = (clientX: number, clientY: number) => {
     const el = baseRef.current;
@@ -37,7 +57,7 @@ export function VirtualJoystick({ onChange, label = 'Move' }: VirtualJoystickPro
     }
     setKnob({ x: dx, y: dy, active: true });
     // Normalize: +x = right, +y = up (invert screen Y)
-    onChange({
+    onChangeRef.current({
       x: Math.abs(dx / maxRadius) < 0.12 ? 0 : dx / maxRadius,
       y: Math.abs(-dy / maxRadius) < 0.12 ? 0 : -dy / maxRadius,
     });
@@ -46,7 +66,7 @@ export function VirtualJoystick({ onChange, label = 'Move' }: VirtualJoystickPro
   const resetStick = () => {
     activePointerId.current = null;
     setKnob({ x: 0, y: 0, active: false });
-    onChange({ x: 0, y: 0 });
+    onChangeRef.current({ x: 0, y: 0 });
   };
 
   return (
@@ -81,6 +101,9 @@ export function VirtualJoystick({ onChange, label = 'Move' }: VirtualJoystickPro
         onPointerCancel={(e) => {
           if (activePointerId.current !== e.pointerId) return;
           resetStick();
+        }}
+        onLostPointerCapture={() => {
+          if (activePointerId.current !== null) resetStick();
         }}
         className={`relative h-28 w-28 touch-none select-none rounded-full border-2 transition-colors ${
           knob.active
