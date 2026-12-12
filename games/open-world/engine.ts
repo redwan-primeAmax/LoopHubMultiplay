@@ -277,6 +277,14 @@ function makeVehicleFromSpec(
   rotY: number,
   spawnedByCheat = false
 ): OpenWorldVehicle {
+  const maxSeats =
+    spec.category === 'suv' ||
+    spec.category === 'police' ||
+    spec.category === 'truck' ||
+    spec.category === 'helicopter' ||
+    spec.category === 'monster'
+      ? 4
+      : 2;
   return {
     id,
     modelId: spec.modelId,
@@ -300,6 +308,9 @@ function makeVehicleFromSpec(
     color: spec.defaultColor,
     accentColor: spec.accentColor,
     driverId: null,
+    maxSeats,
+    passengerIds: [],
+    steerAngle: 0,
     spawnedByCheat,
     brakeHoldSec: 0,
   };
@@ -328,10 +339,12 @@ export function createInitialOpenWorld(
       rotY: Math.PI, // Facing out of the White Mansion driveway toward the open avenue
       speed: 0,
       vehicleId: null,
+      seatIndex: 0,
       hasJetpack: false,
       jetpackActive: false,
       health: 100,
       infinityHealth: false,
+      wastedTimer: 0,
       wantedStars: 0,
       weapon: 'fists',
       outfitId: outfitCycle[idx % outfitCycle.length],
@@ -627,9 +640,61 @@ export function stepOpenWorld(
       })),
   ];
 
+  const detachPlayerFromVehicle = (p: OpenWorldPlayer) => {
+    if (!p.vehicleId) return;
+    const veh = vehicles.find((v) => v.id === p.vehicleId);
+    if (veh) {
+      if (veh.driverId === p.id) {
+        veh.driverId = null;
+        veh.pitch = 0;
+        veh.roll = 0;
+        veh.brakeHoldSec = 0;
+      }
+      veh.passengerIds = (veh.passengerIds || []).filter((pid) => pid !== p.id);
+      const exitDist =
+        veh.category === 'superbike' ||
+        veh.category === 'cruiser' ||
+        veh.category === 'scooter'
+          ? 1.75
+          : 2.85;
+      const side = (p.seatIndex ?? 0) % 2 === 1 ? -1 : 1;
+      p.x = veh.x + Math.cos(veh.rotY) * exitDist * side;
+      p.z = veh.z - Math.sin(veh.rotY) * exitDist * side;
+      p.y = Math.max(0, veh.y);
+      p.vy = 0;
+      p.speed = 0;
+    }
+    p.vehicleId = null;
+    p.seatIndex = 0;
+  };
+
   const players = world.players.map((orig) => {
     const p = { ...orig };
     p.fireCooldown = Math.max(0, p.fireCooldown - dt);
+
+    if (p.wastedTimer && p.wastedTimer > 0) {
+      p.wastedTimer = Math.max(0, p.wastedTimer - dt);
+      if (p.wastedTimer <= 0) {
+        p.x = -24 + ((p.slot - 1) % 3) * 2.5;
+        p.z = -42;
+        p.y = 0;
+        p.vy = 0;
+        p.speed = 0;
+        p.health = 100;
+        p.wantedStars = 0;
+        setToast('Discharged from City Hospital (+100 HP)', p.name);
+      }
+      return p;
+    }
+
+    if (!p.infinityHealth && p.health <= 0) {
+      detachPlayerFromVehicle(p);
+      p.health = 0;
+      p.wastedTimer = 2.6;
+      p.wantedStars = 0;
+      setToast('WASTED! City Hospital Ambulance dispatched', p.name);
+      return p;
+    }
 
     let inp: OpenWorldInput = inputs.get(p.id) || { forward: 0, turn: 0 };
 
@@ -723,9 +788,7 @@ export function stepOpenWorld(
             cheatTriggeredBy.push(p.id);
           } else if (code === '1120') {
             if (p.vehicleId) {
-              const v = vehicles.find((car) => car.id === p.vehicleId);
-              if (v) v.driverId = null;
-              p.vehicleId = null;
+              detachPlayerFromVehicle(p);
             }
             p.y = 92;
             p.vy = -2;
@@ -843,33 +906,17 @@ export function stepOpenWorld(
       }
     }
 
-    // 2. Enter / Exit Vehicle toggle (NEVER inherits stray speed or reverse state!)
+    // 2. Enter / Exit Vehicle toggle (Supports Driver Seat 0 + Passenger Seats 1..3!)
     if (inp.toggleVehicle) {
       if (p.vehicleId) {
-        const veh = vehicles.find((v) => v.id === p.vehicleId);
-        if (veh) {
-          veh.driverId = null;
-          veh.pitch = 0;
-          veh.roll = 0;
-          veh.brakeHoldSec = 0;
-          const exitDist =
-            veh.category === 'superbike' ||
-            veh.category === 'cruiser' ||
-            veh.category === 'scooter'
-              ? 1.75
-              : 2.8;
-          p.x = veh.x + Math.cos(veh.rotY) * exitDist;
-          p.z = veh.z - Math.sin(veh.rotY) * exitDist;
-          p.y = Math.max(0, veh.y);
-          p.vy = 0;
-          p.speed = 0;
-        }
-        p.vehicleId = null;
+        detachPlayerFromVehicle(p);
       } else {
         let bestVeh: OpenWorldVehicle | null = null;
-        let bestDist = 9.0;
+        let bestDist = 9.5;
         for (const veh of vehicles) {
-          if (veh.driverId) continue;
+          const maxSeats = veh.maxSeats ?? 2;
+          const hasFreeSeat = !veh.driverId || (veh.passengerIds?.length ?? 0) < maxSeats - 1;
+          if (!hasFreeSeat) continue;
           const dist = Math.hypot(veh.x - p.x, veh.z - p.z);
           if (dist < bestDist) {
             bestDist = dist;
@@ -877,9 +924,15 @@ export function stepOpenWorld(
           }
         }
         if (bestVeh) {
-          bestVeh.driverId = p.id;
+          if (!bestVeh.driverId) {
+            bestVeh.driverId = p.id;
+            p.seatIndex = 0;
+          } else {
+            bestVeh.passengerIds = [...(bestVeh.passengerIds || []), p.id];
+            p.seatIndex = bestVeh.passengerIds.length;
+          }
           bestVeh.brakeHoldSec = 0;
-          if (Math.abs(bestVeh.speed) < 2.5) bestVeh.speed = 0;
+          if (Math.abs(bestVeh.speed) < 2.0) bestVeh.speed = 0;
           p.vehicleId = bestVeh.id;
           p.jetpackActive = false;
           p.speed = bestVeh.speed;
@@ -887,10 +940,16 @@ export function stepOpenWorld(
       }
     }
 
-    // 3. Weapon Fire (On-Foot Pistol/AK-47/RPG/Fists OR Army Tank Cannon!)
+    // 3. Weapon Fire & Tactical TPS Aim (On-Foot Pistol/AK-47/RPG/Fists OR Army Tank Cannon!)
     const activeVeh = p.vehicleId ? vehicles.find((v) => v.id === p.vehicleId) || null : null;
+    const isDriverOfVeh = Boolean(activeVeh && activeVeh.driverId === p.id);
+
+    if (!activeVeh && inp.aiming && typeof inp.cameraYaw === 'number') {
+      p.rotY = lerpAngleShortest(p.rotY, inp.cameraYaw, 18 * dt);
+    }
+
     if (inp.fire && p.fireCooldown <= 0) {
-      if (activeVeh && activeVeh.category === 'tank') {
+      if (activeVeh && activeVeh.category === 'tank' && isDriverOfVeh) {
         p.fireCooldown = 0.85;
         const aimYaw = activeVeh.rotY;
         projectiles.push({
@@ -909,16 +968,30 @@ export function stepOpenWorld(
       } else if (!activeVeh) {
         const wSpec = WEAPON_CATALOG.find((w) => w.id === p.weapon) || WEAPON_CATALOG[0];
         p.fireCooldown = wSpec.cooldown;
-        // Aim toward camera yaw if available for crisp TPS shooting!
         if (typeof inp.cameraYaw === 'number') {
           p.rotY = inp.cameraYaw;
         }
-        const aimYaw = p.rotY;
+        let aimYaw = p.rotY;
+        // Subtle TPS aim-assist within 12-degree cone up to 42m for responsive shooting
+        let bestAssistDist = 42;
+        for (const c of creatures) {
+          const dx = c.x - p.x;
+          const dz = c.z - p.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 1 || dist > bestAssistDist) continue;
+          const targetYaw = Math.atan2(-dx, -dz);
+          let diff = ((targetYaw - aimYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (diff < -Math.PI) diff += Math.PI * 2;
+          if (Math.abs(diff) < (inp.aiming ? 0.28 : 0.18)) {
+            bestAssistDist = dist;
+            aimYaw = targetYaw;
+            p.rotY = aimYaw;
+          }
+        }
         if (p.weapon === 'fists') {
-          // Melee punch nearby creatures
           for (const c of creatures) {
-            if (Math.hypot(c.x - p.x, c.z - p.z) < 3.5) {
-              c.hp -= 35;
+            if (Math.hypot(c.x - p.x, c.z - p.z) < 3.6) {
+              c.hp -= 38;
               c.state = 'run';
               p.stuntScore += 40;
               if (c.kind === 'npc') p.wantedStars = Math.min(5, p.wantedStars + 1);
@@ -927,15 +1000,16 @@ export function stepOpenWorld(
         } else {
           const isRpg = p.weapon === 'rpg';
           const projSpeed = isRpg ? 54 : 95;
+          const pitchLift = Math.max(-0.4, Math.min(0.4, (0.22 - (inp.cameraPitch ?? 0.22)) * 0.85));
           projectiles.push({
             id: Math.floor(world.elapsedMs * 10) + projectiles.length + 1,
             ownerId: p.id,
             kind: isRpg ? 'rpg' : 'bullet',
             x: p.x - Math.sin(aimYaw) * 1.1,
-            y: p.y + 1.35,
+            y: p.y + 1.38,
             z: p.z - Math.cos(aimYaw) * 1.1,
             vx: -Math.sin(aimYaw) * projSpeed,
-            vy: 0,
+            vy: pitchLift * projSpeed,
             vz: -Math.cos(aimYaw) * projSpeed,
             ttl: isRpg ? 2.2 : 1.1,
           });
@@ -944,21 +1018,20 @@ export function stepOpenWorld(
       }
     }
 
-    // 4. Vehicle Physics (Smooth Unity-grade brake-to-stop-before-reverse + Plane/Heli/Tank!)
-    if (activeVeh) {
+    // 4. Vehicle Physics (Only the Driver steers/accelerates; passengers follow vehicle transform!)
+    if (activeVeh && isDriverOfVeh) {
       const veh = activeVeh;
       if (veh.category === 'plane') {
-        // FLYABLE STUNT PLANE (Code 555)
-        const targetThrottle = inp.forward > 0.05 ? 1 : inp.forward < -0.05 ? -0.4 : 0.25;
+        const targetThrottle = inp.forward > 0.05 ? 1 : inp.forward < -0.05 ? -0.4 : 0.22;
         const maxSpd = inp.boost ? veh.boostSpeed : veh.maxSpeed;
         veh.speed += targetThrottle * veh.accel * dt;
         veh.speed = Math.max(0, Math.min(maxSpd, veh.speed));
 
-        const canLift = veh.speed > 20;
+        const canLift = veh.speed > 16;
         const climbInput = inp.boost ? 1 : inp.descend ? -1 : 0;
         const targetVy = canLift
-          ? climbInput * 20 + (veh.y < 1.5 && inp.forward > 0.3 ? 6 : 0)
-          : -10;
+          ? climbInput * 18 + (veh.y < 1.5 && inp.forward > 0.3 ? 5 : 0)
+          : -9;
         veh.vy += (targetVy - veh.vy) * Math.min(1, dt * 4.5);
         veh.y = Math.max(0, Math.min(95, veh.y + veh.vy * dt));
 
@@ -971,12 +1044,12 @@ export function stepOpenWorld(
         if (col.hit) veh.speed *= 0.25;
 
         const targetPitch = Math.max(-0.35, Math.min(0.42, veh.vy * 0.02));
-        const targetRoll = -inp.turn * (veh.y > 1.5 ? 0.52 : 0.08);
+        const targetRoll = -inp.turn * (veh.y > 1.5 ? 0.48 : 0.08);
         veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * 6);
         veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 6);
+        veh.steerAngle = (veh.steerAngle ?? 0) + (-inp.turn * 0.38 - (veh.steerAngle ?? 0)) * Math.min(1, dt * 8);
       } else if (veh.canFly) {
-        // FLYABLE HELICOPTER (Code 8000)
-        const targetClimb = inp.boost ? 22 : inp.descend ? -18 : 0;
+        const targetClimb = inp.boost ? 20 : inp.descend ? -16 : 0;
         veh.vy += (targetClimb - veh.vy) * Math.min(1, dt * 5.0);
         veh.y = Math.max(0, Math.min(82, veh.y + veh.vy * dt));
 
@@ -986,7 +1059,7 @@ export function stepOpenWorld(
         } else {
           veh.speed *= Math.max(0, 1 - dt * 2.4);
         }
-        veh.speed = Math.max(-16, Math.min(maxFly, veh.speed));
+        veh.speed = Math.max(-14, Math.min(maxFly, veh.speed));
         veh.rotY -= inp.turn * veh.turnRate * dt;
 
         const nextX = veh.x - Math.sin(veh.rotY) * veh.speed * dt;
@@ -996,10 +1069,11 @@ export function stepOpenWorld(
         veh.z = col.z;
         if (col.hit) veh.speed *= -0.25;
 
-        const targetPitch = -Math.max(-0.28, Math.min(0.28, veh.speed * 0.008));
-        const targetRoll = -inp.turn * 0.34;
+        const targetPitch = -Math.max(-0.26, Math.min(0.26, veh.speed * 0.008));
+        const targetRoll = -inp.turn * 0.32;
         veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * 6);
         veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 6);
+        veh.steerAngle = 0;
       } else {
         // MOTORCYCLES, SUVS, SUPERCARS, POLICE, TRUCK, TANK & MONSTER TRUCKS
         const topSpeed = inp.boost ? veh.boostSpeed : veh.maxSpeed;
@@ -1008,47 +1082,46 @@ export function stepOpenWorld(
         if (inp.forward > 0.05) {
           veh.brakeHoldSec = 0;
           if (veh.speed < -0.5) {
-            // Braking out of reverse smoothly
-            veh.speed = Math.min(0, veh.speed + veh.accel * 2.1 * dt);
+            veh.speed = Math.min(0, veh.speed + veh.accel * 2.2 * dt);
           } else {
-            veh.speed += inp.forward * veh.accel * (inp.boost ? 1.3 : 1.0) * dt;
+            veh.speed += inp.forward * veh.accel * (inp.boost ? 1.25 : 1.0) * dt;
           }
         } else if (inp.forward < -0.05) {
-          if (veh.speed > 1.0) {
-            // Strong clean braking down to 0 before engaging reverse!
-            veh.speed = Math.max(0, veh.speed - veh.accel * 2.15 * dt);
+          if (veh.speed > 0.9) {
+            veh.speed = Math.max(0, veh.speed - veh.accel * 2.3 * dt);
             veh.brakeHoldSec = 0;
           } else if (brakeHold < 0.2) {
             veh.speed = 0;
             veh.brakeHoldSec = brakeHold + dt;
           } else {
-            // Intentional reverse after 200ms brake hold
-            veh.speed += inp.forward * veh.accel * 0.65 * dt;
+            veh.speed += inp.forward * veh.accel * 0.6 * dt;
           }
         } else {
           veh.brakeHoldSec = 0;
-          veh.speed *= Math.max(0, 1 - dt * 3.1);
-          if (Math.abs(veh.speed) < 0.25) veh.speed = 0;
+          veh.speed *= Math.max(0, 1 - dt * 3.2);
+          if (Math.abs(veh.speed) < 0.2) veh.speed = 0;
         }
-        veh.speed = Math.max(-14, Math.min(topSpeed, veh.speed));
+        veh.speed = Math.max(-12, Math.min(topSpeed, veh.speed));
 
-        // RGS Boost Pad check!
         for (const pr of rgsProps) {
           if (pr.kind === 'boostpad' && Math.hypot(pr.x - veh.x, pr.z - veh.z) < 4.0) {
             veh.speed = Math.max(veh.speed, veh.boostSpeed * 1.05);
           }
         }
 
-        // Speed-sensitive steering — parked cars/bikes do NOT spin in place (only Tanks pivot!)
+        // Smooth front-wheel steer ramp + speed-sensitive steering
+        const targetSteer = -inp.turn * 0.44;
+        veh.steerAngle = (veh.steerAngle ?? 0) + (targetSteer - (veh.steerAngle ?? 0)) * Math.min(1, dt * 8.5);
+
         const absSpd = Math.abs(veh.speed);
         if (absSpd > 0.4) {
           const dirSign = veh.speed >= 0 ? 1 : -1;
-          const speedRatio = Math.min(1, absSpd / 18);
-          const highSpeedDamp = 1 - Math.min(0.32, Math.max(0, absSpd - 35) / 140);
-          const turnFactor = (0.62 + speedRatio * 0.42) * highSpeedDamp;
+          const speedRatio = Math.min(1, absSpd / 14);
+          const highSpeedDamp = 1 - Math.min(0.28, Math.max(0, absSpd - 22) / 90);
+          const turnFactor = (0.52 + speedRatio * 0.48) * highSpeedDamp;
           veh.rotY -= inp.turn * veh.turnRate * turnFactor * dt * dirSign;
         } else if (veh.category === 'tank' && Math.abs(inp.turn) > 0.1) {
-          veh.rotY -= inp.turn * 1.45 * dt;
+          veh.rotY -= inp.turn * 1.35 * dt;
         }
 
         const prevRamp = getRampHeight(veh.x, veh.z, allRamps);
@@ -1066,13 +1139,18 @@ export function stepOpenWorld(
         const col = resolveBuildingCollision(nextX, veh.y, nextZ, colRadius, rgsBuildings);
         veh.x = col.x;
         veh.z = col.z;
-        if (col.hit) veh.speed *= -0.25;
+        if (col.hit) {
+          if (absSpd > 19 && !p.infinityHealth) {
+            p.health = Math.max(0, p.health - Math.round((absSpd - 16) * 0.9));
+          }
+          veh.speed *= -0.22;
+        }
 
         const ramp = getRampHeight(veh.x, veh.z, allRamps);
         if (
           prevRamp.height > 2.2 &&
           ramp.height < 0.6 &&
-          Math.abs(veh.speed) > 12 &&
+          Math.abs(veh.speed) > 10 &&
           veh.y > 1.8
         ) {
           veh.vy = Math.max(veh.vy, Math.abs(veh.speed) * 0.48);
@@ -1097,7 +1175,7 @@ export function stepOpenWorld(
         const doingWheelie =
           veh.canWheelie &&
           onGround &&
-          veh.speed > 7 &&
+          veh.speed > 6 &&
           Boolean(inp.wheelie || (inp.boost && inp.forward > 0.5 && inp.descend));
 
         if (doingWheelie) {
@@ -1114,8 +1192,8 @@ export function stepOpenWorld(
           ? -0.05
           : 0;
         const targetRoll = isBike
-          ? -inp.turn * Math.min(0.46, Math.abs(veh.speed) * 0.015)
-          : -inp.turn * Math.min(0.08, Math.abs(veh.speed) * 0.0022);
+          ? -inp.turn * Math.min(0.42, Math.abs(veh.speed) * 0.014)
+          : -inp.turn * Math.min(0.07, Math.abs(veh.speed) * 0.002);
 
         veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * 8.5);
         veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 9.0);
@@ -1126,9 +1204,9 @@ export function stepOpenWorld(
       p.z = veh.z;
       p.rotY = veh.rotY;
       p.speed = veh.speed;
-    } else {
-      // 5. UNITY / UNREAL-GRADE CAMERA-RELATIVE 3RD-PERSON ON-FOOT CONTROLLER!
-      const maxWalkSpeed = inp.boost ? 18.2 : 11.2;
+    } else if (!activeVeh) {
+      // 5. UNITY / UNREAL-GRADE CAMERA-RELATIVE 3RD-PERSON ON-FOOT CONTROLLER (Calm & Smooth!)
+      const maxWalkSpeed = inp.boost ? 9.6 : 5.6;
       let moveX = 0;
       let moveZ = 0;
 
@@ -1144,17 +1222,18 @@ export function stepOpenWorld(
           const clampedMag = Math.min(1, mag);
           moveX /= mag;
           moveZ /= mag;
-          const desiredYaw = Math.atan2(-moveX, -moveZ);
-          p.rotY = lerpAngleShortest(p.rotY, desiredYaw, 15.0 * dt);
+          if (!inp.aiming) {
+            const desiredYaw = Math.atan2(-moveX, -moveZ);
+            p.rotY = lerpAngleShortest(p.rotY, desiredYaw, 13.0 * dt);
+          }
           const targetSpd = clampedMag * maxWalkSpeed;
-          p.speed += (targetSpd - p.speed) * Math.min(1, dt * 14);
+          p.speed += (targetSpd - p.speed) * Math.min(1, dt * 12);
         } else {
           p.speed *= Math.max(0, 1 - dt * 14);
           if (Math.abs(p.speed) < 0.15) p.speed = 0;
         }
       } else {
-        // Fallback for bots
-        p.rotY -= inp.turn * 3.3 * dt;
+        p.rotY -= inp.turn * 2.8 * dt;
         p.speed = inp.forward * maxWalkSpeed;
         moveX = -Math.sin(p.rotY);
         moveZ = -Math.cos(p.rotY);
@@ -1169,16 +1248,16 @@ export function stepOpenWorld(
       const floor = getRampHeight(p.x, p.z, allRamps);
       if (p.hasJetpack && inp.boost) {
         p.jetpackActive = true;
-        p.vy = Math.min(20, p.vy + 46 * dt);
+        p.vy = Math.min(18, p.vy + 42 * dt);
       } else {
         p.jetpackActive = false;
         if (inp.jump && p.y <= floor.height + 0.16) {
           const jumpVel =
             modifiers.superJumpLevel === 2
-              ? 33
+              ? 30
               : modifiers.superJumpLevel === 1
-              ? 21
-              : 11.8;
+              ? 19
+              : 10.8;
           p.vy = jumpVel;
         }
       }
@@ -1195,12 +1274,17 @@ export function stepOpenWorld(
       }
     }
 
-    // Natural health regeneration when out of danger
-    if (!p.infinityHealth && p.health < 100 && p.wantedStars === 0) {
-      p.health = Math.min(100, p.health + 4 * dt);
+    // Hospital Courtyard Heal Zone (-42, -42) + natural out-of-combat health regeneration
+    const nearHospital = Math.hypot(p.x - -42, p.z - -42) < 22;
+    if (!p.infinityHealth && p.health < 100 && p.health > 0) {
+      if (nearHospital) {
+        p.health = Math.min(100, p.health + 22 * dt);
+      } else if (p.wantedStars === 0) {
+        p.health = Math.min(100, p.health + 3.5 * dt);
+      }
     }
 
-    // Collect Glowing City & Stunt Stars
+    // Collect Glowing City & Stunt Stars (+10 HP bonus!)
     for (const s of stars) {
       if (!s.active) continue;
       const dist = Math.hypot(s.x - p.x, s.z - p.z);
@@ -1208,12 +1292,36 @@ export function stepOpenWorld(
         s.active = false;
         p.stars += 1;
         p.stuntScore += 100;
+        p.health = Math.min(100, p.health + 12);
         starCollectedBy.push(p.id);
       }
     }
 
     return p;
   });
+
+  // Sync all vehicle passengers cleanly to their assigned vehicle position & heading
+  for (const p of players) {
+    if (p.vehicleId) {
+      const veh = vehicles.find((v) => v.id === p.vehicleId);
+      if (veh) {
+        p.x = veh.x;
+        p.y = veh.y;
+        p.z = veh.z;
+        p.rotY = veh.rotY;
+        p.speed = veh.speed;
+        if (veh.driverId === p.id) {
+          p.seatIndex = 0;
+        } else {
+          const pIdx = (veh.passengerIds || []).indexOf(p.id);
+          p.seatIndex = pIdx >= 0 ? pIdx + 1 : 1;
+        }
+      } else {
+        p.vehicleId = null;
+        p.seatIndex = 0;
+      }
+    }
+  }
 
   // 6. Update Projectiles & RPG/Tank Explosions
   const triggerExplosion = (x: number, y: number, z: number, ownerId: string) => {
@@ -1343,7 +1451,7 @@ export function stepOpenWorld(
       } else {
         c.state = 'attack';
         if (!chasedPlayer.infinityHealth && !chasedPlayer.vehicleId) {
-          chasedPlayer.health = Math.max(10, chasedPlayer.health - 12 * dt);
+          chasedPlayer.health = Math.max(0, chasedPlayer.health - 18 * dt);
         }
       }
     } else {
@@ -1395,7 +1503,7 @@ export function stepOpenWorld(
     const dist = Math.hypot(dx, dz);
     const desired = Math.atan2(-dx, -dz);
     cop.rotY = lerpAngleShortest(cop.rotY, desired, 3.2 * dt);
-    const chaseSpeed = dist > 7 ? 28 + target.wantedStars * 2.5 : 8;
+    const chaseSpeed = dist > 7 ? 24 + target.wantedStars * 2.2 : 8;
     const nx = cop.x - Math.sin(cop.rotY) * chaseSpeed * dt;
     const nz = cop.z - Math.cos(cop.rotY) * chaseSpeed * dt;
     const col = resolveBuildingCollision(nx, 0, nz, 1.8, rgsBuildings);
@@ -1403,7 +1511,7 @@ export function stepOpenWorld(
     cop.z = col.z;
     cop.speed = chaseSpeed;
     if (dist < 4.5 && !target.infinityHealth) {
-      target.health = Math.max(5, target.health - 8 * dt);
+      target.health = Math.max(0, target.health - 12 * dt);
     }
   }
 
@@ -1424,6 +1532,7 @@ export function stepOpenWorld(
       }
       veh.pitch *= Math.max(0, 1 - dt * 5);
       veh.roll *= Math.max(0, 1 - dt * 5);
+      veh.steerAngle = (veh.steerAngle ?? 0) * Math.max(0, 1 - dt * 6);
       veh.brakeHoldSec = 0;
     }
   }

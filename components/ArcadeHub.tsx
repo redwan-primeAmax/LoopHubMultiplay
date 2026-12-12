@@ -20,6 +20,8 @@ import SubwayDash3D from '@/games/subway-dash/SubwayDash3D';
 import OpenWorld3D from '@/games/open-world/OpenWorld3D';
 import BumperRing3D from '@/games/bumper-ring/BumperRing3D';
 import BaperRasta3D from '@/games/baper-rasta/BaperRasta3D';
+import TurboCircuit3D from '@/games/turbo-circuit/TurboCircuit3D';
+import VaultBluffGame from '@/games/vault-bluff/VaultBluffGame';
 import { useLocalRoomDiscovery, useMultiplayerRoom } from '@/lib/p2p/useMultiplayerRoom';
 import HostLobbyPanel from './HostLobbyPanel';
 import MultiplayerTestPanel from './MultiplayerTestPanel';
@@ -253,6 +255,24 @@ export default function ArcadeHub({
                   localPlayerId={localPlayerId}
                   isHost={isHost}
                   seed={activeSeed}
+                  onExitToLobby={() => setActiveView('lobby')}
+                />
+              ) : room.gameId === 'turbo-circuit' ? (
+                <TurboCircuit3D
+                  key={activeSeed}
+                  controller={controller}
+                  room={room}
+                  localPlayerId={localPlayerId}
+                  isHost={isHost}
+                  onExitToLobby={() => setActiveView('lobby')}
+                />
+              ) : room.gameId === 'vault-bluff' ? (
+                <VaultBluffGame
+                  key={activeSeed}
+                  controller={controller}
+                  room={room}
+                  localPlayerId={localPlayerId}
+                  isHost={isHost}
                   onExitToLobby={() => setActiveView('lobby')}
                 />
               ) : room.gameId === 'bumper-ring' ? (

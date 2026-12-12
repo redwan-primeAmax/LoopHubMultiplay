@@ -678,12 +678,12 @@ export default function BaperRasta3D({
           }
         }
 
-        if (now - lastNetSend > 50) {
+        if (now - lastNetSend > 85) {
           lastNetSend = now;
           tickRef.current += 1;
           controller.broadcastGameState(tickRef.current, worldRef.current);
         }
-      } else if (now - lastNetSend > 50) {
+      } else if (now - lastNetSend > 70) {
         lastNetSend = now;
         controller.sendGameInput(myInput);
       }

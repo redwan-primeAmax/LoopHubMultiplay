@@ -1,0 +1,273 @@
+import * as THREE from 'three';
+import { OutfitId, WeaponId } from './types';
+
+export interface ProceduralCharacterHandle {
+  root: THREE.Group;
+  setOutfit: (outfitId: OutfitId) => void;
+  setWeapon: (weapon: WeaponId) => void;
+  update: (
+    dt: number,
+    speedNorm: number,
+    stride: number,
+    opts?: {
+      ridingBike?: boolean;
+      seatedCar?: boolean;
+      seatIsDriver?: boolean;
+      airborne?: boolean;
+      aiming?: boolean;
+      rgbMode?: boolean;
+      elapsedSec?: number;
+    }
+  ) => void;
+  dispose: () => void;
+}
+
+const OUTFIT_COLORS: Record<
+  OutfitId,
+  { jacket: number; pants: number; accent: number; skin: number }
+> = {
+  casual: { jacket: 0x0f172a, pants: 0x1e3a8a, accent: 0xf59e0b, skin: 0xd99b66 },
+  suit: { jacket: 0x1e293b, pants: 0x0f172a, accent: 0xe11d48, skin: 0xd99b66 },
+  swat: { jacket: 0x1e293b, pants: 0x334155, accent: 0x38bdf8, skin: 0xd99b66 },
+  punk: { jacket: 0x991b1b, pants: 0x18181b, accent: 0xfacc15, skin: 0xd99b66 },
+  soldier: { jacket: 0x3f6212, pants: 0x365314, accent: 0x84cc16, skin: 0xd99b66 },
+  rgb: { jacket: 0x06b6d4, pants: 0x1e1b4b, accent: 0xf43f5e, skin: 0xd99b66 },
+};
+
+/**
+ * Ultra-fast, articulated Three.js 3D Character rig (zero .glb clone stalls).
+ * Faces -Z by default to match OpenWorld player heading rotY.
+ */
+export function createProceduralHeroCharacter(
+  initialOutfit: OutfitId = 'casual',
+  isNpc = false
+): ProceduralCharacterHandle {
+  const root = new THREE.Group();
+  const bodyRoot = new THREE.Group();
+  root.add(bodyRoot);
+
+  const palette = OUTFIT_COLORS[initialOutfit] || OUTFIT_COLORS.casual;
+  const jacketMat = new THREE.MeshStandardMaterial({
+    color: palette.jacket,
+    roughness: 0.55,
+    metalness: 0.15,
+  });
+  const pantsMat = new THREE.MeshStandardMaterial({
+    color: palette.pants,
+    roughness: 0.72,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: palette.accent,
+    roughness: 0.35,
+    metalness: 0.3,
+  });
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: palette.skin,
+    roughness: 0.65,
+  });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
+  const visorMat = new THREE.MeshStandardMaterial({
+    color: 0x090d16,
+    roughness: 0.15,
+    metalness: 0.8,
+  });
+  const gunMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.35,
+    metalness: 0.75,
+  });
+
+  // Hips / Waist
+  const hips = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.24), pantsMat);
+  hips.position.y = 0.86;
+  bodyRoot.add(hips);
+
+  // Torso Jacket + Shirt Accent
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.54, 0.26), jacketMat);
+  torso.position.y = 1.22;
+  bodyRoot.add(torso);
+
+  const collarStripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.28), accentMat);
+  collarStripe.position.set(0, 1.23, 0);
+  bodyRoot.add(collarStripe);
+
+  // Head + Sunglasses + Styled Hair/Cap
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 1.66, 0);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.28), skinMat);
+  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.31), shoeMat);
+  hair.position.set(0, 0.13, 0.01);
+  const shades = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.07, 0.06), visorMat);
+  shades.position.set(0, 0.02, -0.14);
+  headGroup.add(head, hair);
+  if (!isNpc) headGroup.add(shades);
+  bodyRoot.add(headGroup);
+
+  // Articulated Left & Right Legs
+  const legGeo = new THREE.BoxGeometry(0.17, 0.72, 0.19);
+  const shoeGeo = new THREE.BoxGeometry(0.18, 0.14, 0.26);
+
+  const legL = new THREE.Group();
+  legL.position.set(-0.12, 0.82, 0);
+  const legMeshL = new THREE.Mesh(legGeo, pantsMat);
+  legMeshL.position.y = -0.36;
+  const shoeL = new THREE.Mesh(shoeGeo, shoeMat);
+  shoeL.position.set(0, -0.74, -0.04);
+  legL.add(legMeshL, shoeL);
+
+  const legR = new THREE.Group();
+  legR.position.set(0.12, 0.82, 0);
+  const legMeshR = new THREE.Mesh(legGeo, pantsMat);
+  legMeshR.position.y = -0.36;
+  const shoeR = new THREE.Mesh(shoeGeo, shoeMat);
+  shoeR.position.set(0, -0.74, -0.04);
+  legR.add(legMeshR, shoeR);
+
+  bodyRoot.add(legL, legR);
+
+  // Articulated Left & Right Arms + Weapon Attachments
+  const armGeo = new THREE.BoxGeometry(0.14, 0.56, 0.16);
+  const handGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
+
+  const armL = new THREE.Group();
+  armL.position.set(-0.32, 1.42, 0);
+  const armMeshL = new THREE.Mesh(armGeo, jacketMat);
+  armMeshL.position.y = -0.26;
+  const handL = new THREE.Mesh(handGeo, skinMat);
+  handL.position.y = -0.56;
+  armL.add(armMeshL, handL);
+
+  const armR = new THREE.Group();
+  armR.position.set(0.32, 1.42, 0);
+  const armMeshR = new THREE.Mesh(armGeo, jacketMat);
+  armMeshR.position.y = -0.26;
+  const handR = new THREE.Mesh(handGeo, skinMat);
+  handR.position.y = -0.56;
+  armR.add(armMeshR, handR);
+
+  // 3D Weapon Meshes attached to Right Hand
+  const weaponGroup = new THREE.Group();
+  weaponGroup.position.set(0, -0.58, -0.14);
+  armR.add(weaponGroup);
+
+  const pistolMesh = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.11, 0.28), gunMetalMat);
+  pistolMesh.visible = false;
+
+  const akGroup = new THREE.Group();
+  const akBody = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.62), gunMetalMat);
+  const akStock = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.12, 0.22), accentMat);
+  akStock.position.z = 0.28;
+  akGroup.add(akBody, akStock);
+  akGroup.visible = false;
+
+  const rpgMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.07, 0.08, 0.92, 8).rotateX(Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.45 })
+  );
+  rpgMesh.visible = false;
+
+  weaponGroup.add(pistolMesh, akGroup, rpgMesh);
+  bodyRoot.add(armL, armR);
+
+  const setOutfit = (outfitId: OutfitId) => {
+    const pal = OUTFIT_COLORS[outfitId] || OUTFIT_COLORS.casual;
+    jacketMat.color.setHex(pal.jacket);
+    pantsMat.color.setHex(pal.pants);
+    accentMat.color.setHex(pal.accent);
+  };
+
+  const setWeapon = (weapon: WeaponId) => {
+    pistolMesh.visible = weapon === 'pistol';
+    akGroup.visible = weapon === 'ak47';
+    rpgMesh.visible = weapon === 'rpg';
+  };
+
+  let smoothAim = 0;
+
+  const update = (
+    dt: number,
+    speedNorm: number,
+    stride: number,
+    opts?: {
+      ridingBike?: boolean;
+      seatedCar?: boolean;
+      seatIsDriver?: boolean;
+      airborne?: boolean;
+      aiming?: boolean;
+      rgbMode?: boolean;
+      elapsedSec?: number;
+    }
+  ) => {
+    if (opts?.rgbMode) {
+      const hue = ((opts.elapsedSec || 0) * 0.45) % 1;
+      jacketMat.color.setHSL(hue, 0.85, 0.48);
+    }
+
+    if (opts?.ridingBike) {
+      bodyRoot.position.y = -0.56;
+      bodyRoot.rotation.x = opts.seatIsDriver === false ? -0.14 : -0.24;
+      legL.rotation.set(0.95, 0, -0.2);
+      legR.rotation.set(0.95, 0, 0.2);
+      armL.rotation.x = opts.seatIsDriver === false ? 0.72 : 1.05;
+      armR.rotation.x = opts.seatIsDriver === false ? 0.72 : 1.05;
+      return;
+    }
+
+    if (opts?.seatedCar) {
+      bodyRoot.position.y = -0.68;
+      bodyRoot.rotation.x = 0.04;
+      legL.rotation.set(1.42, 0, 0);
+      legR.rotation.set(1.42, 0, 0);
+      armL.rotation.x = opts.seatIsDriver ? 1.15 : 0.48;
+      armR.rotation.x = opts.seatIsDriver ? 1.15 : 0.48;
+      return;
+    }
+
+    bodyRoot.rotation.x = 0;
+    legL.rotation.z = 0;
+    legR.rotation.z = 0;
+    const isMoving = speedNorm > 0.06;
+    const swing = isMoving ? Math.sin(stride) * 0.72 * Math.min(1, speedNorm) : 0;
+    const bob = isMoving
+      ? Math.abs(Math.cos(stride)) * 0.06 * Math.min(1, speedNorm)
+      : Math.sin(stride * 0.35) * 0.015;
+    bodyRoot.position.y = bob;
+
+    if (opts?.airborne) {
+      legL.rotation.x = 0.35;
+      legR.rotation.x = -0.35;
+      armL.rotation.x = -0.6;
+      armR.rotation.x = -0.6;
+    } else {
+      legL.rotation.x = swing;
+      legR.rotation.x = -swing;
+      armL.rotation.x = -swing * 0.8;
+      smoothAim += ((opts?.aiming ? 1 : 0) - smoothAim) * Math.min(1, dt * 14);
+      armR.rotation.x = THREE.MathUtils.lerp(swing * 0.8, 1.48, smoothAim);
+    }
+  };
+
+  const dispose = () => {
+    root.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        m.geometry.dispose();
+      }
+    });
+    jacketMat.dispose();
+    pantsMat.dispose();
+    accentMat.dispose();
+    skinMat.dispose();
+    shoeMat.dispose();
+    visorMat.dispose();
+    gunMetalMat.dispose();
+  };
+
+  return {
+    root,
+    setOutfit,
+    setWeapon,
+    update,
+    dispose,
+  };
+}

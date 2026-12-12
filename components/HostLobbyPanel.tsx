@@ -239,7 +239,7 @@ export default function HostLobbyPanel({
         </div>
 
         {/* Compact Icon Grid — Icon + Short Name + Top-Right (?) Info Button */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {playableGames.map((g) => {
             const isSelected = room.gameId === g.id;
             return (

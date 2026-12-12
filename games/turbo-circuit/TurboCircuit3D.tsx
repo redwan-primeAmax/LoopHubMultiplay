@@ -1,0 +1,1224 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Flame,
+  Gauge,
+  Paintbrush,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Trophy,
+  Volume2,
+  VolumeX,
+  Wrench,
+} from 'lucide-react';
+import { LocalMultiplayerController } from '@/lib/p2p/roomController';
+import { RoomState } from '@/lib/p2p/types';
+import { soundFx } from '@/lib/audio/soundFx';
+import LandscapeGameShell from '@/components/LandscapeGameShell';
+import { createStudioRenderer } from '@/lib/three/sceneKit';
+import { createCustomRaceCar, CustomRaceCarRig } from './carMesh';
+import {
+  createInitialTurboWorld,
+  startTurboCountdown,
+  stepTurboWorld,
+} from './engine';
+import { BOOST_PADS, TRACK_CURVE, TRACK_POINTS, TRACK_WIDTH } from './track';
+import {
+  BodyKitType,
+  CarCustomization,
+  DEFAULT_CAR_CUSTOMIZATION,
+  ExhaustType,
+  HoodScoopType,
+  LiveryType,
+  RimType,
+  TurboInput,
+  TurboWorldSnapshot,
+  UnderglowType,
+  WingType,
+} from './types';
+
+interface TurboCircuit3DProps {
+  controller: LocalMultiplayerController;
+  room: RoomState;
+  localPlayerId: string;
+  isHost: boolean;
+  onExitToLobby: () => void;
+}
+
+const PAINT_SWATCHES = [
+  '#EF4444',
+  '#F59E0B',
+  '#10B981',
+  '#38BDF8',
+  '#6366F1',
+  '#EC4899',
+  '#F8FAFC',
+  '#1E293B',
+];
+
+const ACCENT_SWATCHES = ['#F59E0B', '#38BDF8', '#10B981', '#F43F5E', '#FFFFFF', '#0F172A'];
+
+const _camPos = new THREE.Vector3();
+const _camTarget = new THREE.Vector3();
+
+function buildCircuitMesh(): THREE.Group {
+  const grp = new THREE.Group();
+
+  // Grass infield & surround
+  const grass = new THREE.Mesh(
+    new THREE.PlaneGeometry(900, 900),
+    new THREE.MeshStandardMaterial({ color: 0x16422b, roughness: 0.95 })
+  );
+  grass.rotation.x = -Math.PI / 2;
+  grass.position.y = -0.05;
+  grp.add(grass);
+
+  // Build asphalt ribbon + apex kerbs + guardrails along TRACK_POINTS
+  const n = TRACK_POINTS.length;
+  const roadPos: number[] = [];
+  const roadIdx: number[] = [];
+  const kerbLeftPos: number[] = [];
+  const kerbRightPos: number[] = [];
+  const kerbIdx: number[] = [];
+
+  const halfW = TRACK_WIDTH * 0.5;
+  const kerbW = halfW + 1.1;
+
+  for (let i = 0; i <= n; i++) {
+    const s = TRACK_POINTS[i % n];
+    // Left & right road edges
+    roadPos.push(s.x - s.nx * halfW, 0.02, s.z - s.nz * halfW);
+    roadPos.push(s.x + s.nx * halfW, 0.02, s.z + s.nz * halfW);
+
+    kerbLeftPos.push(s.x - s.nx * kerbW, 0.03, s.z - s.nz * kerbW);
+    kerbLeftPos.push(s.x - s.nx * halfW, 0.03, s.z - s.nz * halfW);
+
+    kerbRightPos.push(s.x + s.nx * halfW, 0.03, s.z + s.nz * halfW);
+    kerbRightPos.push(s.x + s.nx * kerbW, 0.03, s.z + s.nz * kerbW);
+
+    if (i < n) {
+      const a = i * 2;
+      roadIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      kerbIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+
+  const roadGeo = new THREE.BufferGeometry();
+  roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
+  roadGeo.setIndex(roadIdx);
+  roadGeo.computeVertexNormals();
+  const roadMesh = new THREE.Mesh(
+    roadGeo,
+    new THREE.MeshStandardMaterial({ color: 0x222733, roughness: 0.82 })
+  );
+  grp.add(roadMesh);
+
+  const kerbGeoL = new THREE.BufferGeometry();
+  kerbGeoL.setAttribute('position', new THREE.Float32BufferAttribute(kerbLeftPos, 3));
+  kerbGeoL.setIndex(kerbIdx);
+  kerbGeoL.computeVertexNormals();
+  grp.add(
+    new THREE.Mesh(
+      kerbGeoL,
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 })
+    )
+  );
+
+  const kerbGeoR = new THREE.BufferGeometry();
+  kerbGeoR.setAttribute('position', new THREE.Float32BufferAttribute(kerbRightPos, 3));
+  kerbGeoR.setIndex(kerbIdx);
+  kerbGeoR.computeVertexNormals();
+  grp.add(
+    new THREE.Mesh(
+      kerbGeoR,
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 })
+    )
+  );
+
+  // Start / Finish Gantry
+  const startPt = TRACK_CURVE.getPointAt(0);
+  const startTan = TRACK_CURVE.getTangentAt(0).normalize();
+  const gantry = new THREE.Group();
+  gantry.position.set(startPt.x, 0, startPt.z);
+  gantry.rotation.y = Math.atan2(-startTan.x, -startTan.z);
+
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.35 });
+  [-halfW - 0.8, halfW + 0.8].forEach((px) => {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.2, 0.9), pillarMat);
+    pillar.position.set(px, 3.1, 0);
+    gantry.add(pillar);
+  });
+  const banner = new THREE.Mesh(
+    new THREE.BoxGeometry(TRACK_WIDTH + 2.4, 1.5, 1.1),
+    new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35 })
+  );
+  banner.position.set(0, 5.7, 0);
+  gantry.add(banner);
+  const checker = new THREE.Mesh(
+    new THREE.PlaneGeometry(TRACK_WIDTH, 2.2),
+    new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+  );
+  checker.rotation.x = -Math.PI / 2;
+  checker.position.y = 0.045;
+  gantry.add(checker);
+  grp.add(gantry);
+
+  // Boost Pads
+  for (const pad of BOOST_PADS) {
+    const padMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.09, 4.6),
+      new THREE.MeshBasicMaterial({ color: 0x06b6d4 })
+    );
+    padMesh.position.set(pad.x, 0.05, pad.z);
+    padMesh.rotation.y = pad.rotY;
+    grp.add(padMesh);
+  }
+
+  // Trackside Trees & Grandstands (Instanced for lag-free 60fps!)
+  const standMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 });
+  for (let i = 0; i < n; i += 24) {
+    const s = TRACK_POINTS[i];
+    const dist = halfW + 11;
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(16, 4.8, 6), standMat);
+    stand.position.set(s.x + s.nx * dist, 2.4, s.z + s.nz * dist);
+    stand.rotation.y = Math.atan2(-s.tx, -s.tz);
+    grp.add(stand);
+
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(16.4, 0.4, 7), roofMat);
+    canopy.position.set(s.x + s.nx * dist, 5.1, s.z + s.nz * dist);
+    canopy.rotation.y = stand.rotation.y;
+    grp.add(canopy);
+  }
+
+  const treeCount = 72;
+  const trunkGeo = new THREE.CylinderGeometry(0.35, 0.5, 2.4, 6);
+  const crownGeo = new THREE.ConeGeometry(2.1, 4.8, 7);
+  const trunkInst = new THREE.InstancedMesh(
+    trunkGeo,
+    new THREE.MeshStandardMaterial({ color: 0x5c3d2e, roughness: 0.9 }),
+    treeCount
+  );
+  const crownInst = new THREE.InstancedMesh(
+    crownGeo,
+    new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 }),
+    treeCount
+  );
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < treeCount; i++) {
+    const s = TRACK_POINTS[Math.floor((i / treeCount) * n)];
+    const side = i % 2 === 0 ? -1 : 1;
+    const offset = halfW + 7.5 + (i % 4) * 3.5;
+    dummy.position.set(s.x + s.nx * side * offset, 1.2, s.z + s.nz * side * offset);
+    dummy.updateMatrix();
+    trunkInst.setMatrixAt(i, dummy.matrix);
+    dummy.position.y = 4.2;
+    dummy.updateMatrix();
+    crownInst.setMatrixAt(i, dummy.matrix);
+  }
+  grp.add(trunkInst, crownInst);
+
+  return grp;
+}
+
+export default function TurboCircuit3D({
+  controller,
+  room,
+  localPlayerId,
+  isHost,
+  onExitToLobby,
+}: TurboCircuit3DProps) {
+  const garageMountRef = useRef<HTMLDivElement | null>(null);
+  const raceMountRef = useRef<HTMLDivElement | null>(null);
+
+  const [muted, setMuted] = useState(false);
+  const [custom, setCustom] = useState<CarCustomization>(() => {
+    const meIdx = room.players.findIndex((p) => p.id === localPlayerId);
+    const initialWorld = createInitialTurboWorld(room.players);
+    return initialWorld.racers[Math.max(0, meIdx)]?.customization ?? DEFAULT_CAR_CUSTOMIZATION;
+  });
+  const [garageReady, setGarageReady] = useState(false);
+  const [snapshot, setSnapshot] = useState<TurboWorldSnapshot>(() =>
+    createInitialTurboWorld(room.players)
+  );
+
+  const worldRef = useRef<TurboWorldSnapshot>(createInitialTurboWorld(room.players));
+  const remoteTargetRef = useRef<TurboWorldSnapshot>(createInitialTurboWorld(room.players));
+  const inputsMapRef = useRef<Map<string, TurboInput>>(new Map());
+  const localInputRef = useRef<TurboInput>({
+    gas: false,
+    brake: false,
+    left: false,
+    right: false,
+    boost: false,
+    steerAxis: 0,
+    customization: custom,
+    garageReady: false,
+  });
+  const smoothSteerRef = useRef(0);
+  const tickRef = useRef(0);
+
+  const toggleMute = () => {
+    soundFx.muted = !muted;
+    setMuted(!muted);
+  };
+
+  // Sync customization changes to localInputRef & P2P host
+  useEffect(() => {
+    localInputRef.current.customization = custom;
+    localInputRef.current.garageReady = garageReady;
+    if (isHost) {
+      inputsMapRef.current.set(localPlayerId, { ...localInputRef.current });
+      const meRacer = worldRef.current.racers.find((r) => r.id === localPlayerId);
+      if (meRacer) {
+        meRacer.customization = custom;
+        meRacer.ready = garageReady;
+      }
+      setSnapshot({ ...worldRef.current, racers: worldRef.current.racers.map((r) => ({ ...r })) });
+      tickRef.current += 1;
+      controller.broadcastGameState(tickRef.current, worldRef.current);
+    } else {
+      controller.sendGameInput(localInputRef.current);
+    }
+  }, [controller, custom, garageReady, isHost, localPlayerId]);
+
+  // Interactive 3D Pit Garage Preview Renderer
+  const garageRigRef = useRef<CustomRaceCarRig | null>(null);
+  useEffect(() => {
+    if (snapshot.phase !== 'GARAGE') return;
+    const container = garageMountRef.current;
+    if (!container) return;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+    const camera = new THREE.PerspectiveCamera(
+      42,
+      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+      0.1,
+      100
+    );
+    camera.position.set(4.6, 2.35, 5.2);
+    camera.lookAt(0, 0.75, 0);
+
+    const studio = createStudioRenderer(container, scene);
+    studio.renderer.shadowMap.enabled = false;
+
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 1.3);
+    const key = new THREE.DirectionalLight(0xfff7ed, 1.8);
+    key.position.set(6, 10, 8);
+    const rim = new THREE.DirectionalLight(0x38bdf8, 1.1);
+    rim.position.set(-7, 4, -6);
+    scene.add(hemi, key, rim);
+
+    const floor = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.8, 4.0, 0.25, 36),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.45, roughness: 0.35 })
+    );
+    floor.position.y = -0.13;
+    scene.add(floor);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(3.55, 3.7, 48),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.01;
+    scene.add(ring);
+
+    const rig = createCustomRaceCar(custom);
+    garageRigRef.current = rig;
+    scene.add(rig.group);
+
+    let disposed = false;
+    const onResize = () => {
+      if (!container) return;
+      camera.aspect = Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight);
+      camera.updateProjectionMatrix();
+      studio.renderer.setSize(container.clientWidth, container.clientHeight, false);
+    };
+    window.addEventListener('resize', onResize);
+
+    const animate = () => {
+      if (disposed) return;
+      rig.group.rotation.y += 0.008;
+      studio.renderer.render(scene, camera);
+      studio.scheduleNextFrame(animate);
+    };
+    studio.scheduleNextFrame(animate);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('resize', onResize);
+      garageRigRef.current = null;
+      studio.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot.phase === 'GARAGE']);
+
+  useEffect(() => {
+    if (garageRigRef.current) {
+      garageRigRef.current.rebuildParts(custom);
+    }
+  }, [custom]);
+
+  // Keyboard controls for Racing
+  useEffect(() => {
+    const clear = () => {
+      localInputRef.current.gas = false;
+      localInputRef.current.brake = false;
+      localInputRef.current.left = false;
+      localInputRef.current.right = false;
+      localInputRef.current.boost = false;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (e.code === 'KeyW' || e.code === 'ArrowUp' || k === 'w') {
+        e.preventDefault();
+        localInputRef.current.gas = true;
+      } else if (e.code === 'KeyS' || e.code === 'ArrowDown' || k === 's') {
+        e.preventDefault();
+        localInputRef.current.brake = true;
+      } else if (e.code === 'KeyA' || e.code === 'ArrowLeft' || k === 'a') {
+        e.preventDefault();
+        localInputRef.current.left = true;
+      } else if (e.code === 'KeyD' || e.code === 'ArrowRight' || k === 'd') {
+        e.preventDefault();
+        localInputRef.current.right = true;
+      } else if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        e.preventDefault();
+        localInputRef.current.boost = true;
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (e.code === 'KeyW' || e.code === 'ArrowUp' || k === 'w') localInputRef.current.gas = false;
+      else if (e.code === 'KeyS' || e.code === 'ArrowDown' || k === 's') localInputRef.current.brake = false;
+      else if (e.code === 'KeyA' || e.code === 'ArrowLeft' || k === 'a') localInputRef.current.left = false;
+      else if (e.code === 'KeyD' || e.code === 'ArrowRight' || k === 'd') localInputRef.current.right = false;
+      else if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') localInputRef.current.boost = false;
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', clear);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', clear);
+    };
+  }, []);
+
+  // Main 3D Racing Scene + Host Physics + P2P Broadcast
+  useEffect(() => {
+    controller.setGamePlayCallbacks({
+      onGameState: (_tick, payload) => {
+        if (!isHost && payload && typeof payload === 'object') {
+          const next = payload as TurboWorldSnapshot;
+          remoteTargetRef.current = next;
+          if (next.phase === 'GARAGE' || worldRef.current.phase !== next.phase) {
+            worldRef.current = next;
+            setSnapshot(next);
+          }
+        }
+      },
+      onGameInput: (playerId, payload) => {
+        if (!isHost) return;
+        if (payload && typeof payload === 'object') {
+          const cmd = payload as TurboInput & { hostAction?: 'START_RACE' | 'BACK_GARAGE' };
+          inputsMapRef.current.set(playerId, cmd);
+        }
+      },
+    });
+
+    if (snapshot.phase === 'GARAGE') {
+      return () => {
+        controller.setGamePlayCallbacks({ onGameInput: undefined, onGameState: undefined });
+      };
+    }
+
+    const container = raceMountRef.current;
+    if (!container) {
+      return () => {
+        controller.setGamePlayCallbacks({ onGameInput: undefined, onGameState: undefined });
+      };
+    }
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1526);
+    scene.fog = new THREE.FogExp2(0x0b1526, 0.0024);
+
+    const camera = new THREE.PerspectiveCamera(
+      62,
+      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+      0.5,
+      650
+    );
+    const studio = createStudioRenderer(container, scene);
+    studio.renderer.shadowMap.enabled = false;
+
+    const hemi = new THREE.HemisphereLight(0xf1f5f9, 0x1e293b, 1.35);
+    const sun = new THREE.DirectionalLight(0xfffbeb, 1.7);
+    sun.position.set(80, 120, 60);
+    scene.add(hemi, sun);
+
+    const circuit = buildCircuitMesh();
+    scene.add(circuit);
+
+    // Racer car rigs
+    const carRigs = new Map<string, CustomRaceCarRig>();
+    for (const r of worldRef.current.racers) {
+      const rig = createCustomRaceCar(r.customization);
+      rig.group.position.set(r.x, 0, r.z);
+      rig.group.rotation.y = r.rotY;
+      scene.add(rig.group);
+      carRigs.set(r.id, rig);
+    }
+
+    // Running Tire & Nitro Trails Pool (InstancedMesh ribbons on track!)
+    const TRAIL_POOL_SIZE = 280;
+    const trailGeo = new THREE.PlaneGeometry(0.32, 1.45);
+    const trailMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const trailInst = new THREE.InstancedMesh(trailGeo, trailMat, TRAIL_POOL_SIZE);
+    const trailAges = new Float32Array(TRAIL_POOL_SIZE).fill(99);
+    const trailMatrices: THREE.Matrix4[] = Array.from(
+      { length: TRAIL_POOL_SIZE },
+      () => new THREE.Matrix4()
+    );
+    const trailColors: THREE.Color[] = Array.from(
+      { length: TRAIL_POOL_SIZE },
+      () => new THREE.Color(0x111827)
+    );
+    let trailCursor = 0;
+    const trailDummy = new THREE.Object3D();
+    for (let i = 0; i < TRAIL_POOL_SIZE; i++) {
+      trailDummy.scale.set(0, 0, 0);
+      trailDummy.updateMatrix();
+      trailInst.setMatrixAt(i, trailDummy.matrix);
+      trailInst.setColorAt(i, trailColors[i]);
+    }
+    scene.add(trailInst);
+
+    const spawnTrailPair = (x: number, z: number, rotY: number, isBoost: boolean, isDrift: boolean) => {
+      const rx = Math.cos(rotY);
+      const rz = -Math.sin(rotY);
+      const bx = Math.sin(rotY) * 1.45;
+      const bz = Math.cos(rotY) * 1.45;
+      const colorHex = isBoost ? 0x38bdf8 : isDrift ? 0x0f172a : 0x334155;
+
+      [-0.85, 0.85].forEach((side) => {
+        const idx = trailCursor % TRAIL_POOL_SIZE;
+        trailCursor += 1;
+        trailAges[idx] = 0;
+        trailDummy.position.set(x + rx * side + bx, 0.045, z + rz * side + bz);
+        trailDummy.rotation.set(-Math.PI / 2, 0, -rotY);
+        trailDummy.scale.set(isBoost ? 1.35 : 1.0, isBoost ? 1.4 : 1.0, 1);
+        trailDummy.updateMatrix();
+        trailMatrices[idx].copy(trailDummy.matrix);
+        trailColors[idx].setHex(colorHex);
+        trailInst.setMatrixAt(idx, trailMatrices[idx]);
+        trailInst.setColorAt(idx, trailColors[idx]);
+      });
+      trailInst.instanceMatrix.needsUpdate = true;
+      if (trailInst.instanceColor) trailInst.instanceColor.needsUpdate = true;
+    };
+
+    const onResize = () => {
+      if (!container) return;
+      camera.aspect = Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight);
+      camera.updateProjectionMatrix();
+      studio.renderer.setSize(container.clientWidth, container.clientHeight, false);
+    };
+    window.addEventListener('resize', onResize);
+
+    let disposed = false;
+    let last = performance.now();
+    let uiAcc = 0;
+    let netAcc = 0;
+    let trailAcc = 0;
+
+    const frame = () => {
+      if (disposed) return;
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+
+      // Smooth steer ramp for responsive Left/Right buttons
+      const targetBtnSteer =
+        (localInputRef.current.right ? 1 : 0) - (localInputRef.current.left ? 1 : 0);
+      smoothSteerRef.current += (targetBtnSteer - smoothSteerRef.current) * Math.min(1, dt * 8.5);
+      localInputRef.current.steerAxis =
+        Math.abs(smoothSteerRef.current) > 0.02 ? smoothSteerRef.current : 0;
+
+      if (isHost) {
+        inputsMapRef.current.set(localPlayerId, { ...localInputRef.current });
+        stepTurboWorld(worldRef.current, dt, inputsMapRef.current);
+      } else {
+        // Interpolate remote snapshot smoothly
+        const tgt = remoteTargetRef.current;
+        worldRef.current.phase = tgt.phase;
+        worldRef.current.countdown = tgt.countdown;
+        worldRef.current.elapsed = tgt.elapsed;
+        worldRef.current.winnerId = tgt.winnerId;
+        for (const tr of tgt.racers) {
+          const lr = worldRef.current.racers.find((r) => r.id === tr.id);
+          if (lr) {
+            lr.x += (tr.x - lr.x) * 0.35;
+            lr.z += (tr.z - lr.z) * 0.35;
+            lr.rotY = tr.rotY;
+            lr.speed = tr.speed;
+            lr.steerAngle = tr.steerAngle;
+            lr.boostFuel = tr.boostFuel;
+            lr.boosting = tr.boosting;
+            lr.drifting = tr.drifting;
+            lr.lap = tr.lap;
+            lr.progressScore = tr.progressScore;
+            lr.finished = tr.finished;
+            lr.finishTime = tr.finishTime;
+          }
+        }
+      }
+
+      // Update 3D car rigs & running trails
+      trailAcc += dt;
+      const emitTrail = trailAcc >= 0.045;
+      if (emitTrail) trailAcc = 0;
+
+      for (const r of worldRef.current.racers) {
+        const rig = carRigs.get(r.id);
+        if (!rig) continue;
+        rig.group.position.set(r.x, 0, r.z);
+        rig.group.rotation.y = r.rotY;
+        for (const fp of rig.frontWheelPivots) {
+          fp.rotation.y = r.steerAngle;
+        }
+        for (const w of rig.allWheels) {
+          w.rotation.x -= r.speed * dt * 0.9;
+        }
+        rig.flames.left.visible = r.boosting;
+        rig.flames.right.visible = r.boosting;
+        if (r.boosting) {
+          const pulse = 0.85 + Math.sin(now * 0.04) * 0.25;
+          rig.flames.left.scale.set(1, pulse, 1);
+          rig.flames.right.scale.set(1, pulse, 1);
+        }
+        if (emitTrail && r.speed > 14 && (r.boosting || r.drifting || r.speed > 32)) {
+          spawnTrailPair(r.x, r.z, r.rotY, r.boosting, r.drifting);
+        }
+      }
+
+      // Fade trails out over 1.25s
+      for (let i = 0; i < TRAIL_POOL_SIZE; i++) {
+        if (trailAges[i] < 1.25) {
+          trailAges[i] += dt;
+          if (trailAges[i] >= 1.25) {
+            trailDummy.scale.set(0, 0, 0);
+            trailDummy.updateMatrix();
+            trailInst.setMatrixAt(i, trailDummy.matrix);
+            trailInst.instanceMatrix.needsUpdate = true;
+          }
+        }
+      }
+
+      // Chase camera locked onto local racer
+      const me =
+        worldRef.current.racers.find((r) => r.id === localPlayerId) ??
+        worldRef.current.racers[0];
+      if (me) {
+        const fwdX = -Math.sin(me.rotY);
+        const fwdZ = -Math.cos(me.rotY);
+        const camDist = me.boosting ? 9.8 : 8.6;
+        _camPos.set(me.x - fwdX * camDist, 4.1, me.z - fwdZ * camDist);
+        _camTarget.set(me.x + fwdX * 4.5, 1.15, me.z + fwdZ * 4.5);
+        camera.position.lerp(_camPos, Math.min(1, dt * 8));
+        camera.lookAt(_camTarget);
+
+        const targetFov = me.boosting ? 75 : 62 + Math.min(8, Math.abs(me.speed) * 0.14);
+        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
+        camera.updateProjectionMatrix();
+      }
+
+      studio.renderer.render(scene, camera);
+
+      uiAcc += dt;
+      if (uiAcc >= 0.09) {
+        uiAcc = 0;
+        setSnapshot({
+          ...worldRef.current,
+          racers: worldRef.current.racers.map((r) => ({ ...r })),
+        });
+      }
+
+      netAcc += dt;
+      if (isHost && netAcc >= 0.065) {
+        netAcc = 0;
+        tickRef.current += 1;
+        controller.broadcastGameState(tickRef.current, worldRef.current);
+      } else if (!isHost && netAcc >= 0.065) {
+        netAcc = 0;
+        controller.sendGameInput(localInputRef.current);
+      }
+
+      studio.scheduleNextFrame(frame);
+    };
+
+    studio.scheduleNextFrame(frame);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('resize', onResize);
+      controller.setGamePlayCallbacks({ onGameInput: undefined, onGameState: undefined });
+      studio.dispose();
+    };
+  }, [controller, isHost, localPlayerId, snapshot.phase]);
+
+  const sortedStandings = useMemo(
+    () => [...snapshot.racers].sort((a, b) => b.progressScore - a.progressScore),
+    [snapshot.racers]
+  );
+  const myRank = Math.max(
+    1,
+    sortedStandings.findIndex((r) => r.id === localPlayerId) + 1
+  );
+  const meRacer =
+    snapshot.racers.find((r) => r.id === localPlayerId) ?? snapshot.racers[0];
+
+  const handleStartRace = () => {
+    if (!isHost) return;
+    soundFx.playDash();
+    startTurboCountdown(worldRef.current);
+    setSnapshot({ ...worldRef.current });
+    tickRef.current += 1;
+    controller.broadcastGameState(tickRef.current, worldRef.current);
+  };
+
+  const handleBackToGarage = () => {
+    if (!isHost) return;
+    worldRef.current.phase = 'GARAGE';
+    setSnapshot({ ...worldRef.current });
+    tickRef.current += 1;
+    controller.broadcastGameState(tickRef.current, worldRef.current);
+  };
+
+  if (snapshot.phase === 'GARAGE') {
+    return (
+      <div className="min-h-screen bg-[#0B1120] text-slate-100 p-4 md:p-6">
+        <div className="mx-auto max-w-6xl space-y-5">
+          {/* Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isHost) controller.returnToLobby();
+                  onExitToLobby();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Lobby
+              </button>
+              <div>
+                <h1 className="font-display text-2xl font-bold text-white">
+                  Turbo Circuit 3D · Pit Garage
+                </h1>
+                <p className="text-xs text-slate-400">
+                  Customize Paint, Rear Wing, Body Kit, Rims, Hood Scoop, Exhaust &amp; Underglow
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label="Toggle Sound"
+                className="rounded-lg border border-white/15 bg-white/5 p-2.5 text-slate-300 hover:bg-white/10"
+              >
+                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+              {isHost ? (
+                <button
+                  type="button"
+                  onClick={handleStartRace}
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400"
+                >
+                  <Play className="h-4 w-4" />
+                  Start Race (3 Laps)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setGarageReady((v) => !v)}
+                  className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold ${
+                    garageReady
+                      ? 'border border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                  }`}
+                >
+                  {garageReady ? 'Ready ✓' : 'Ready to Race'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 2-Column Garage Split: 3D Preview + Part Controls */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
+            <div className="lg:col-span-7 flex flex-col rounded-2xl border border-white/10 bg-[#131C31] overflow-hidden min-h-[340px]">
+              <div ref={garageMountRef} className="w-full flex-1 min-h-[320px]" />
+              <div className="flex items-center justify-between border-t border-white/10 bg-[#0B1120] px-4 py-2.5 text-xs text-slate-400">
+                <span>Live Three.js Customizer Preview</span>
+                <span className="tabular-nums">
+                  {snapshot.racers.filter((r) => !r.isBot).length} Human +{' '}
+                  {snapshot.racers.filter((r) => r.isBot).length} AI Rivals
+                </span>
+              </div>
+            </div>
+
+            {/* Part Selectors */}
+            <div className="lg:col-span-5 rounded-2xl border border-white/10 bg-[#131C31] p-5 space-y-4">
+              {/* Paint & Accent Colors */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Paintbrush className="h-3.5 w-3.5 text-amber-400" />
+                  Body Paint Color
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {PAINT_SWATCHES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setCustom((c) => ({ ...c, paintColor: hex }))}
+                      aria-label={`Paint ${hex}`}
+                      className={`h-8 w-8 rounded-lg border-2 transition-transform ${
+                        custom.paintColor === hex
+                          ? 'scale-110 border-white'
+                          : 'border-white/20 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-xs font-semibold text-slate-300">Accent Trim &amp; Stripe Color</span>
+                <div className="flex flex-wrap gap-2">
+                  {ACCENT_SWATCHES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setCustom((c) => ({ ...c, accentColor: hex }))}
+                      aria-label={`Accent ${hex}`}
+                      className={`h-7 w-7 rounded-lg border-2 transition-transform ${
+                        custom.accentColor === hex
+                          ? 'scale-110 border-amber-400'
+                          : 'border-white/20 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Rear Wing */}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Wrench className="h-3.5 w-3.5 text-sky-400" />
+                  Rear Wing
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(['none', 'street-lip', 'gt-carbon', 'twin-aero'] as WingType[]).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setCustom((c) => ({ ...c, wing: w }))}
+                      className={`rounded-lg px-2 py-2 text-[11px] font-semibold capitalize ${
+                        custom.wing === w
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-[#0B1120] text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {w.replace('-', ' ')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Body Kit & Rims */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-semibold text-slate-300">Body Kit</span>
+                  <div className="grid grid-cols-1 gap-1">
+                    {(['stock', 'aero-gt', 'widebody'] as BodyKitType[]).map((bk) => (
+                      <button
+                        key={bk}
+                        type="button"
+                        onClick={() => setCustom((c) => ({ ...c, bodyKit: bk }))}
+                        className={`rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold capitalize ${
+                          custom.bodyKit === bk
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-[#0B1120] text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {bk.replace('-', ' ')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-semibold text-slate-300">Wheels &amp; Rims</span>
+                  <div className="grid grid-cols-1 gap-1">
+                    {(['sport-5', 'mesh-gold', 'aero-disc', 'deep-dish'] as RimType[]).map((rm) => (
+                      <button
+                        key={rm}
+                        type="button"
+                        onClick={() => setCustom((c) => ({ ...c, rims: rm }))}
+                        className={`rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold capitalize ${
+                          custom.rims === rm
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-[#0B1120] text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {rm.replace('-', ' ')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Hood Scoop, Exhaust, Livery, Underglow */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-semibold text-slate-300">Hood Scoop</span>
+                  <div className="flex flex-wrap gap-1">
+                    {(['none', 'vented', 'supercharger'] as HoodScoopType[]).map((hs) => (
+                      <button
+                        key={hs}
+                        type="button"
+                        onClick={() => setCustom((c) => ({ ...c, hoodScoop: hs }))}
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
+                          custom.hoodScoop === hs
+                            ? 'bg-sky-400 text-slate-950'
+                            : 'bg-[#0B1120] text-slate-300'
+                        }`}
+                      >
+                        {hs}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-semibold text-slate-300">Exhaust</span>
+                  <div className="flex flex-wrap gap-1">
+                    {(['single', 'dual-chrome', 'quad-titanium'] as ExhaustType[]).map((ex) => (
+                      <button
+                        key={ex}
+                        type="button"
+                        onClick={() => setCustom((c) => ({ ...c, exhaust: ex }))}
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
+                          custom.exhaust === ex
+                            ? 'bg-sky-400 text-slate-950'
+                            : 'bg-[#0B1120] text-slate-300'
+                        }`}
+                      >
+                        {ex.split('-')[0]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-semibold text-slate-300">Livery Stripes</span>
+                  <div className="flex flex-wrap gap-1">
+                    {(['clean', 'racing-twin', 'side-flash'] as LiveryType[]).map((lv) => (
+                      <button
+                        key={lv}
+                        type="button"
+                        onClick={() => setCustom((c) => ({ ...c, livery: lv }))}
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
+                          custom.livery === lv
+                            ? 'bg-emerald-400 text-slate-950'
+                            : 'bg-[#0B1120] text-slate-300'
+                        }`}
+                      >
+                        {lv.replace('-', ' ')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1 text-xs font-semibold text-slate-300">
+                    <Sparkles className="h-3 w-3 text-cyan-400" />
+                    Underglow
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {(['none', 'amber', 'cyan', 'emerald', 'crimson'] as UnderglowType[]).map(
+                      (ug) => (
+                        <button
+                          key={ug}
+                          type="button"
+                          onClick={() => setCustom((c) => ({ ...c, underglow: ug }))}
+                          className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
+                            custom.underglow === ug
+                              ? 'bg-cyan-400 text-slate-950'
+                              : 'bg-[#0B1120] text-slate-300'
+                          }`}
+                        >
+                          {ug}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const speedKmh = Math.round(Math.abs(meRacer?.speed ?? 0) * 4.2);
+  const boostPct = Math.round(meRacer?.boostFuel ?? 100);
+
+  return (
+    <LandscapeGameShell gameTitle="Turbo Circuit 3D">
+      <div className="relative h-full w-full overflow-hidden bg-[#0B1526] select-none">
+        <div ref={raceMountRef} className="h-full w-full" />
+
+        {/* Top Racing HUD */}
+        <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-start justify-between gap-3">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-black/55 px-3 py-2 backdrop-blur-sm">
+            <button
+              type="button"
+              onClick={() => {
+                if (isHost) controller.returnToLobby();
+                onExitToLobby();
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Lobby
+            </button>
+            <div className="px-2 text-xs font-bold text-white tabular-nums">
+              POS {myRank}/{snapshot.racers.length} · LAP {meRacer?.lap ?? 1}/{snapshot.totalLaps}
+            </div>
+          </div>
+
+          {/* Speed & Auto-Refilling Nitro Gauge */}
+          <div className="pointer-events-auto flex items-center gap-4 rounded-xl border border-white/15 bg-black/55 px-4 py-2 backdrop-blur-sm">
+            <div className="flex items-center gap-1.5">
+              <Gauge className="h-4 w-4 text-amber-400" />
+              <span className="font-mono text-lg font-bold text-white tabular-nums">
+                {speedKmh}
+              </span>
+              <span className="text-[10px] font-semibold text-slate-400">KM/H</span>
+            </div>
+            <div className="w-32 space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-semibold text-cyan-300 tabular-nums">
+                <span>NITRO RECHARGE</span>
+                <span>{boostPct}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className={`h-full transition-all duration-100 ${
+                    meRacer?.boosting ? 'bg-amber-400' : 'bg-cyan-400'
+                  }`}
+                  style={{ width: `${boostPct}%` }}
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label="Toggle Sound"
+              className="rounded-lg bg-white/10 p-1.5 text-slate-200 hover:bg-white/20"
+            >
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Countdown Overlay */}
+        {snapshot.phase === 'COUNTDOWN' && (
+          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
+            <div className="rounded-3xl border border-amber-400/50 bg-black/75 px-10 py-6 text-center backdrop-blur-sm">
+              <p className="text-xs font-semibold text-amber-300">LIGHTS OUT SOON</p>
+              <p className="font-mono text-6xl font-black text-white tabular-nums">
+                {Math.ceil(snapshot.countdown)}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Race Finished Podium */}
+        {snapshot.phase === 'FINISHED' && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-md rounded-2xl border border-amber-400/40 bg-[#131C31] p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <Trophy className="h-8 w-8 text-amber-400" />
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-white">
+                    Race Complete
+                  </h2>
+                  <p className="text-xs text-slate-400">3-Lap Grand Prix Classification</p>
+                </div>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                {sortedStandings.map((r, i) => (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between rounded-lg bg-[#0B1120] px-3 py-2"
+                  >
+                    <span className="font-semibold text-white">
+                      #{i + 1} {r.name}
+                    </span>
+                    <span className="font-mono text-amber-300 tabular-nums">
+                      {r.finishTime ? `${r.finishTime.toFixed(2)}s` : `Lap ${r.lap}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {isHost && (
+                <div className="flex gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={handleStartRace}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    Play Again
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBackToGarage}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-xs font-bold text-white hover:bg-white/20"
+                  >
+                    <Wrench className="h-4 w-4" />
+                    Pit Garage
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Touch & On-Screen Controls (Left/Right Steer + Nitro Boost / Brake / Gas Pedals) */}
+        <div className="pointer-events-none absolute bottom-4 left-4 right-4 z-20 flex items-end justify-between">
+          <div className="pointer-events-auto flex items-center gap-2.5">
+            <button
+              type="button"
+              onPointerDown={() => {
+                localInputRef.current.left = true;
+              }}
+              onPointerUp={() => {
+                localInputRef.current.left = false;
+              }}
+              onPointerLeave={() => {
+                localInputRef.current.left = false;
+              }}
+              onPointerCancel={() => {
+                localInputRef.current.left = false;
+              }}
+              aria-label="Steer Left"
+              className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/20 bg-black/55 text-white active:scale-95 active:bg-amber-500 active:text-slate-950"
+            >
+              <ArrowLeft className="h-7 w-7" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => {
+                localInputRef.current.right = true;
+              }}
+              onPointerUp={() => {
+                localInputRef.current.right = false;
+              }}
+              onPointerLeave={() => {
+                localInputRef.current.right = false;
+              }}
+              onPointerCancel={() => {
+                localInputRef.current.right = false;
+              }}
+              aria-label="Steer Right"
+              className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/20 bg-black/55 text-white active:scale-95 active:bg-amber-500 active:text-slate-950"
+            >
+              <ArrowRight className="h-7 w-7" />
+            </button>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-2.5">
+            <button
+              type="button"
+              onPointerDown={() => {
+                localInputRef.current.boost = true;
+              }}
+              onPointerUp={() => {
+                localInputRef.current.boost = false;
+              }}
+              onPointerLeave={() => {
+                localInputRef.current.boost = false;
+              }}
+              onPointerCancel={() => {
+                localInputRef.current.boost = false;
+              }}
+              className="flex h-16 items-center gap-1.5 rounded-2xl border border-cyan-400/50 bg-cyan-500/25 px-4 text-xs font-extrabold text-cyan-200 active:scale-95 active:bg-cyan-400 active:text-slate-950"
+            >
+              <Flame className="h-5 w-5" />
+              BOOST
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => {
+                localInputRef.current.brake = true;
+              }}
+              onPointerUp={() => {
+                localInputRef.current.brake = false;
+              }}
+              onPointerLeave={() => {
+                localInputRef.current.brake = false;
+              }}
+              onPointerCancel={() => {
+                localInputRef.current.brake = false;
+              }}
+              className="flex h-16 w-16 items-center justify-center rounded-2xl border border-rose-400/40 bg-rose-500/25 text-xs font-bold text-rose-100 active:scale-95 active:bg-rose-500"
+            >
+              BRAKE
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => {
+                localInputRef.current.gas = true;
+              }}
+              onPointerUp={() => {
+                localInputRef.current.gas = false;
+              }}
+              onPointerLeave={() => {
+                localInputRef.current.gas = false;
+              }}
+              onPointerCancel={() => {
+                localInputRef.current.gas = false;
+              }}
+              className="flex h-20 w-20 items-center justify-center rounded-2xl border border-emerald-400/50 bg-emerald-500/30 text-xs font-extrabold text-emerald-100 active:scale-95 active:bg-emerald-500 active:text-slate-950"
+            >
+              GAS
+            </button>
+          </div>
+        </div>
+      </div>
+    </LandscapeGameShell>
+  );
+}

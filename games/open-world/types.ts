@@ -57,6 +57,8 @@ export interface OpenWorldInput {
   forward: number; // -1..+1 (throttle/brake in vehicle, camera-forward on foot)
   turn: number; // -1 (left) .. +1 (right) (steer in vehicle, camera-strafe on foot)
   cameraYaw?: number; // Player camera yaw (radians) for Unity/Unreal camera-relative on-foot movement!
+  cameraPitch?: number; // Camera vertical pitch for aiming bullets/RPG!
+  aiming?: boolean; // ADS Tactical Aim toggle
   jump?: boolean;
   boost?: boolean; // Nitro / Sprint / Climb (Heli/Plane/Jetpack)
   descend?: boolean; // Brake / Wheelie (on bikes) / Descend (Heli/Plane)
@@ -175,6 +177,9 @@ export interface OpenWorldVehicle {
   color: string;
   accentColor: string;
   driverId: string | null;
+  maxSeats: number;
+  passengerIds: string[];
+  steerAngle?: number;
   spawnedByCheat?: boolean;
   brakeHoldSec?: number; // Smooth Unity-style brake-to-stop before engaging reverse
 }
@@ -192,10 +197,12 @@ export interface OpenWorldPlayer {
   rotY: number;
   speed: number;
   vehicleId: string | null;
+  seatIndex?: number; // 0 = Driver, 1..3 = Passenger seats
   hasJetpack: boolean;
   jetpackActive: boolean;
   health: number; // 0..100
   infinityHealth: boolean;
+  wastedTimer?: number;
   wantedStars: number; // 0..5
   weapon: WeaponId;
   outfitId: OutfitId;

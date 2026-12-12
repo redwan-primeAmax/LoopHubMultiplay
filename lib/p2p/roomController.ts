@@ -106,10 +106,54 @@ export class LocalMultiplayerController {
   private inputSeq = 0;
   private sentCount = 0;
   private receivedCount = 0;
+  private cleanupUnload: (() => void) | null = null;
 
   constructor(callbacks: ControllerCallbacks = {}) {
     this.localId = makeId('p');
     this.callbacks = callbacks;
+  }
+
+  private bindUnloadLeave() {
+    if (typeof window === 'undefined' || this.cleanupUnload) return;
+    const onUnload = () => {
+      if (this.role === 'guest') {
+        try {
+          this.sendLeaveSignal();
+        } catch {
+          // Ignore unload send failure
+        }
+      }
+    };
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
+    this.cleanupUnload = () => {
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
+      this.cleanupUnload = null;
+    };
+  }
+
+  private sendLeaveSignal() {
+    const leaveMsg: P2PMessage = { type: 'LEAVE', playerId: this.localId };
+    try {
+      if (this.guestPeerConn && this.guestPeerConn.open) {
+        this.guestPeerConn.send(leaveMsg);
+      }
+    } catch {
+      // Ignore
+    }
+    try {
+      if (this.guestDataChannel && this.guestDataChannel.readyState === 'open') {
+        this.guestDataChannel.send(JSON.stringify(leaveMsg));
+      }
+    } catch {
+      // Ignore
+    }
+    try {
+      this.roomChannel?.postMessage(leaveMsg);
+    } catch {
+      // Ignore
+    }
   }
 
   public setCallbacks(callbacks: ControllerCallbacks) {
@@ -284,16 +328,38 @@ export class LocalMultiplayerController {
 
   private attachHostPeerConnection(conn: DataConnection) {
     let boundPlayerId: string | null = null;
+    let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const cleanup = () => {
+    const cleanupNow = () => {
+      if (disconnectTimer) {
+        clearTimeout(disconnectTimer);
+        disconnectTimer = null;
+      }
       if (boundPlayerId) {
         const pid = boundPlayerId;
         boundPlayerId = null;
-        this.removePlayer(pid);
+        const activePeer = this.peers.get(pid);
+        // Only remove if this closed connection is still the active connection for pid
+        if (!activePeer || !activePeer.peerConn || activePeer.peerConn === conn) {
+          this.removePlayer(pid);
+        }
       }
     };
 
+    const scheduleCleanupIfStillClosed = () => {
+      if (disconnectTimer) clearTimeout(disconnectTimer);
+      disconnectTimer = setTimeout(() => {
+        if (!conn.open) {
+          cleanupNow();
+        }
+      }, 450);
+    };
+
     conn.on('data', (raw) => {
+      if (disconnectTimer) {
+        clearTimeout(disconnectTimer);
+        disconnectTimer = null;
+      }
       const msg = parseIncomingPayload(raw);
       if (!msg) return;
       if (msg.type === 'JOIN_REQUEST') {
@@ -308,13 +374,30 @@ export class LocalMultiplayerController {
         if (added) {
           boundPlayerId = added.id;
         }
+      } else if (msg.type === 'LEAVE') {
+        if (boundPlayerId === msg.playerId) {
+          boundPlayerId = null;
+        }
+        if (disconnectTimer) {
+          clearTimeout(disconnectTimer);
+          disconnectTimer = null;
+        }
+        this.removePlayer(msg.playerId);
       } else {
+        if (boundPlayerId) {
+          const peer = this.peers.get(boundPlayerId);
+          if (peer) peer.lastPongAt = Date.now();
+        }
         this.handleHostIncomingMessage(msg, 'webrtc', undefined, undefined, conn);
       }
     });
 
-    conn.on('close', cleanup);
-    conn.on('error', cleanup);
+    conn.on('close', scheduleCleanupIfStillClosed);
+    conn.on('error', () => {
+      if (!conn.open) {
+        scheduleCleanupIfStillClosed();
+      }
+    });
   }
 
   private closeBroadcastChannelsOnly() {
@@ -660,19 +743,32 @@ export class LocalMultiplayerController {
     }
   }
 
+  private isChannelCongested(dc?: RTCDataChannel, isDroppable = false): boolean {
+    if (!isDroppable || !dc) return false;
+    return dc.bufferedAmount > 32768;
+  }
+
   private broadcastFromHost(msg: P2PMessage) {
     let sentBroadcast = false;
+    const isDroppable = msg.type === 'GAME_STATE' || msg.type === 'PING';
     for (const peer of this.peers.values()) {
-      if (peer.peerConn && peer.peerConn.open) {
-        peer.peerConn.send(msg);
-        this.bumpSent();
-      } else if (peer.transport === 'webrtc' && peer.dc && peer.dc.readyState === 'open') {
-        peer.dc.send(JSON.stringify(msg));
-        this.bumpSent();
-      } else if (peer.transport === 'broadcast' && !sentBroadcast) {
-        this.roomChannel?.postMessage(msg);
-        sentBroadcast = true;
-        this.bumpSent();
+      try {
+        if (peer.peerConn && peer.peerConn.open) {
+          const dc = (peer.peerConn as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
+          if (this.isChannelCongested(dc, isDroppable)) continue;
+          peer.peerConn.send(msg);
+          this.bumpSent();
+        } else if (peer.transport === 'webrtc' && peer.dc && peer.dc.readyState === 'open') {
+          if (this.isChannelCongested(peer.dc, isDroppable)) continue;
+          peer.dc.send(JSON.stringify(msg));
+          this.bumpSent();
+        } else if (peer.transport === 'broadcast' && !sentBroadcast) {
+          this.roomChannel?.postMessage(msg);
+          sentBroadcast = true;
+          this.bumpSent();
+        }
+      } catch {
+        // Drop single congested/transient send instead of tearing down active players
       }
     }
     if (
@@ -784,6 +880,7 @@ export class LocalMultiplayerController {
     const cleanCode = roomCode.trim().toUpperCase();
     const cleanName = playerName.trim() || 'Player';
     this.role = 'guest';
+    this.bindUnloadLeave();
 
     const channel = new BroadcastChannel(`lanplay_room_${cleanCode}`);
     this.roomChannel = channel;
@@ -838,6 +935,7 @@ export class LocalMultiplayerController {
   ): Promise<RoomState> {
     this.disconnect();
     this.role = 'guest';
+    this.bindUnloadLeave();
     const nonce = ++this.sessionNonce;
     const targetPeerId = peerIdForRoom(roomCode);
 
@@ -876,6 +974,17 @@ export class LocalMultiplayerController {
           `Could not join Room ${roomCode}. Check that the Host room is open and both devices are connected on WiFi/Hotspot (or use Offline QR).`
         );
       }, 15000);
+
+      peer.on('disconnected', () => {
+        if (this.sessionNonce !== nonce || this.role !== 'guest') return;
+        if (!peer.destroyed) {
+          try {
+            peer.reconnect();
+          } catch {
+            // Keep active WebRTC DataConnection alive even if signaling drops briefly
+          }
+        }
+      });
 
       peer.on('open', () => {
         if (settled || this.sessionNonce !== nonce) return;
@@ -924,6 +1033,7 @@ export class LocalMultiplayerController {
         });
 
         conn.on('close', () => {
+          if (this.sessionNonce !== nonce) return;
           if (!settled) {
             fail(`Connection to Room ${roomCode} closed.`);
           } else if (this.role === 'guest') {
@@ -933,6 +1043,7 @@ export class LocalMultiplayerController {
         });
 
         conn.on('error', () => {
+          if (this.sessionNonce !== nonce) return;
           if (!settled) {
             fail(`Could not connect to Room ${roomCode} over WiFi/Hotspot.`);
           }
@@ -977,6 +1088,7 @@ export class LocalMultiplayerController {
     this.disconnect();
     const cleanName = playerName.trim() || 'Player';
     this.role = 'guest';
+    this.bindUnloadLeave();
 
     const session = await acceptOfferCreateAnswer(offerToken, cleanName, options);
     this.guestWebRtcSession = session;
@@ -1124,74 +1236,118 @@ export class LocalMultiplayerController {
 
   private sendFromGuest(msg: P2PMessage) {
     this.bumpSent();
-    if (this.guestPeerConn && this.guestPeerConn.open) {
-      this.guestPeerConn.send(msg);
-    } else if (this.guestDataChannel && this.guestDataChannel.readyState === 'open') {
-      this.guestDataChannel.send(JSON.stringify(msg));
-    } else if (this.roomChannel) {
-      this.roomChannel.postMessage(msg);
+    const isDroppable = msg.type === 'GAME_INPUT' || msg.type === 'PONG';
+    try {
+      if (this.guestPeerConn && this.guestPeerConn.open) {
+        const dc = (this.guestPeerConn as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
+        if (this.isChannelCongested(dc, isDroppable)) return;
+        this.guestPeerConn.send(msg);
+      } else if (this.guestDataChannel && this.guestDataChannel.readyState === 'open') {
+        if (this.isChannelCongested(this.guestDataChannel, isDroppable)) return;
+        this.guestDataChannel.send(JSON.stringify(msg));
+      } else if (this.roomChannel) {
+        this.roomChannel.postMessage(msg);
+      }
+    } catch {
+      // Ignore single congested frame
     }
   }
 
   public disconnect() {
     this.sessionNonce++;
+    const wasGuest = this.role === 'guest';
 
-    if (this.role === 'guest') {
-      try {
-        this.sendFromGuest({ type: 'LEAVE', playerId: this.localId });
-      } catch {
-        // Ignore cleanup errors
-      }
+    if (wasGuest) {
+      this.sendLeaveSignal();
     }
 
-    this.closeBroadcastChannelsOnly();
-
+    this.cleanupUnload?.();
+    if (this.discoveryTimer) {
+      clearInterval(this.discoveryTimer);
+      this.discoveryTimer = null;
+    }
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
 
-    for (const peer of this.peers.values()) {
-      peer.peerConn?.close();
-      peer.dc?.close();
-      peer.pc?.close();
-    }
+    // Capture handles so a departing guest's LEAVE frame flushes cleanly before sockets tear down
+    const prevRoomChannel = this.roomChannel;
+    const prevDiscoveryChannel = this.discoveryChannel;
+    const prevPeers = Array.from(this.peers.values());
+    const prevInvites = Array.from(this.pendingInvites.values());
+    const prevHostPeer = this.hostPeer;
+    const prevGuestPeerConn = this.guestPeerConn;
+    const prevGuestPeer = this.guestPeer;
+    const prevGuestDataChannel = this.guestDataChannel;
+    const prevGuestPc = this.guestPc;
+
+    this.roomChannel = null;
+    this.discoveryChannel = null;
     this.peers.clear();
-
-    for (const inv of this.pendingInvites.values()) {
-      inv.channel.close();
-      inv.pc.close();
-    }
     this.pendingInvites.clear();
-
-    if (this.hostPeer) {
-      try {
-        this.hostPeer.destroy();
-      } catch {
-        // Ignore
-      }
-      this.hostPeer = null;
-    }
-
-    this.guestPeerConn?.close();
+    this.hostPeer = null;
     this.guestPeerConn = null;
-    if (this.guestPeer) {
-      try {
-        this.guestPeer.destroy();
-      } catch {
-        // Ignore
-      }
-      this.guestPeer = null;
-    }
-
-    this.guestDataChannel?.close();
+    this.guestPeer = null;
     this.guestDataChannel = null;
-    this.guestPc?.close();
     this.guestPc = null;
     this.guestWebRtcSession = null;
 
     this.role = 'none';
     this.room = null;
     this.emitRoom();
+
+    const finalizeClose = () => {
+      prevRoomChannel?.close();
+      prevDiscoveryChannel?.close();
+      for (const peer of prevPeers) {
+        try {
+          peer.peerConn?.close();
+          peer.dc?.close();
+          peer.pc?.close();
+        } catch {
+          // Ignore
+        }
+      }
+      for (const inv of prevInvites) {
+        try {
+          inv.channel.close();
+          inv.pc.close();
+        } catch {
+          // Ignore
+        }
+      }
+      if (prevHostPeer) {
+        try {
+          prevHostPeer.destroy();
+        } catch {
+          // Ignore
+        }
+      }
+      try {
+        prevGuestPeerConn?.close();
+      } catch {
+        // Ignore
+      }
+      if (prevGuestPeer) {
+        try {
+          prevGuestPeer.destroy();
+        } catch {
+          // Ignore
+        }
+      }
+      try {
+        prevGuestDataChannel?.close();
+        prevGuestPc?.close();
+      } catch {
+        // Ignore
+      }
+    };
+
+    if (wasGuest && typeof window !== 'undefined') {
+      window.setTimeout(finalizeClose, 90);
+    } else {
+      finalizeClose();
+    }
   }
 }

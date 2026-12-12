@@ -7,8 +7,11 @@ export interface VehicleMeshHandle {
   bodyPivot: THREE.Group; // pitches for wheelie & leans for cornering!
   paintMat: THREE.MeshStandardMaterial;
   wheels: THREE.Object3D[];
+  frontWheelPivots: THREE.Object3D[]; // steer left/right naturally around Y
+  steeringWheel: THREE.Object3D | null; // driver cockpit steering wheel
   rotors: THREE.Object3D[];
-  seatAnchor: THREE.Vector3; // where rider sits on bikes/scooters
+  seatAnchor: THREE.Vector3; // primary seat anchor (compat)
+  seatAnchors: THREE.Vector3[]; // 2 to 4 passenger seat local positions in bodyPivot space
   dispose: () => void;
 }
 
@@ -27,12 +30,15 @@ export class VehicleAssetPool {
   public readonly flameMat: THREE.MeshBasicMaterial;
   public readonly neonMat: THREE.MeshBasicMaterial;
   public readonly seatMat: THREE.MeshLambertMaterial;
+  public readonly interiorTrimMat: THREE.MeshLambertMaterial;
 
   // Shared geometries (1 unit box reused across all vehicle bodies!)
   public readonly unitBoxGeo: THREE.BoxGeometry;
+  public readonly steeringRingGeo: THREE.TorusGeometry;
   public readonly bikeWheelGeo: THREE.CylinderGeometry;
   public readonly bikeRimGeo: THREE.CylinderGeometry;
   public readonly carWheelGeo: THREE.CylinderGeometry;
+  public readonly carRimGeo: THREE.CylinderGeometry;
   public readonly monsterWheelGeo: THREE.CylinderGeometry;
   public readonly monsterRimGeo: THREE.CylinderGeometry;
   public readonly scooterWheelGeo: THREE.CylinderGeometry;
@@ -48,16 +54,26 @@ export class VehicleAssetPool {
     this.darkMetalMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.5 })
     );
+    // Clear tinted automotive glass so driver, steering wheel & passengers remain clearly visible!
     this.glassMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.85 })
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        roughness: 0.1,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+      })
     );
     this.headlightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
     this.taillightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
     this.flameMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
     this.neonMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
-    this.seatMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x18181b }));
+    this.seatMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x27272a }));
+    this.interiorTrimMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x0f172a }));
 
     this.unitBoxGeo = this.trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    this.steeringRingGeo = this.trackGeo(new THREE.TorusGeometry(0.18, 0.032, 6, 14));
     this.bikeWheelGeo = this.trackGeo(new THREE.CylinderGeometry(0.37, 0.37, 0.2, 12));
     this.bikeWheelGeo.rotateZ(Math.PI / 2);
     this.bikeRimGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.22, 8));
@@ -68,6 +84,8 @@ export class VehicleAssetPool {
 
     this.carWheelGeo = this.trackGeo(new THREE.CylinderGeometry(0.4, 0.4, 0.3, 12));
     this.carWheelGeo.rotateZ(Math.PI / 2);
+    this.carRimGeo = this.trackGeo(new THREE.CylinderGeometry(0.23, 0.23, 0.32, 6));
+    this.carRimGeo.rotateZ(Math.PI / 2);
 
     this.monsterWheelGeo = this.trackGeo(new THREE.CylinderGeometry(0.86, 0.86, 0.62, 14));
     this.monsterWheelGeo.rotateZ(Math.PI / 2);
@@ -115,21 +133,50 @@ export class VehicleAssetPool {
       z: number,
       rx = 0,
       ry = 0,
-      rz = 0,
-      castShadow = false
+      rz = 0
     ) => {
       const m = new THREE.Mesh(this.unitBoxGeo, mat);
       m.scale.set(w, h, d);
       m.position.set(x, y, z);
       m.rotation.set(rx, ry, rz);
-      m.castShadow = castShadow;
       parent.add(m);
       return m;
     };
 
+    const addBucketSeat = (x: number, y: number, z: number) => {
+      addBox(bodyPivot, 0.52, 0.14, 0.52, this.seatMat, x, y, z);
+      addBox(bodyPivot, 0.5, 0.62, 0.14, this.seatMat, x, y + 0.33, z + 0.22, -0.14, 0, 0);
+      addBox(bodyPivot, 0.24, 0.2, 0.12, accentMat, x, y + 0.72, z + 0.26);
+    };
+
+    const addSteeringCockpit = (dx: number, dy: number, dz: number): THREE.Object3D => {
+      // Dashboard beam + instrument cluster glow
+      addBox(bodyPivot, 1.72, 0.28, 0.42, this.interiorTrimMat, 0, dy + 0.08, dz - 0.55);
+      addBox(bodyPivot, 0.42, 0.12, 0.06, this.neonMat, dx, dy + 0.14, dz - 0.36);
+      // Angled steering column + rotating wheel
+      addBox(bodyPivot, 0.07, 0.07, 0.34, this.darkMetalMat, dx, dy + 0.05, dz - 0.36, -0.42, 0, 0);
+      const wheelTilt = new THREE.Group();
+      wheelTilt.position.set(dx, dy + 0.14, dz - 0.22);
+      wheelTilt.rotation.x = 0.45;
+      const wheelSpin = new THREE.Group();
+      const ring = new THREE.Mesh(this.steeringRingGeo, this.interiorTrimMat);
+      wheelSpin.add(ring);
+      addBox(wheelSpin, 0.32, 0.045, 0.03, this.chromeMat, 0, 0, 0);
+      addBox(wheelSpin, 0.045, 0.16, 0.03, this.chromeMat, 0, -0.08, 0);
+      wheelTilt.add(wheelSpin);
+      bodyPivot.add(wheelTilt);
+      return wheelSpin;
+    };
+
     const wheels: THREE.Object3D[] = [];
+    const frontWheelPivots: THREE.Object3D[] = [];
     const rotors: THREE.Object3D[] = [];
+    let steeringWheel: THREE.Object3D | null = null;
     const seatAnchor = new THREE.Vector3(0, 0.9, 0.15);
+    let seatAnchors: THREE.Vector3[] = [
+      new THREE.Vector3(0, 0.9, 0.15),
+      new THREE.Vector3(0, 0.92, 0.6),
+    ];
 
     const specialRimMat =
       fx === 'flames' ? this.flameMat : fx === 'neon' ? this.neonMat : this.chromeMat;
@@ -137,21 +184,23 @@ export class VehicleAssetPool {
     if (category === 'superbike' || category === 'cruiser') {
       const isCruiser = category === 'cruiser';
 
-      // Front & rear wheels
-      for (const wz of [-0.9, 0.86]) {
+      // Front (pivoting!) & rear wheels
+      for (const [idx, wz] of ([-0.9, 0.86] as const).entries()) {
+        const pivot = new THREE.Group();
+        pivot.position.set(0, 0.37, wz);
         const wGrp = new THREE.Group();
-        wGrp.position.set(0, 0.37, wz);
         const tire = new THREE.Mesh(this.bikeWheelGeo, this.tireMat);
-        tire.castShadow = true;
         wGrp.add(tire);
         const rim = new THREE.Mesh(this.bikeRimGeo, specialRimMat);
         wGrp.add(rim);
-        bodyPivot.add(wGrp);
+        pivot.add(wGrp);
+        bodyPivot.add(pivot);
         wheels.push(wGrp);
+        if (idx === 0) frontWheelPivots.push(pivot);
       }
 
       // Engine block & lower frame
-      addBox(bodyPivot, 0.42, 0.42, 0.88, this.darkMetalMat, 0, 0.52, 0, 0, 0, 0, true);
+      addBox(bodyPivot, 0.42, 0.42, 0.88, this.darkMetalMat, 0, 0.52, 0);
       // Chrome / glowing dual exhaust pipes
       const exhaustMat = fx === 'flames' ? this.flameMat : this.chromeMat;
       addBox(bodyPivot, 0.12, 0.14, 1.05, exhaustMat, 0.25, 0.42, 0.42, -0.1, 0, 0);
@@ -171,32 +220,35 @@ export class VehicleAssetPool {
         -0.2,
         isCruiser ? 0.08 : 0.18,
         0,
-        0,
-        true
+        0
       );
 
       // Front fairing cowl (superbike) or classic headlamp & forks (cruiser)
       if (!isCruiser) {
-        addBox(bodyPivot, 0.52, 0.56, 0.65, paintMat, 0, 0.86, -0.7, 0.34, 0, 0, true);
+        addBox(bodyPivot, 0.52, 0.56, 0.65, paintMat, 0, 0.86, -0.7, 0.34, 0, 0);
         addBox(bodyPivot, 0.38, 0.28, 0.35, this.glassMat, 0, 1.18, -0.78, 0.55, 0, 0);
-        // Rear aerodynamic tail
-        addBox(bodyPivot, 0.36, 0.2, 0.72, paintMat, 0, 0.96, 0.65, -0.2, 0, 0);
+        addBox(bodyPivot, 0.36, 0.2, 0.84, paintMat, 0, 0.96, 0.68, -0.16, 0, 0);
       } else {
-        // Classic twin forks & rear mudguard
         addBox(bodyPivot, 0.07, 0.78, 0.07, this.chromeMat, -0.15, 0.78, -0.75, -0.3, 0, 0);
         addBox(bodyPivot, 0.07, 0.78, 0.07, this.chromeMat, 0.15, 0.78, -0.75, -0.3, 0, 0);
-        addBox(bodyPivot, 0.3, 0.14, 0.65, accentMat, 0, 0.74, 0.85, -0.18, 0, 0);
+        addBox(bodyPivot, 0.3, 0.14, 0.72, accentMat, 0, 0.74, 0.88, -0.14, 0, 0);
       }
 
-      // Seat
-      addBox(bodyPivot, 0.36, 0.14, 0.74, this.seatMat, 0, 0.82, 0.32);
-      // Handlebars
-      addBox(bodyPivot, isCruiser ? 0.88 : 0.72, 0.07, 0.08, this.chromeMat, 0, 1.12, -0.6);
+      // Dual-rider saddle + rear pillion grab bar!
+      addBox(bodyPivot, 0.38, 0.14, 0.96, this.seatMat, 0, 0.82, 0.38);
+      addBox(bodyPivot, 0.42, 0.06, 0.22, this.chromeMat, 0, 0.88, 0.92);
+
+      // Steerable handlebar assembly
+      const barPivot = new THREE.Group();
+      barPivot.position.set(0, 1.12, -0.6);
+      addBox(barPivot, isCruiser ? 0.88 : 0.72, 0.07, 0.08, this.chromeMat, 0, 0, 0);
+      bodyPivot.add(barPivot);
+      frontWheelPivots.push(barPivot);
+
       // Headlight & taillight
       addBox(bodyPivot, 0.24, 0.18, 0.1, this.headlightMat, 0, 0.95, -1.03);
       addBox(bodyPivot, 0.2, 0.1, 0.08, this.taillightMat, 0, 0.95, 1.03);
 
-      // Tron neon side strips or Ghost Rider flame crests
       if (fx === 'neon') {
         addBox(bodyPivot, 0.58, 0.08, 1.35, this.neonMat, 0, 0.78, -0.05);
       } else if (fx === 'flames') {
@@ -204,27 +256,37 @@ export class VehicleAssetPool {
         addBox(bodyPivot, 0.18, 0.22, 0.35, this.flameMat, 0, 1.02, 0.95, -0.3, 0, 0);
       }
 
-      seatAnchor.set(0, 0.72, 0.2);
+      // 2 Rider Seats: Front Driver + Rear Pillion Passenger!
+      seatAnchor.set(0, 0.76, 0.14);
+      seatAnchors = [new THREE.Vector3(0, 0.76, 0.14), new THREE.Vector3(0, 0.82, 0.62)];
       const shadow = createContactShadow(1.1);
       shadow.scale.set(0.55, 1.25, 1);
       root.add(shadow);
     } else if (category === 'scooter') {
-      // Activa 4G Scooter
-      for (const wz of [-0.72, 0.68]) {
+      // Activa 4G Dual-Rider Scooter
+      for (const [idx, wz] of ([-0.72, 0.68] as const).entries()) {
+        const pivot = new THREE.Group();
+        pivot.position.set(0, 0.27, wz);
         const wGrp = new THREE.Group();
-        wGrp.position.set(0, 0.27, wz);
         wGrp.add(new THREE.Mesh(this.scooterWheelGeo, this.tireMat));
-        bodyPivot.add(wGrp);
+        pivot.add(wGrp);
+        bodyPivot.add(pivot);
         wheels.push(wGrp);
+        if (idx === 0) frontWheelPivots.push(pivot);
       }
       addBox(bodyPivot, 0.52, 0.16, 1.1, this.darkMetalMat, 0, 0.34, 0);
-      addBox(bodyPivot, 0.54, 0.78, 0.32, paintMat, 0, 0.72, -0.58, -0.15, 0, 0, true);
-      addBox(bodyPivot, 0.54, 0.44, 0.84, paintMat, 0, 0.6, 0.42, 0, 0, 0, true);
-      addBox(bodyPivot, 0.46, 0.16, 0.76, this.seatMat, 0, 0.86, 0.38);
-      addBox(bodyPivot, 0.7, 0.12, 0.16, paintMat, 0, 1.14, -0.52);
-      addBox(bodyPivot, 0.24, 0.16, 0.08, this.headlightMat, 0, 1.12, -0.62);
-      addBox(bodyPivot, 0.26, 0.12, 0.08, this.taillightMat, 0, 0.74, 0.86);
-      seatAnchor.set(0, 0.74, 0.25);
+      addBox(bodyPivot, 0.54, 0.78, 0.32, paintMat, 0, 0.72, -0.58, -0.15, 0, 0);
+      addBox(bodyPivot, 0.54, 0.44, 0.9, paintMat, 0, 0.6, 0.44);
+      addBox(bodyPivot, 0.48, 0.16, 0.88, this.seatMat, 0, 0.86, 0.4);
+      const scBar = new THREE.Group();
+      scBar.position.set(0, 1.14, -0.52);
+      addBox(scBar, 0.7, 0.12, 0.16, paintMat, 0, 0, 0);
+      addBox(scBar, 0.24, 0.16, 0.08, this.headlightMat, 0, -0.02, -0.1);
+      bodyPivot.add(scBar);
+      frontWheelPivots.push(scBar);
+      addBox(bodyPivot, 0.26, 0.12, 0.08, this.taillightMat, 0, 0.74, 0.88);
+      seatAnchor.set(0, 0.78, 0.2);
+      seatAnchors = [new THREE.Vector3(0, 0.78, 0.2), new THREE.Vector3(0, 0.82, 0.62)];
       const shadow = createContactShadow(0.95);
       shadow.scale.set(0.6, 1.1, 1);
       root.add(shadow);
@@ -232,16 +294,35 @@ export class VehicleAssetPool {
       const isMonster = category === 'monster';
       const liftY = isMonster ? 0.72 : 0;
 
-      // Tall boxy SUV body (Thar / Scorpio / Fortuner / G-Wagon)
-      addBox(bodyPivot, 2.18, 0.84, 4.35, paintMat, 0, 0.86 + liftY, 0, 0, 0, 0, true);
-      // Hood + rugged front bumper bullbar
+      // Lower chassis, hood & open-window 4-seat cabin so inside seats & driver are visible!
+      addBox(bodyPivot, 2.18, 0.62, 4.35, paintMat, 0, 0.72 + liftY, 0);
+      addBox(bodyPivot, 2.02, 0.1, 2.45, this.interiorTrimMat, 0, 0.54 + liftY, 0.22); // interior floor
+      // Hood (front) + Bumper bullbar
+      addBox(bodyPivot, 2.06, 0.34, 1.38, paintMat, 0, 1.14 + liftY, -1.46);
       addBox(bodyPivot, 2.24, 0.28, 0.35, accentMat, 0, 0.56 + liftY, -2.18);
       addBox(bodyPivot, 1.5, 0.45, 0.12, this.darkMetalMat, 0, 0.84 + liftY, -2.19);
-      // Boxy cabin & roof rack
-      addBox(bodyPivot, 2.02, 0.86, 2.6, paintMat, 0, 1.66 + liftY, 0.32, 0, 0, 0, true);
-      addBox(bodyPivot, 1.88, 0.64, 2.66, this.glassMat, 0, 1.64 + liftY, 0.32);
-      addBox(bodyPivot, 2.06, 0.6, 2.18, this.glassMat, 0, 1.64 + liftY, 0.32);
-      addBox(bodyPivot, 1.82, 0.1, 2.2, this.darkMetalMat, 0, 2.15 + liftY, 0.32);
+      // Rear cargo tail
+      addBox(bodyPivot, 2.04, 0.42, 0.48, paintMat, 0, 1.2 + liftY, 1.9);
+
+      // Cabin pillars & roof (clear panoramic windows with real interior seats!)
+      for (const px of [-0.95, 0.95]) {
+        addBox(bodyPivot, 0.11, 0.88, 0.12, paintMat, px, 1.52 + liftY, -0.78, 0.22, 0, 0); // A-pillar
+        addBox(bodyPivot, 0.11, 0.88, 0.14, this.darkMetalMat, px, 1.52 + liftY, 0.32); // B-pillar
+        addBox(bodyPivot, 0.12, 0.88, 0.22, paintMat, px, 1.52 + liftY, 1.54); // C-pillar
+      }
+      addBox(bodyPivot, 2.04, 0.12, 2.52, paintMat, 0, 1.98 + liftY, 0.38); // Roof
+      addBox(bodyPivot, 1.82, 0.08, 2.2, this.darkMetalMat, 0, 2.08 + liftY, 0.38); // Roof rack
+      // Clear tinted front windshield & side windows
+      addBox(bodyPivot, 1.78, 0.74, 0.05, this.glassMat, 0, 1.54 + liftY, -0.78, 0.22, 0, 0);
+      addBox(bodyPivot, 0.04, 0.7, 2.22, this.glassMat, -0.96, 1.52 + liftY, 0.42);
+      addBox(bodyPivot, 0.04, 0.7, 2.22, this.glassMat, 0.96, 1.52 + liftY, 0.42);
+
+      // 4 REAL INTERIOR SEATS (Front Driver + Co-driver + 2 Rear Thar/SUV Seats) + Turning Steering Wheel!
+      addBucketSeat(-0.5, 0.74 + liftY, -0.18);
+      addBucketSeat(0.5, 0.74 + liftY, -0.18);
+      addBucketSeat(-0.5, 0.76 + liftY, 0.76);
+      addBucketSeat(0.5, 0.76 + liftY, 0.76);
+      steeringWheel = addSteeringCockpit(-0.5, 0.96 + liftY, -0.22);
 
       // Rear-mounted spare tire (signature Thar / G-Wagon detail!)
       const spare = new THREE.Mesh(this.carWheelGeo, this.tireMat);
@@ -249,14 +330,12 @@ export class VehicleAssetPool {
       spare.position.set(0, 1.05 + liftY, 2.26);
       bodyPivot.add(spare);
 
-      // Headlights & Taillights
       for (const sx of [-0.72, 0.72]) {
         addBox(bodyPivot, 0.36, 0.24, 0.08, this.headlightMat, sx, 0.92 + liftY, -2.2);
         addBox(bodyPivot, 0.36, 0.24, 0.08, this.taillightMat, sx, 0.92 + liftY, 2.2);
       }
 
       if (isMonster) {
-        // Heavy suspension axles underneath
         addBox(bodyPivot, 2.5, 0.26, 0.26, this.chromeMat, 0, 0.86, -1.42);
         addBox(bodyPivot, 2.5, 0.26, 0.26, this.chromeMat, 0, 0.86, 1.42);
         addBox(bodyPivot, 0.95, 0.4, 2.9, this.darkMetalMat, 0, 1.05, 0);
@@ -265,39 +344,67 @@ export class VehicleAssetPool {
       const wheelY = isMonster ? 0.86 : 0.42;
       const wheelX = isMonster ? 1.38 : 1.12;
       const wheelZ = isMonster ? 1.42 : 1.34;
-      for (const [wx, wz] of [
-        [-wheelX, -wheelZ],
-        [wheelX, -wheelZ],
-        [-wheelX, wheelZ],
-        [wheelX, wheelZ],
-      ]) {
+      for (const [idx, [wx, wz]] of (
+        [
+          [-wheelX, -wheelZ],
+          [wheelX, -wheelZ],
+          [-wheelX, wheelZ],
+          [wheelX, wheelZ],
+        ] as const
+      ).entries()) {
+        const pivot = new THREE.Group();
+        pivot.position.set(wx, wheelY, wz);
         const wGrp = new THREE.Group();
-        wGrp.position.set(wx, wheelY, wz);
         const tire = new THREE.Mesh(
           isMonster ? this.monsterWheelGeo : this.carWheelGeo,
           this.tireMat
         );
-        tire.castShadow = true;
         wGrp.add(tire);
-        if (isMonster) {
-          wGrp.add(new THREE.Mesh(this.monsterRimGeo, this.chromeMat));
-        }
-        bodyPivot.add(wGrp);
+        wGrp.add(
+          new THREE.Mesh(
+            isMonster ? this.monsterRimGeo : this.carRimGeo,
+            this.chromeMat
+          )
+        );
+        pivot.add(wGrp);
+        bodyPivot.add(pivot);
         wheels.push(wGrp);
+        if (idx < 2) frontWheelPivots.push(pivot);
       }
+
+      seatAnchor.set(-0.5, 0.66 + liftY, -0.14);
+      seatAnchors = [
+        new THREE.Vector3(-0.5, 0.66 + liftY, -0.14), // Driver
+        new THREE.Vector3(0.5, 0.66 + liftY, -0.14),  // Front Passenger
+        new THREE.Vector3(-0.5, 0.68 + liftY, 0.8),   // Rear Left (Thar 4-seat)
+        new THREE.Vector3(0.5, 0.68 + liftY, 0.8),    // Rear Right (Thar 4-seat)
+      ];
 
       const shadow = createContactShadow(isMonster ? 2.75 : 2.3);
       shadow.scale.set(0.75, 1.18, 1);
       root.add(shadow);
     } else if (category === 'supercar') {
-      // Bugatti / Lamborghini / Ferrari low aerodynamic wedge
-      addBox(bodyPivot, 2.22, 0.56, 4.55, paintMat, 0, 0.54, 0, 0, 0, 0, true);
-      addBox(bodyPivot, 2.28, 0.16, 4.65, accentMat, 0, 0.26, 0);
-      // Aerodynamic sloped front nose
-      addBox(bodyPivot, 2.08, 0.34, 1.35, paintMat, 0, 0.62, -1.62, 0.16, 0, 0);
-      // Sleek canopy cockpit
-      addBox(bodyPivot, 1.66, 0.52, 2.05, this.glassMat, 0, 1.04, 0.1);
-      addBox(bodyPivot, 1.54, 0.12, 1.55, paintMat, 0, 1.31, 0.15);
+      // Bugatti / Lamborghini / Ferrari with open-view 2-seat cockpit & turning steering wheel!
+      addBox(bodyPivot, 2.22, 0.44, 4.55, paintMat, 0, 0.46, 0);
+      addBox(bodyPivot, 2.28, 0.14, 4.65, accentMat, 0, 0.24, 0);
+      // Aerodynamic sloped front nose & rear engine deck
+      addBox(bodyPivot, 2.08, 0.28, 1.45, paintMat, 0, 0.6, -1.55, 0.14, 0, 0);
+      addBox(bodyPivot, 1.98, 0.36, 1.35, paintMat, 0, 0.72, 1.45);
+      // Pillars, roof & clear canopy windshield
+      for (const px of [-0.78, 0.78]) {
+        addBox(bodyPivot, 0.08, 0.64, 0.1, accentMat, px, 0.98, -0.78, 0.52, 0, 0);
+        addBox(bodyPivot, 0.09, 0.56, 0.14, paintMat, px, 0.98, 0.76, -0.35, 0, 0);
+      }
+      addBox(bodyPivot, 1.58, 0.1, 1.25, paintMat, 0, 1.28, 0.05);
+      addBox(bodyPivot, 1.48, 0.54, 0.05, this.glassMat, 0, 0.98, -0.72, 0.54, 0, 0);
+      addBox(bodyPivot, 0.04, 0.44, 1.35, this.glassMat, -0.79, 0.98, -0.02);
+      addBox(bodyPivot, 0.04, 0.44, 1.35, this.glassMat, 0.79, 0.98, -0.02);
+
+      // 2 Sport Bucket Seats + Steering Cockpit
+      addBucketSeat(-0.46, 0.48, 0.06);
+      addBucketSeat(0.46, 0.48, 0.06);
+      steeringWheel = addSteeringCockpit(-0.46, 0.74, 0.02);
+
       // Racing GT rear wing
       addBox(bodyPivot, 2.1, 0.08, 0.42, accentMat, 0, 1.18, 2.04);
       addBox(bodyPivot, 0.1, 0.38, 0.25, this.darkMetalMat, -0.68, 0.98, 2.0);
@@ -308,25 +415,36 @@ export class VehicleAssetPool {
         addBox(bodyPivot, 0.54, 0.14, 0.08, this.taillightMat, sx, 0.62, 2.3);
       }
 
-      for (const [wx, wz] of [
-        [-1.12, -1.36],
-        [1.12, -1.36],
-        [-1.12, 1.36],
-        [1.12, 1.36],
-      ]) {
-        const w = new THREE.Mesh(this.carWheelGeo, this.tireMat);
-        w.position.set(wx, 0.4, wz);
-        w.castShadow = true;
-        bodyPivot.add(w);
+      for (const [idx, [wx, wz]] of (
+        [
+          [-1.12, -1.36],
+          [1.12, -1.36],
+          [-1.12, 1.36],
+          [1.12, 1.36],
+        ] as const
+      ).entries()) {
+        const pivot = new THREE.Group();
+        pivot.position.set(wx, 0.4, wz);
+        const w = new THREE.Group();
+        w.add(new THREE.Mesh(this.carWheelGeo, this.tireMat));
+        w.add(new THREE.Mesh(this.carRimGeo, this.chromeMat));
+        pivot.add(w);
+        bodyPivot.add(pivot);
         wheels.push(w);
+        if (idx < 2) frontWheelPivots.push(pivot);
       }
+
+      seatAnchor.set(-0.46, 0.44, 0.08);
+      seatAnchors = [
+        new THREE.Vector3(-0.46, 0.44, 0.08),
+        new THREE.Vector3(0.46, 0.44, 0.08),
+      ];
 
       const shadow = createContactShadow(2.35);
       shadow.scale.set(0.74, 1.2, 1);
       root.add(shadow);
     } else if (category === 'helicopter') {
-      // Flyable City Helicopter (Code 8000)
-      // Landing skids
+      // Flyable City Helicopter (4 Seats!)
       addBox(bodyPivot, 0.12, 0.1, 3.6, this.darkMetalMat, -0.95, 0.1, -0.1);
       addBox(bodyPivot, 0.12, 0.1, 3.6, this.darkMetalMat, 0.95, 0.1, -0.1);
       addBox(bodyPivot, 0.1, 0.65, 0.1, this.darkMetalMat, -0.82, 0.4, -0.85, 0, 0, -0.2);
@@ -334,19 +452,19 @@ export class VehicleAssetPool {
       addBox(bodyPivot, 0.1, 0.65, 0.1, this.darkMetalMat, -0.82, 0.4, 0.75, 0, 0, -0.2);
       addBox(bodyPivot, 0.1, 0.65, 0.1, this.darkMetalMat, 0.82, 0.4, 0.75, 0, 0, 0.2);
 
-      // Cabin fuselage & nose glass canopy
-      addBox(bodyPivot, 1.85, 1.48, 3.2, paintMat, 0, 1.38, -0.1, 0, 0, 0, true);
+      addBox(bodyPivot, 1.85, 0.48, 3.2, paintMat, 0, 0.85, -0.1);
+      addBox(bodyPivot, 1.85, 0.2, 3.0, paintMat, 0, 2.04, 0);
       addBox(bodyPivot, 1.72, 0.95, 1.45, this.glassMat, 0, 1.48, -1.25, 0.22, 0, 0);
       addBox(bodyPivot, 1.9, 0.28, 2.75, accentMat, 0, 1.05, 0.05);
+      addBucketSeat(-0.46, 0.96, -0.45);
+      addBucketSeat(0.46, 0.96, -0.45);
+      addBucketSeat(-0.46, 0.96, 0.45);
+      addBucketSeat(0.46, 0.96, 0.45);
 
-      // Tail boom + tail fin
-      addBox(bodyPivot, 0.42, 0.45, 3.6, paintMat, 0, 1.56, 3.05, 0, 0, 0, true);
+      addBox(bodyPivot, 0.42, 0.45, 3.6, paintMat, 0, 1.56, 3.05);
       addBox(bodyPivot, 0.14, 1.15, 0.65, accentMat, 0, 2.02, 4.68, -0.2, 0, 0);
-
-      // Rotor mast
       addBox(bodyPivot, 0.24, 0.55, 0.24, this.darkMetalMat, 0, 2.38, 0);
 
-      // Spinning main rotor (4 blades)
       const mainRotor = new THREE.Group();
       mainRotor.position.set(0, 2.66, 0);
       addBox(mainRotor, 7.6, 0.06, 0.28, this.darkMetalMat, 0, 0, 0);
@@ -354,23 +472,26 @@ export class VehicleAssetPool {
       bodyPivot.add(mainRotor);
       rotors.push(mainRotor);
 
-      // Spinning tail rotor
       const tailRotor = new THREE.Group();
       tailRotor.position.set(0.16, 2.0, 4.72);
       addBox(tailRotor, 0.06, 1.25, 0.14, this.chromeMat, 0, 0, 0);
       bodyPivot.add(tailRotor);
       rotors.push(tailRotor);
 
-      // Searchlight
       addBox(bodyPivot, 0.35, 0.2, 0.15, this.headlightMat, 0, 0.85, -1.85);
-
-      const shadow = createContactShadow(2.9);
-      root.add(shadow);
+      seatAnchor.set(-0.46, 0.92, -0.4);
+      seatAnchors = [
+        new THREE.Vector3(-0.46, 0.92, -0.4),
+        new THREE.Vector3(0.46, 0.92, -0.4),
+        new THREE.Vector3(-0.46, 0.92, 0.48),
+        new THREE.Vector3(0.46, 0.92, 0.48),
+      ];
+      root.add(createContactShadow(2.9));
     } else if (category === 'plane') {
-      // Flyable Aero Stunt Plane (Code 555)
-      addBox(bodyPivot, 1.25, 1.15, 5.2, paintMat, 0, 1.25, 0, 0, 0, 0, true);
-      addBox(bodyPivot, 1.1, 0.65, 1.8, this.glassMat, 0, 1.92, -0.35);
-      addBox(bodyPivot, 8.6, 0.18, 1.65, accentMat, 0, 1.35, -0.55, 0, 0, 0, true);
+      // Flyable Aero Stunt Plane (2 Tandem Seats)
+      addBox(bodyPivot, 1.25, 1.15, 5.2, paintMat, 0, 1.25, 0);
+      addBox(bodyPivot, 1.1, 0.65, 1.95, this.glassMat, 0, 1.92, -0.2);
+      addBox(bodyPivot, 8.6, 0.18, 1.65, accentMat, 0, 1.35, -0.55);
       addBox(bodyPivot, 2.8, 0.14, 0.78, accentMat, 0, 1.5, 2.35);
       addBox(bodyPivot, 0.16, 1.55, 1.05, paintMat, 0, 2.15, 2.32, -0.18, 0, 0);
       for (const lx of [-0.95, 0.95]) {
@@ -386,40 +507,70 @@ export class VehicleAssetPool {
       addBox(prop, 0.14, 2.1, 0.06, this.chromeMat, 0, 0, 0);
       bodyPivot.add(prop);
       rotors.push(prop);
+      seatAnchor.set(0, 1.35, -0.45);
+      seatAnchors = [new THREE.Vector3(0, 1.35, -0.45), new THREE.Vector3(0, 1.35, 0.35)];
       root.add(createContactShadow(3.6));
     } else if (category === 'police') {
-      // Police Patrol SUV with Flashing Red/Blue Lightbar (Code 100)
-      addBox(bodyPivot, 2.22, 0.78, 4.45, paintMat, 0, 0.76, 0, 0, 0, 0, true);
-      addBox(bodyPivot, 2.26, 0.24, 4.48, accentMat, 0, 0.78, 0);
-      addBox(bodyPivot, 2.04, 0.74, 2.55, paintMat, 0, 1.52, 0.15, 0, 0, 0, true);
-      addBox(bodyPivot, 1.9, 0.52, 2.62, this.glassMat, 0, 1.5, 0.15);
-      addBox(bodyPivot, 0.58, 0.2, 0.26, this.taillightMat, -0.34, 1.98, 0.05);
-      addBox(bodyPivot, 0.58, 0.2, 0.26, this.neonMat, 0.34, 1.98, 0.05);
+      // Police Patrol SUV (4-Seat + Clear Glass + Steering Cockpit + Red/Blue Lightbar!)
+      addBox(bodyPivot, 2.22, 0.62, 4.45, paintMat, 0, 0.72, 0);
+      addBox(bodyPivot, 2.26, 0.24, 4.48, accentMat, 0, 0.76, 0);
+      addBox(bodyPivot, 2.08, 0.34, 1.35, paintMat, 0, 1.12, -1.5);
+      for (const px of [-0.96, 0.96]) {
+        addBox(bodyPivot, 0.11, 0.82, 0.12, paintMat, px, 1.48, -0.75, 0.2, 0, 0);
+        addBox(bodyPivot, 0.11, 0.82, 0.14, accentMat, px, 1.48, 0.28);
+        addBox(bodyPivot, 0.12, 0.82, 0.22, paintMat, px, 1.48, 1.45);
+      }
+      addBox(bodyPivot, 2.02, 0.12, 2.42, paintMat, 0, 1.9, 0.32);
+      addBox(bodyPivot, 1.82, 0.68, 0.05, this.glassMat, 0, 1.48, -0.75, 0.2, 0, 0);
+      addBox(bodyPivot, 0.04, 0.64, 2.15, this.glassMat, -0.97, 1.48, 0.35);
+      addBox(bodyPivot, 0.04, 0.64, 2.15, this.glassMat, 0.97, 1.48, 0.35);
+      addBucketSeat(-0.5, 0.7, -0.18);
+      addBucketSeat(0.5, 0.7, -0.18);
+      addBucketSeat(-0.5, 0.72, 0.74);
+      addBucketSeat(0.5, 0.72, 0.74);
+      steeringWheel = addSteeringCockpit(-0.5, 0.94, -0.22);
+
+      addBox(bodyPivot, 0.58, 0.2, 0.26, this.taillightMat, -0.34, 2.04, 0.12);
+      addBox(bodyPivot, 0.58, 0.2, 0.26, this.neonMat, 0.34, 2.04, 0.12);
       for (const sx of [-0.72, 0.72]) {
         addBox(bodyPivot, 0.42, 0.22, 0.1, this.headlightMat, sx, 0.84, -2.25);
         addBox(bodyPivot, 0.42, 0.2, 0.1, this.taillightMat, sx, 0.84, 2.25);
       }
-      for (const [wx, wz] of [
-        [-1.14, -1.34],
-        [1.14, -1.34],
-        [-1.14, 1.34],
-        [1.14, 1.34],
-      ]) {
-        const w = new THREE.Mesh(this.carWheelGeo, this.tireMat);
-        w.position.set(wx, 0.42, wz);
-        bodyPivot.add(w);
+      for (const [idx, [wx, wz]] of (
+        [
+          [-1.14, -1.34],
+          [1.14, -1.34],
+          [-1.14, 1.34],
+          [1.14, 1.34],
+        ] as const
+      ).entries()) {
+        const pivot = new THREE.Group();
+        pivot.position.set(wx, 0.42, wz);
+        const w = new THREE.Group();
+        w.add(new THREE.Mesh(this.carWheelGeo, this.tireMat));
+        w.add(new THREE.Mesh(this.carRimGeo, this.chromeMat));
+        pivot.add(w);
+        bodyPivot.add(pivot);
         wheels.push(w);
+        if (idx < 2) frontWheelPivots.push(pivot);
       }
+      seatAnchor.set(-0.5, 0.64, -0.14);
+      seatAnchors = [
+        new THREE.Vector3(-0.5, 0.64, -0.14),
+        new THREE.Vector3(0.5, 0.64, -0.14),
+        new THREE.Vector3(-0.5, 0.66, 0.76),
+        new THREE.Vector3(0.5, 0.66, 0.76),
+      ];
       const shadow = createContactShadow(2.35);
       shadow.scale.set(0.75, 1.18, 1);
       root.add(shadow);
     } else if (category === 'tank') {
-      // Army Battle Tank (Code 4040) — loads real /models/tank.glb!
+      // Army Battle Tank (2 Crew Seats)
       const fallback = new THREE.Group();
-      addBox(fallback, 2.8, 0.95, 4.9, paintMat, 0, 0.75, 0, 0, 0, 0, true);
+      addBox(fallback, 2.8, 0.95, 4.9, paintMat, 0, 0.75, 0);
       addBox(fallback, 0.55, 0.75, 5.1, this.tireMat, -1.45, 0.45, 0);
       addBox(fallback, 0.55, 0.75, 5.1, this.tireMat, 1.45, 0.45, 0);
-      addBox(fallback, 1.9, 0.72, 2.1, paintMat, 0, 1.56, 0.15, 0, 0, 0, true);
+      addBox(fallback, 1.9, 0.72, 2.1, paintMat, 0, 1.56, 0.15);
       addBox(fallback, 0.24, 0.24, 3.6, this.darkMetalMat, 0, 1.62, -2.15);
       bodyPivot.add(fallback);
       import('@/lib/three/glbLibrary').then(({ instantiateStaticGlb }) => {
@@ -434,12 +585,14 @@ export class VehicleAssetPool {
           })
           .catch(() => {});
       });
+      seatAnchor.set(0, 1.35, 0.1);
+      seatAnchors = [new THREE.Vector3(-0.4, 1.35, 0.1), new THREE.Vector3(0.4, 1.35, 0.1)];
       root.add(createContactShadow(3.1));
     } else if (category === 'truck') {
-      // Heavy Cargo Truck (Code 1212) — loads real /models/truck-red.glb!
+      // Heavy Cargo Truck (4 Crew Seats)
       const fallback = new THREE.Group();
-      addBox(fallback, 2.4, 1.6, 2.2, paintMat, 0, 1.25, -1.9, 0, 0, 0, true);
-      addBox(fallback, 2.5, 2.3, 4.4, accentMat, 0, 1.7, 1.35, 0, 0, 0, true);
+      addBox(fallback, 2.4, 1.6, 2.2, paintMat, 0, 1.25, -1.9);
+      addBox(fallback, 2.5, 2.3, 4.4, accentMat, 0, 1.7, 1.35);
       bodyPivot.add(fallback);
       import('@/lib/three/glbLibrary').then(({ instantiateStaticGlb }) => {
         instantiateStaticGlb('/models/truck-red.glb', {
@@ -453,6 +606,13 @@ export class VehicleAssetPool {
           })
           .catch(() => {});
       });
+      seatAnchor.set(-0.52, 1.15, -1.7);
+      seatAnchors = [
+        new THREE.Vector3(-0.52, 1.15, -1.7),
+        new THREE.Vector3(0.52, 1.15, -1.7),
+        new THREE.Vector3(-0.52, 1.2, 0.4),
+        new THREE.Vector3(0.52, 1.2, 0.4),
+      ];
       root.add(createContactShadow(3.0));
     }
 
@@ -461,8 +621,11 @@ export class VehicleAssetPool {
       bodyPivot,
       paintMat,
       wheels,
+      frontWheelPivots,
+      steeringWheel,
       rotors,
       seatAnchor,
+      seatAnchors,
       dispose: () => {
         paintMat.dispose();
         accentMat.dispose();
