@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="190" fill="none" stroke="#38BDF8" stroke-opacity="0.22" stroke-width="14"/>
+  <!-- Stylized Gamepad Body -->
+  <path d="M156 196h200c42 0 74 34 78 78l8 64c4 30-20 56-50 56-20 0-38-11-48-28l-16-28H184l-16 28c-10 17-28 28-48 28-30 0-54-26-50-56l8-64c4-44 36-78 78-78z" fill="url(#gold)"/>
+  <!-- D-Pad -->
+  <rect x="144" y="254" width="66" height="22" rx="6" fill="#0B1120"/>
+  <rect x="166" y="232" width="22" height="66" rx="6" fill="#0B1120"/>
+  <!-- Action Buttons -->
+  <circle cx="332" cy="242" r="14" fill="#0B1120"/>
+  <circle cx="364" cy="268" r="14" fill="#0B1120"/>
+  <circle cx="332" cy="294" r="14" fill="#0B1120"/>
+  <circle cx="300" cy="268" r="14" fill="#0B1120"/>
+  <!-- WiFi Arc Above Controller -->
+  <path d="M196 148a84 84 0 0 1 120 0" fill="none" stroke="#38BDF8" stroke-width="16" stroke-linecap="round"/>
+  <path d="M222 174a48 48 0 0 1 68 0" fill="none" stroke="#34D399" stroke-width="16" stroke-linecap="round"/>
+</svg>

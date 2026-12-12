@@ -94,6 +94,58 @@ class SoundEngine {
     this.playTone(587.33, 880, 0.11, 'triangle', 0.075);
     setTimeout(() => this.playTone(880, 1174.66, 0.16, 'triangle', 0.08), 95);
   }
+
+  private playNoiseBurst(durationSec: number, filterFreq: number, gainPeak: number) {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp((-i / sampleCount) * 4.5);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(filterFreq, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.max(120, filterFreq * 0.22),
+      ctx.currentTime + durationSec
+    );
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(gainPeak, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationSec);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(ctx.currentTime);
+  }
+
+  playGunshot(kind: 'pistol' | 'ak47' | 'rpg' | 'missile' = 'pistol') {
+    if (kind === 'pistol') {
+      this.playNoiseBurst(0.11, 2400, 0.13);
+      this.playTone(320, 95, 0.09, 'triangle', 0.09);
+    } else if (kind === 'ak47') {
+      this.playNoiseBurst(0.075, 3100, 0.12);
+      this.playTone(230, 75, 0.065, 'sawtooth', 0.085);
+    } else if (kind === 'rpg' || kind === 'missile') {
+      this.playNoiseBurst(0.32, 950, 0.15);
+      this.playTone(165, 58, 0.26, 'sawtooth', 0.1);
+    }
+  }
+
+  playExplosion() {
+    this.playNoiseBurst(0.55, 620, 0.22);
+    this.playTone(115, 28, 0.48, 'sawtooth', 0.16);
+  }
+
+  playHitMarker() {
+    this.playTone(1650, 2350, 0.045, 'triangle', 0.08);
+  }
 }
 
 export const soundFx = new SoundEngine();

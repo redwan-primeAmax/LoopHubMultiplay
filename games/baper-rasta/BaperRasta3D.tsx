@@ -196,6 +196,8 @@ export default function BaperRasta3D({
   );
   const [vehMenuOpen, setVehMenuOpen] = useState(false);
   const worldRef = useRef<BaperSnapshot>(snapshot);
+  const remoteTargetRef = useRef<BaperSnapshot>(snapshot);
+  const lastRemoteSnapAtRef = useRef(0);
 
   const localInputRef = useRef({
     up: false,
@@ -353,7 +355,8 @@ export default function BaperRasta3D({
       },
       onGameState: (_tick, payload) => {
         if (!isHost && payload && typeof payload === 'object') {
-          worldRef.current = payload as BaperSnapshot;
+          remoteTargetRef.current = payload as BaperSnapshot;
+          lastRemoteSnapAtRef.current = performance.now();
         }
       },
     });
@@ -710,6 +713,59 @@ export default function BaperRasta3D({
         runPhysicsStep(dt);
       }
 
+      if (!isHost) {
+        // 60fps Guest Velocity Dead-Reckoning + Local Steer Prediction (smooth Dhaka highway on WiFi/Hotspot!)
+        const tgt = remoteTargetRef.current;
+        const cur = worldRef.current;
+        const snapAge = lastRemoteSnapAtRef.current > 0
+          ? Math.min(0.16, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
+          : 0;
+        const alpha = 1 - Math.exp(-15 * dt);
+        const k = localInputRef.current;
+        const localTurn = (k.right ? 1 : 0) - (k.left ? 1 : 0);
+
+        const blendedPlayers = tgt.players.map((tp) => {
+          const cp = cur.players.find((x) => x.id === tp.id);
+          if (!cp) return tp;
+          let predX = tp.x;
+          if (tp.id === localPlayerId && localTurn !== 0 && tp.stunTimer <= 0) {
+            predX = Math.max(-13.8, Math.min(13.8, tp.x + localTurn * 6.5 * snapAge));
+          }
+          const predZ =
+            (((tp.z - tp.speed * snapAge) % BAPER_LOOP_LEN) + BAPER_LOOP_LEN) % BAPER_LOOP_LEN;
+          const dz = wrappedDeltaZ(predZ, cp.z);
+          const nextZ = (((cp.z + dz * alpha) % BAPER_LOOP_LEN) + BAPER_LOOP_LEN) % BAPER_LOOP_LEN;
+          return {
+            ...tp,
+            x: cp.x + (predX - cp.x) * alpha,
+            z: nextZ,
+            rotY: cp.rotY + (tp.rotY - cp.rotY) * alpha,
+          };
+        });
+        const blendedTraffic = tgt.traffic.map((tv) => {
+          const cv = cur.traffic.find((x) => x.id === tv.id);
+          if (!cv) return tv;
+          const predZ =
+            (((tv.z + tv.dir * tv.speed * snapAge) % BAPER_LOOP_LEN) + BAPER_LOOP_LEN) %
+            BAPER_LOOP_LEN;
+          const dz = wrappedDeltaZ(predZ, cv.z);
+          const nextZ = (((cv.z + dz * alpha) % BAPER_LOOP_LEN) + BAPER_LOOP_LEN) % BAPER_LOOP_LEN;
+          return { ...tv, z: nextZ };
+        });
+        const predMetroZ =
+          (((tgt.metroTrainZ - 42 * snapAge) % BAPER_LOOP_LEN) + BAPER_LOOP_LEN) % BAPER_LOOP_LEN;
+        const dm = wrappedDeltaZ(predMetroZ, cur.metroTrainZ);
+        const nextMetroZ =
+          (((cur.metroTrainZ + dm * alpha) % BAPER_LOOP_LEN) + BAPER_LOOP_LEN) % BAPER_LOOP_LEN;
+
+        worldRef.current = {
+          ...tgt,
+          players: blendedPlayers,
+          traffic: blendedTraffic,
+          metroTrainZ: nextMetroZ,
+        };
+      }
+
       const world = worldRef.current;
       if (world.weather !== appliedWeather) {
         applyWeather(world.weather);
@@ -979,7 +1035,11 @@ export default function BaperRasta3D({
   const holdKey = (key: 'up' | 'down' | 'left' | 'right' | 'boost' | 'hookCharge') => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic event
+      }
       localInputRef.current[key] = true;
     },
     onPointerUp: (e: React.PointerEvent) => {

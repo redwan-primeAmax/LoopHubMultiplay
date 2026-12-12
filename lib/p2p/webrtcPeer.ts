@@ -72,6 +72,7 @@ export interface PendingHostInvite {
   inviteId: string;
   pc: RTCPeerConnection;
   channel: RTCDataChannel;
+  fastChannel: RTCDataChannel;
   offerToken: string;
   sdp: string;
 }
@@ -91,6 +92,10 @@ export async function createHostOffer(
 
   const pc = new RTCPeerConnection(buildIceConfig(options?.usePublicStun));
   const channel = pc.createDataChannel('lanplay-sync', { ordered: true });
+  const fastChannel = pc.createDataChannel('lanplay-fast', {
+    ordered: false,
+    maxRetransmits: 0,
+  });
 
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
@@ -109,6 +114,7 @@ export async function createHostOffer(
     inviteId: params.inviteId,
     pc,
     channel,
+    fastChannel,
     offerToken,
     sdp: completeDesc.sdp,
   };
@@ -119,6 +125,8 @@ export interface GuestAnswerSession {
   answerToken: string;
   offerMeta: CompactSignalPayload;
   waitForChannel: () => Promise<RTCDataChannel>;
+  getFastChannel: () => RTCDataChannel | null;
+  onFastChannel: (cb: (dc: RTCDataChannel) => void) => void;
 }
 
 export async function acceptOfferCreateAnswer(
@@ -136,21 +144,39 @@ export async function acceptOfferCreateAnswer(
   }
 
   const pc = new RTCPeerConnection(buildIceConfig(options?.usePublicStun));
+  let fastDc: RTCDataChannel | null = null;
+  let fastCb: ((dc: RTCDataChannel) => void) | null = null;
 
   const channelPromise = new Promise<RTCDataChannel>((resolve, reject) => {
+    let resolved = false;
     const timer = setTimeout(() => {
-      reject(new Error('Timed out waiting for Host to accept your Answer code.'));
+      if (!resolved) {
+        reject(new Error('Timed out waiting for Host to accept your Answer code.'));
+      }
     }, 180000);
 
     pc.ondatachannel = (event) => {
       const dc = event.channel;
+      if (dc.label === 'lanplay-fast') {
+        fastDc = dc;
+        if (dc.readyState === 'open') {
+          fastCb?.(dc);
+        } else {
+          dc.onopen = () => fastCb?.(dc);
+        }
+        return;
+      }
       if (dc.readyState === 'open') {
+        resolved = true;
         clearTimeout(timer);
         resolve(dc);
       } else {
         dc.onopen = () => {
-          clearTimeout(timer);
-          resolve(dc);
+          if (!resolved) {
+            resolved = true;
+            clearTimeout(timer);
+            resolve(dc);
+          }
         };
       }
     };
@@ -174,13 +200,20 @@ export async function acceptOfferCreateAnswer(
     answerToken,
     offerMeta: decoded,
     waitForChannel: () => channelPromise,
+    getFastChannel: () => fastDc,
+    onFastChannel: (cb) => {
+      fastCb = cb;
+      if (fastDc && fastDc.readyState === 'open') {
+        cb(fastDc);
+      }
+    },
   };
 }
 
 export async function finalizeHostWithAnswer(
   invite: PendingHostInvite,
   answerToken: string
-): Promise<{ channel: RTCDataChannel; guestName: string }> {
+): Promise<{ channel: RTCDataChannel; fastChannel: RTCDataChannel; guestName: string }> {
   const decoded = decodeSignalToken(answerToken);
   if (decoded.t !== 'a') {
     throw new Error('Expected a Guest Answer code, got an Offer.');
@@ -212,6 +245,7 @@ export async function finalizeHostWithAnswer(
 
   return {
     channel: invite.channel,
+    fastChannel: invite.fastChannel,
     guestName: decoded.p || 'Player',
   };
 }

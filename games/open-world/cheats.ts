@@ -245,6 +245,7 @@ export const VEHICLE_CHEATS: Record<string, VehicleSpec> = {
     boostSpeed: 26,
     accel: 15,
     turnRate: 1.65,
+    canDropMissiles: true,
     fx: 'none',
   },
   '4444': {
@@ -329,6 +330,37 @@ export const VEHICLE_CHEATS: Record<string, VehicleSpec> = {
     canFly: true,
     fx: 'none',
   },
+  // Military Missile-Drop Air Vehicles
+  '777': {
+    code: '777',
+    modelId: 'apache-gunship',
+    name: 'Apache Gunship',
+    category: 'helicopter',
+    defaultColor: '#365314',
+    accentColor: '#1E293B',
+    maxSpeed: 36,
+    boostSpeed: 52,
+    accel: 25,
+    turnRate: 2.15,
+    canFly: true,
+    canDropMissiles: true,
+    fx: 'none',
+  },
+  '666': {
+    code: '666',
+    modelId: 'fighter-jet',
+    name: 'Stealth Fighter Jet',
+    category: 'plane',
+    defaultColor: '#334155',
+    accentColor: '#F97316',
+    maxSpeed: 48,
+    boostSpeed: 68,
+    accel: 30,
+    turnRate: 2.0,
+    canFly: true,
+    canDropMissiles: true,
+    fx: 'none',
+  },
 };
 
 /**
@@ -389,6 +421,8 @@ export const CHEAT_DIRECTORY: CheatDirectoryItem[] = [
   { code: '09191', label: 'Monster Thar (0+Car)', group: 'Cars & Air' },
   { code: '8000', label: 'Flyable Helicopter', group: 'Cars & Air' },
   { code: '555', label: 'Flyable Stunt Plane', group: 'Cars & Air' },
+  { code: '777', label: 'Apache Gunship (Missiles)', group: 'Cars & Air' },
+  { code: '666', label: 'Fighter Jet (Missiles)', group: 'Cars & Air' },
   // Dinos, Companions & Powers (NO 7112 Moon Gravity!)
   { code: '51', label: 'Spawn T-Rex (Dino)', group: 'Dinos & Powers' },
   { code: '50', label: 'Spawn Velociraptor', group: 'Dinos & Powers' },
@@ -425,10 +459,10 @@ export const OUTFIT_CATALOG: Array<{ id: OutfitId; label: string; glbUrl: string
 ];
 
 export const WEAPON_CATALOG: Array<{ id: WeaponId; label: string; cooldown: number }> = [
-  { id: 'fists', label: 'Fists', cooldown: 0.35 },
-  { id: 'pistol', label: 'Pistol', cooldown: 0.28 },
-  { id: 'ak47', label: 'AK-47', cooldown: 0.12 },
-  { id: 'rpg', label: 'RPG', cooldown: 0.95 },
+  { id: 'fists', label: 'Fists', cooldown: 0.38 },
+  { id: 'pistol', label: 'Pistol', cooldown: 0.42 },
+  { id: 'ak47', label: 'AK-47', cooldown: 0.11 },
+  { id: 'rpg', label: 'RPG', cooldown: 1.15 },
 ];
 
 export const RGS_PROP_CATALOG: Array<{ kind: RgsPropKind; label: string }> = [

@@ -379,21 +379,50 @@ export function stepBaperWorld(
       pushFeed(`Dhaka Weather shifted to ${nextWeather.toUpperCase()}!`, 'chaos');
     }
 
-    // AI Bot logic
+    // Smart traffic-aware AI Bot logic
     if (next.kind === 'bot') {
-      const wantWrong = next.slot % 2 === 0 && next.battery > 30;
-      const targetX =
-        next.battery < 25
-          ? 12.4
-          : wantWrong
-            ? -6.5 + Math.sin(nextElapsed * 0.9 + next.slot) * 3.0
-            : 6.2 + Math.sin(nextElapsed * 0.7 + next.slot) * 3.2;
-      const turnDir = targetX - next.x;
+      const candidateLanes =
+        next.battery < 28
+          ? [12.4, 9.6, 6.8]
+          : next.x < -DIVIDER_HALF_WIDTH && !isDividerBreak(next.z)
+            ? [-4.2, -7.2, -10.2]
+            : [3.8, 7.0, 10.2];
+
+      let bestLane = candidateLanes[0];
+      let bestScore = -Infinity;
+      let blockedAhead = false;
+
+      for (const laneX of candidateLanes) {
+        let score = -Math.abs(laneX - next.x) * 0.35;
+        let minClearAhead = 60;
+        for (const tv of traffic) {
+          const dzAhead = -wrappedDeltaZ(tv.z, next.z); // positive when traffic is ahead
+          if (dzAhead < -4 || dzAhead > 44) continue;
+          const latDist = Math.abs(tv.x - laneX);
+          if (latDist < tv.width * 0.5 + 1.45) {
+            if (dzAhead > 0 && dzAhead < minClearAhead) minClearAhead = dzAhead;
+            score -= (48 - Math.max(0, dzAhead)) * (tv.kind === 'bus' || tv.kind === 'truck' ? 4.2 : 2.5);
+          }
+        }
+        if (Math.abs(laneX - next.x) < 1.8 && minClearAhead < 14) {
+          blockedAhead = true;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestLane = laneX;
+        }
+      }
+
+      const needCharge = next.battery < 28;
+      const turnDir = bestLane - next.x;
+      const steer = Math.abs(turnDir) > 0.45 ? Math.max(-1, Math.min(1, turnDir * 0.65)) : 0;
+      const shouldSlow = (blockedAhead && bestScore < -40) || (needCharge && Math.abs(next.x - 12.4) < 2.2);
+
       inp = {
-        forward: 1,
-        turn: Math.abs(turnDir) > 0.7 ? Math.sign(turnDir) : 0,
-        boost: next.battery > 45 && next.slot % 2 === 1,
-        hookCharge: next.battery < 32,
+        forward: shouldSlow ? -0.4 : 1,
+        turn: steer,
+        boost: !blockedAhead && next.battery > 55 && Math.abs(steer) < 0.25,
+        hookCharge: next.battery < 35,
       };
       if (next.sergeantStop) {
         next.sergeantStop = false;

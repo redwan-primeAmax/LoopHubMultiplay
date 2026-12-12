@@ -32,6 +32,12 @@ interface BumperRing3DProps {
 const _camPos = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
 export default function BumperRing3D({
   controller,
   room,
@@ -48,6 +54,7 @@ export default function BumperRing3D({
 
   const worldRef = useRef<BumperWorldSnapshot>(createInitialBumperWorld(room.players));
   const remoteTargetRef = useRef<BumperWorldSnapshot>(createInitialBumperWorld(room.players));
+  const lastRemoteSnapAtRef = useRef(0);
   const inputsRef = useRef<Map<string, BumperInput>>(new Map());
   const joystickRef = useRef<JoystickVector>({ x: 0, y: 0 });
   const localInputRef = useRef({
@@ -157,6 +164,7 @@ export default function BumperRing3D({
         const remote = payload as BumperWorldSnapshot;
         if (remote && Array.isArray(remote.karts)) {
           remoteTargetRef.current = remote;
+          lastRemoteSnapAtRef.current = performance.now();
           if (remote.phase === 'FINISHED' && worldRef.current.phase !== 'FINISHED') {
             soundFx.playFinish();
           }
@@ -178,9 +186,9 @@ export default function BumperRing3D({
       };
       li.ramQueued = false;
       controller.sendGameInput(payload);
-    }, 33);
+    }, isHost ? 33 : 55);
     return () => window.clearInterval(timer);
-  }, [controller]);
+  }, [controller, isHost]);
 
   useEffect(() => {
     if (!isHost) return;
@@ -207,7 +215,9 @@ export default function BumperRing3D({
       if (next.phase === 'FINISHED' && tick > 2) soundFx.playFinish();
 
       tick++;
-      controller.broadcastGameState(tick, next);
+      if (tick % 2 === 0 || bumpOccurred || knockoutOccurred || next.phase !== 'PLAYING') {
+        controller.broadcastGameState(tick, next);
+      }
     }, 33);
     return () => window.clearInterval(timer);
   }, [controller, isHost]);
@@ -329,17 +339,34 @@ export default function BumperRing3D({
       lastFrame = now;
 
       if (!isHost) {
+        // 60fps Guest Velocity Dead-Reckoning + Local Input Prediction
         const target = remoteTargetRef.current;
         const cur = worldRef.current;
-        const lerp = Math.min(1, dt * 16);
+        const snapAge = lastRemoteSnapAtRef.current > 0
+          ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
+          : 0;
+        const lerp = 1 - Math.exp(-16 * dt);
+        const li = localInputRef.current;
+        const joy = joystickRef.current;
+        const localMx = Math.max(-1, Math.min(1, (li.right ? 1 : 0) - (li.left ? 1 : 0) + joy.x));
+        const localMz = Math.max(-1, Math.min(1, (li.down ? 1 : 0) - (li.up ? 1 : 0) - joy.y));
+
         const blended = target.karts.map((tk) => {
           const ck = cur.karts.find((x) => x.id === tk.id);
           if (!ck) return tk;
+          let predX = tk.x + tk.vx * snapAge;
+          let predZ = tk.z + tk.vz * snapAge;
+          const predY = tk.y + tk.vy * snapAge;
+          if (tk.id === localPlayerId && !tk.eliminated && target.phase === 'PLAYING') {
+            predX += localMx * 3.5 * snapAge;
+            predZ += localMz * 3.5 * snapAge;
+          }
           return {
             ...tk,
-            x: ck.x + (tk.x - ck.x) * lerp,
-            y: ck.y + (tk.y - ck.y) * lerp,
-            z: ck.z + (tk.z - ck.z) * lerp,
+            x: ck.x + (predX - ck.x) * lerp,
+            y: ck.y + (predY - ck.y) * lerp,
+            z: ck.z + (predZ - ck.z) * lerp,
+            rotY: lerpAngle(ck.rotY, tk.rotY, lerp),
           };
         });
         worldRef.current = { ...target, karts: blended };

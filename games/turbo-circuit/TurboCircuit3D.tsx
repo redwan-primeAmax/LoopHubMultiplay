@@ -66,6 +66,12 @@ const ACCENT_SWATCHES = ['#F59E0B', '#38BDF8', '#10B981', '#F43F5E', '#FFFFFF', 
 const _camPos = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
 function buildCircuitMesh(): THREE.Group {
   const grp = new THREE.Group();
 
@@ -249,6 +255,7 @@ export default function TurboCircuit3D({
 
   const worldRef = useRef<TurboWorldSnapshot>(createInitialTurboWorld(room.players));
   const remoteTargetRef = useRef<TurboWorldSnapshot>(createInitialTurboWorld(room.players));
+  const lastRemoteSnapAtRef = useRef(0);
   const inputsMapRef = useRef<Map<string, TurboInput>>(new Map());
   const localInputRef = useRef<TurboInput>({
     gas: false,
@@ -262,6 +269,7 @@ export default function TurboCircuit3D({
   });
   const smoothSteerRef = useRef(0);
   const tickRef = useRef(0);
+  const isGarage = snapshot.phase === 'GARAGE';
 
   const toggleMute = () => {
     soundFx.muted = !muted;
@@ -412,16 +420,28 @@ export default function TurboCircuit3D({
     };
   }, []);
 
-  // Main 3D Racing Scene + Host Physics + P2P Broadcast
+  // Main 3D Racing Scene + Host Physics + P2P Broadcast (depends ONLY on isGarage so COUNTDOWN->RACING->FINISHED never rebuilds WebGL!)
   useEffect(() => {
     controller.setGamePlayCallbacks({
       onGameState: (_tick, payload) => {
         if (!isHost && payload && typeof payload === 'object') {
           const next = payload as TurboWorldSnapshot;
           remoteTargetRef.current = next;
-          if (next.phase === 'GARAGE' || worldRef.current.phase !== next.phase) {
-            worldRef.current = next;
-            setSnapshot(next);
+          lastRemoteSnapAtRef.current = performance.now();
+          if (next.phase === 'GARAGE' || worldRef.current.phase === 'GARAGE') {
+            worldRef.current = {
+              ...next,
+              racers: next.racers.map((r) => ({ ...r })),
+            };
+            setSnapshot(worldRef.current);
+          } else if (worldRef.current.phase !== next.phase) {
+            worldRef.current.phase = next.phase;
+            worldRef.current.countdown = next.countdown;
+            worldRef.current.winnerId = next.winnerId;
+            setSnapshot({
+              ...worldRef.current,
+              racers: worldRef.current.racers.map((r) => ({ ...r })),
+            });
           }
         }
       },
@@ -434,7 +454,7 @@ export default function TurboCircuit3D({
       },
     });
 
-    if (snapshot.phase === 'GARAGE') {
+    if (isGarage) {
       return () => {
         controller.setGamePlayCallbacks({ onGameInput: undefined, onGameState: undefined });
       };
@@ -562,8 +582,13 @@ export default function TurboCircuit3D({
         inputsMapRef.current.set(localPlayerId, { ...localInputRef.current });
         stepTurboWorld(worldRef.current, dt, inputsMapRef.current);
       } else {
-        // Interpolate remote snapshot smoothly
+        // 60fps Guest Velocity Dead-Reckoning + Local Input Prediction (zero lag stutter!)
         const tgt = remoteTargetRef.current;
+        const snapAge = lastRemoteSnapAtRef.current > 0
+          ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
+          : 0;
+        const alpha = 1 - Math.exp(-15 * dt);
+
         worldRef.current.phase = tgt.phase;
         worldRef.current.countdown = tgt.countdown;
         worldRef.current.elapsed = tgt.elapsed;
@@ -571,11 +596,20 @@ export default function TurboCircuit3D({
         for (const tr of tgt.racers) {
           const lr = worldRef.current.racers.find((r) => r.id === tr.id);
           if (lr) {
-            lr.x += (tr.x - lr.x) * 0.35;
-            lr.z += (tr.z - lr.z) * 0.35;
-            lr.rotY = tr.rotY;
-            lr.speed = tr.speed;
-            lr.steerAngle = tr.steerAngle;
+            const isLocalCar = tr.id === localPlayerId;
+            let predRot = tr.rotY;
+            if (isLocalCar && tgt.phase === 'RACING' && Math.abs(localInputRef.current.steerAxis) > 0.03) {
+              predRot -= localInputRef.current.steerAxis * 1.45 * snapAge;
+            }
+            const predX = tr.x - Math.sin(predRot) * tr.speed * snapAge;
+            const predZ = tr.z - Math.cos(predRot) * tr.speed * snapAge;
+            lr.x += (predX - lr.x) * alpha;
+            lr.z += (predZ - lr.z) * alpha;
+            lr.rotY = lerpAngle(lr.rotY, predRot, alpha);
+            lr.speed += (tr.speed - lr.speed) * alpha;
+            lr.steerAngle = isLocalCar
+              ? -localInputRef.current.steerAxis * 0.42
+              : tr.steerAngle;
             lr.boostFuel = tr.boostFuel;
             lr.boosting = tr.boosting;
             lr.drifting = tr.drifting;
@@ -678,7 +712,7 @@ export default function TurboCircuit3D({
       controller.setGamePlayCallbacks({ onGameInput: undefined, onGameState: undefined });
       studio.dispose();
     };
-  }, [controller, isHost, localPlayerId, snapshot.phase]);
+  }, [controller, isHost, localPlayerId, isGarage]);
 
   const sortedStandings = useMemo(
     () => [...snapshot.racers].sort((a, b) => b.progressScore - a.progressScore),
@@ -1002,7 +1036,7 @@ export default function TurboCircuit3D({
 
         {/* Top Racing HUD */}
         <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-start justify-between gap-3">
-          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-black/55 px-3 py-2 backdrop-blur-sm">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/90 px-3 py-2">
             <button
               type="button"
               onClick={() => {
@@ -1020,7 +1054,7 @@ export default function TurboCircuit3D({
           </div>
 
           {/* Speed & Auto-Refilling Nitro Gauge */}
-          <div className="pointer-events-auto flex items-center gap-4 rounded-xl border border-white/15 bg-black/55 px-4 py-2 backdrop-blur-sm">
+          <div className="pointer-events-auto flex items-center gap-4 rounded-xl border border-white/15 bg-[#070D19]/90 px-4 py-2">
             <div className="flex items-center gap-1.5">
               <Gauge className="h-4 w-4 text-amber-400" />
               <span className="font-mono text-lg font-bold text-white tabular-nums">
@@ -1056,7 +1090,7 @@ export default function TurboCircuit3D({
         {/* Countdown Overlay */}
         {snapshot.phase === 'COUNTDOWN' && (
           <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
-            <div className="rounded-3xl border border-amber-400/50 bg-black/75 px-10 py-6 text-center backdrop-blur-sm">
+            <div className="rounded-3xl border border-amber-400/50 bg-[#070D19]/92 px-10 py-6 text-center">
               <p className="text-xs font-semibold text-amber-300">LIGHTS OUT SOON</p>
               <p className="font-mono text-6xl font-black text-white tabular-nums">
                 {Math.ceil(snapshot.countdown)}
@@ -1067,7 +1101,7 @@ export default function TurboCircuit3D({
 
         {/* Race Finished Podium */}
         {snapshot.phase === 'FINISHED' && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
             <div className="w-full max-w-md rounded-2xl border border-amber-400/40 bg-[#131C31] p-6 space-y-4">
               <div className="flex items-center gap-3">
                 <Trophy className="h-8 w-8 text-amber-400" />
@@ -1117,102 +1151,118 @@ export default function TurboCircuit3D({
           </div>
         )}
 
-        {/* Touch & On-Screen Controls (Left/Right Steer + Nitro Boost / Brake / Gas Pedals) */}
+        {/* Touch & On-Screen Controls (Pointer-Captured Hold Pedals so GAS/STEER never drop!) */}
         <div className="pointer-events-none absolute bottom-4 left-4 right-4 z-20 flex items-end justify-between">
           <div className="pointer-events-auto flex items-center gap-2.5">
-            <button
-              type="button"
-              onPointerDown={() => {
-                localInputRef.current.left = true;
-              }}
-              onPointerUp={() => {
-                localInputRef.current.left = false;
-              }}
-              onPointerLeave={() => {
-                localInputRef.current.left = false;
-              }}
-              onPointerCancel={() => {
-                localInputRef.current.left = false;
-              }}
-              aria-label="Steer Left"
-              className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/20 bg-black/55 text-white active:scale-95 active:bg-amber-500 active:text-slate-950"
-            >
-              <ArrowLeft className="h-7 w-7" />
-            </button>
-            <button
-              type="button"
-              onPointerDown={() => {
-                localInputRef.current.right = true;
-              }}
-              onPointerUp={() => {
-                localInputRef.current.right = false;
-              }}
-              onPointerLeave={() => {
-                localInputRef.current.right = false;
-              }}
-              onPointerCancel={() => {
-                localInputRef.current.right = false;
-              }}
-              aria-label="Steer Right"
-              className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/20 bg-black/55 text-white active:scale-95 active:bg-amber-500 active:text-slate-950"
-            >
-              <ArrowRight className="h-7 w-7" />
-            </button>
+            {(['left', 'right'] as const).map((dir) => (
+              <button
+                key={dir}
+                type="button"
+                tabIndex={-1}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
+                  localInputRef.current[dir] = true;
+                }}
+                onPointerUp={(e) => {
+                  e.preventDefault();
+                  localInputRef.current[dir] = false;
+                }}
+                onPointerCancel={() => {
+                  localInputRef.current[dir] = false;
+                }}
+                onLostPointerCapture={() => {
+                  localInputRef.current[dir] = false;
+                }}
+                aria-label={dir === 'left' ? 'Steer Left' : 'Steer Right'}
+                className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/20 bg-[#070D19]/85 text-white active:scale-95 active:bg-amber-500 active:text-slate-950 select-none touch-none"
+              >
+                {dir === 'left' ? <ArrowLeft className="h-7 w-7" /> : <ArrowRight className="h-7 w-7" />}
+              </button>
+            ))}
           </div>
 
           <div className="pointer-events-auto flex items-center gap-2.5">
             <button
               type="button"
-              onPointerDown={() => {
+              tabIndex={-1}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
                 localInputRef.current.boost = true;
               }}
-              onPointerUp={() => {
-                localInputRef.current.boost = false;
-              }}
-              onPointerLeave={() => {
+              onPointerUp={(e) => {
+                e.preventDefault();
                 localInputRef.current.boost = false;
               }}
               onPointerCancel={() => {
                 localInputRef.current.boost = false;
               }}
-              className="flex h-16 items-center gap-1.5 rounded-2xl border border-cyan-400/50 bg-cyan-500/25 px-4 text-xs font-extrabold text-cyan-200 active:scale-95 active:bg-cyan-400 active:text-slate-950"
+              onLostPointerCapture={() => {
+                localInputRef.current.boost = false;
+              }}
+              className="flex h-16 items-center gap-1.5 rounded-2xl border border-cyan-400/50 bg-cyan-500/25 px-4 text-xs font-extrabold text-cyan-200 active:scale-95 active:bg-cyan-400 active:text-slate-950 select-none touch-none"
             >
               <Flame className="h-5 w-5" />
               BOOST
             </button>
             <button
               type="button"
-              onPointerDown={() => {
+              tabIndex={-1}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
                 localInputRef.current.brake = true;
               }}
-              onPointerUp={() => {
-                localInputRef.current.brake = false;
-              }}
-              onPointerLeave={() => {
+              onPointerUp={(e) => {
+                e.preventDefault();
                 localInputRef.current.brake = false;
               }}
               onPointerCancel={() => {
                 localInputRef.current.brake = false;
               }}
-              className="flex h-16 w-16 items-center justify-center rounded-2xl border border-rose-400/40 bg-rose-500/25 text-xs font-bold text-rose-100 active:scale-95 active:bg-rose-500"
+              onLostPointerCapture={() => {
+                localInputRef.current.brake = false;
+              }}
+              className="flex h-16 w-16 items-center justify-center rounded-2xl border border-rose-400/40 bg-rose-500/25 text-xs font-bold text-rose-100 active:scale-95 active:bg-rose-500 select-none touch-none"
             >
               BRAKE
             </button>
             <button
               type="button"
-              onPointerDown={() => {
+              tabIndex={-1}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
                 localInputRef.current.gas = true;
               }}
-              onPointerUp={() => {
-                localInputRef.current.gas = false;
-              }}
-              onPointerLeave={() => {
+              onPointerUp={(e) => {
+                e.preventDefault();
                 localInputRef.current.gas = false;
               }}
               onPointerCancel={() => {
                 localInputRef.current.gas = false;
               }}
-              className="flex h-20 w-20 items-center justify-center rounded-2xl border border-emerald-400/50 bg-emerald-500/30 text-xs font-extrabold text-emerald-100 active:scale-95 active:bg-emerald-500 active:text-slate-950"
+              onLostPointerCapture={() => {
+                localInputRef.current.gas = false;
+              }}
+              className="flex h-20 w-20 items-center justify-center rounded-2xl border border-emerald-400/50 bg-emerald-500/30 text-xs font-extrabold text-emerald-100 active:scale-95 active:bg-emerald-500 active:text-slate-950 select-none touch-none"
             >
               GAS
             </button>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -85,6 +85,26 @@ export default function GameRoomGate({
     initialRoomCode ? 'code' : 'code'
   );
   const [codeInput, setCodeInput] = useState(initialRoomCode);
+
+  useEffect(() => {
+    if (initialRoomCode) return;
+    try {
+      const saved = window.localStorage.getItem('lanplay_last_room_code');
+      if (saved && saved.trim()) setCodeInput(saved.toUpperCase());
+    } catch {
+      // Ignore storage error
+    }
+  }, [initialRoomCode]);
+
+  const updateCodeInput = (val: string) => {
+    const clean = val.toUpperCase();
+    setCodeInput(clean);
+    try {
+      window.localStorage.setItem('lanplay_last_room_code', clean);
+    } catch {
+      // Ignore
+    }
+  };
   const [offerInput, setOfferInput] = useState('');
   const [usePublicStun, setUsePublicStun] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -100,11 +120,17 @@ export default function GameRoomGate({
   const matchingRooms = discoveredRooms.filter((r) => r.gameId === game.id);
 
   const handleJoinCode = async (roomCode: string) => {
-    if (!roomCode.trim()) return;
+    const clean = roomCode.trim().toUpperCase();
+    if (!clean) return;
+    try {
+      window.localStorage.setItem('lanplay_last_room_code', clean);
+    } catch {
+      // Ignore
+    }
     setError(null);
     setBusy(true);
     try {
-      await controller.joinBroadcastRoom(roomCode, playerName);
+      await controller.joinBroadcastRoom(clean, playerName);
       onJoinedRoom();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Room not found.');
@@ -274,7 +300,7 @@ export default function GameRoomGate({
                   <input
                     type="text"
                     value={codeInput}
-                    onChange={(e) => setCodeInput(e.target.value)}
+                    onChange={(e) => updateCodeInput(e.target.value)}
                     placeholder="4-digit code (e.g. 4829)"
                     className="w-full rounded-lg border border-white/10 bg-[#0B1120] px-3.5 py-2.5 font-mono text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   />

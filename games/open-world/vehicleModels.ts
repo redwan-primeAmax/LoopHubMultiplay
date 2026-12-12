@@ -107,7 +107,8 @@ export class VehicleAssetPool {
     category: VehicleCategory,
     colorHex: string,
     accentHex: string,
-    fx: VehicleSpecialFx = 'none'
+    fx: VehicleSpecialFx = 'none',
+    canDropMissiles = false
   ): VehicleMeshHandle {
     const root = new THREE.Group();
     const bodyPivot = new THREE.Group();
@@ -479,6 +480,15 @@ export class VehicleAssetPool {
       rotors.push(tailRotor);
 
       addBox(bodyPivot, 0.35, 0.2, 0.15, this.headlightMat, 0, 0.85, -1.85);
+      if (canDropMissiles) {
+        // Apache Military Stub Wings + Under-wing Missile Pods
+        addBox(bodyPivot, 4.4, 0.16, 0.72, paintMat, 0, 1.08, -0.15);
+        for (const mx of [-1.65, 1.65]) {
+          addBox(bodyPivot, 0.44, 0.42, 1.35, this.darkMetalMat, mx, 0.86, -0.2);
+          addBox(bodyPivot, 0.26, 0.26, 0.35, this.flameMat, mx, 0.86, -0.95);
+        }
+        addBox(bodyPivot, 0.2, 0.2, 1.2, this.darkMetalMat, 0, 0.56, -2.05);
+      }
       seatAnchor.set(-0.46, 0.92, -0.4);
       seatAnchors = [
         new THREE.Vector3(-0.46, 0.92, -0.4),
@@ -488,12 +498,20 @@ export class VehicleAssetPool {
       ];
       root.add(createContactShadow(2.9));
     } else if (category === 'plane') {
-      // Flyable Aero Stunt Plane (2 Tandem Seats)
+      // Flyable Aero Stunt Plane / Stealth Fighter Jet (2 Tandem Seats)
       addBox(bodyPivot, 1.25, 1.15, 5.2, paintMat, 0, 1.25, 0);
       addBox(bodyPivot, 1.1, 0.65, 1.95, this.glassMat, 0, 1.92, -0.2);
       addBox(bodyPivot, 8.6, 0.18, 1.65, accentMat, 0, 1.35, -0.55);
       addBox(bodyPivot, 2.8, 0.14, 0.78, accentMat, 0, 1.5, 2.35);
       addBox(bodyPivot, 0.16, 1.55, 1.05, paintMat, 0, 2.15, 2.32, -0.18, 0, 0);
+      if (canDropMissiles) {
+        for (const mx of [-2.5, 2.5]) {
+          addBox(bodyPivot, 0.32, 0.32, 1.65, this.darkMetalMat, mx, 1.06, -0.6);
+          addBox(bodyPivot, 0.22, 0.22, 0.38, this.flameMat, mx, 1.06, -1.52);
+        }
+        // Afterburner exhaust glow
+        addBox(bodyPivot, 0.72, 0.52, 0.35, this.flameMat, 0, 1.25, 2.75);
+      }
       for (const lx of [-0.95, 0.95]) {
         addBox(bodyPivot, 0.12, 0.75, 0.14, this.darkMetalMat, lx, 0.6, -1.1);
         const w = new THREE.Mesh(this.scooterWheelGeo, this.tireMat);

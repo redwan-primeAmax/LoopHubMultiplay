@@ -48,6 +48,7 @@ import {
   DINO_PARK_CENTER,
   generateCityLayout,
   RAIL_TRACK_HALF,
+  sampleTrainTransform,
   stepOpenWorld,
 } from './engine';
 import { WEAPON_CATALOG } from './cheats';
@@ -60,6 +61,7 @@ import {
   OutfitId,
   RgsPropKind,
   WeaponId,
+  WORLD_BORDER,
   WORLD_HALF_SIZE,
 } from './types';
 import {
@@ -120,10 +122,20 @@ export default function OpenWorld3D({
   const [cameraMode, setCameraMode] = useState<0 | 1 | 2>(0); // 0 Chase, 1 Close, 2 Wide
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [aimActive, setAimActive] = useState(false);
+  const [hitMarkerActive, setHitMarkerActive] = useState(false);
+  const [recoilBloom, setRecoilBloom] = useState(false);
 
   const cameraModeRef = useRef<0 | 1 | 2>(0);
   const phoneOpenRef = useRef(false);
   const aimActiveRef = useRef(false);
+  const lastSeenHitIdRef = useRef(0);
+  const lastRemoteSnapAtRef = useRef(0);
+  const recoilKickRef = useRef(0);
+  const muzzleFlashUntilRef = useRef(0);
+  const seenProjIdsRef = useRef<Set<number>>(new Set());
+  const seenExpIdsRef = useRef<Set<number>>(new Set());
+  const hitMarkerTimerRef = useRef<number | null>(null);
+  const recoilBloomTimerRef = useRef<number | null>(null);
   useEffect(() => {
     cameraModeRef.current = cameraMode;
   }, [cameraMode]);
@@ -180,6 +192,11 @@ export default function OpenWorld3D({
     : null;
   const inVehicle = Boolean(currentVehicle);
   const isDriver = Boolean(currentVehicle && currentVehicle.driverId === localPlayerId);
+  const occCount = currentVehicle
+    ? (currentVehicle.driverId ? 1 : 0) + (currentVehicle.passengerIds?.length ?? 0)
+    : 0;
+  // Solo occupant can drive/fly AND shoot/drop missiles; with 2+ occupants, Seat 0 drives ONLY while Seats 1+ shoot!
+  const canFireFromVehicle = Boolean(currentVehicle && (occCount <= 1 ? isDriver : !isDriver));
   const isRidingBike = Boolean(
     currentVehicle &&
       (currentVehicle.category === 'superbike' ||
@@ -190,14 +207,17 @@ export default function OpenWorld3D({
     currentVehicle &&
       (currentVehicle.category === 'helicopter' || currentVehicle.category === 'plane')
   );
-  const isDrivingTank = Boolean(currentVehicle?.category === 'tank' && isDriver);
+  const isDrivingTank = Boolean(currentVehicle?.category === 'tank' && canFireFromVehicle);
+  const canDropAirMissiles = Boolean(
+    currentVehicle?.canDropMissiles && isFlyingAir && canFireFromVehicle
+  );
   const isJetpackMode = !inVehicle && Boolean(me?.hasJetpack);
 
   useEffect(() => {
     aimActiveRef.current = aimActive && !inVehicle;
   }, [aimActive, inVehicle]);
 
-  // Zero-out joystick, steering ramp & directional keys on EVERY vehicle mount/dismount transition!
+  // Reset directional keys ONLY on mount/dismount (NOT when altitude/jetpack/passengers change, so holding GAS never drops!)
   useEffect(() => {
     inVehicleRef.current = inVehicle;
     joystickRef.current = { x: 0, y: 0 };
@@ -212,7 +232,7 @@ export default function OpenWorld3D({
     localInputRef.current.fire = false;
     const p = worldRef.current.players.find((pl) => pl.id === localPlayerId);
     if (p) camYawRef.current = p.rotY;
-  }, [inVehicle, isFlyingAir, isJetpackMode, localPlayerId]);
+  }, [inVehicle, localPlayerId]);
 
   const toggleMute = () => {
     soundFx.muted = !muted;
@@ -408,6 +428,7 @@ export default function OpenWorld3D({
         const remote = payload as OpenWorldSnapshot;
         if (remote && Array.isArray(remote.players)) {
           remoteTargetRef.current = remote;
+          lastRemoteSnapAtRef.current = performance.now();
         }
       },
     });
@@ -635,46 +656,69 @@ export default function OpenWorld3D({
     dashInst.instanceMatrix.needsUpdate = true;
     scene.add(dashInst);
 
-    // 3. Outer Railway Loop + Express Train
-    const railMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x57534e }));
+    // 3. Smooth Rounded-Corner Railway Loop (Ballast + Twin Steel Rails + Sleepers) + Express Train
+    const ballastMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x57534e }));
+    const steelRailMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x94a3b8 }));
     const tieMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x451a03 }));
-    const H = RAIL_TRACK_HALF;
-    const railBeds: Array<[number, number, number, number]> = [
-      [0, -H, H * 2 + 6, 4.6],
-      [0, H, H * 2 + 6, 4.6],
-      [-H, 0, 4.6, H * 2 + 6],
-      [H, 0, 4.6, H * 2 + 6],
-    ];
-    for (const [bx, bz, bw, bd] of railBeds) {
-      const bed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bw, 0.14, bd)), railMat);
-      bed.position.set(bx, 0.07, bz);
-      bed.receiveShadow = true;
-      scene.add(bed);
-    }
-    const tieGeo = trackGeo(new THREE.BoxGeometry(3.8, 0.08, 0.42));
-    const tieInst = new THREE.InstancedMesh(tieGeo, tieMat, 320);
-    let tIdx = 0;
-    for (let p = -H; p <= H; p += 5) {
-      if (tIdx + 4 > 320) break;
+    const RAIL_SAMPLES = 280;
+    const segLen = ((RAIL_TRACK_HALF * 8) / RAIL_SAMPLES) * 1.15;
+    const ballastGeo = trackGeo(new THREE.BoxGeometry(4.6, 0.14, segLen));
+    const steelRailGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.14, segLen * 1.04));
+    const tieGeo = trackGeo(new THREE.BoxGeometry(3.8, 0.09, 0.42));
+
+    const ballastInst = new THREE.InstancedMesh(ballastGeo, ballastMat, RAIL_SAMPLES);
+    const leftRailInst = new THREE.InstancedMesh(steelRailGeo, steelRailMat, RAIL_SAMPLES);
+    const rightRailInst = new THREE.InstancedMesh(steelRailGeo, steelRailMat, RAIL_SAMPLES);
+    const tieInst = new THREE.InstancedMesh(tieGeo, tieMat, RAIL_SAMPLES);
+
+    for (let i = 0; i < RAIL_SAMPLES; i++) {
+      const sample = sampleTrainTransform(i / RAIL_SAMPLES);
+      const rightX = Math.cos(sample.rotY);
+      const rightZ = -Math.sin(sample.rotY);
+
       dummy.scale.set(1, 1, 1);
-      dummy.position.set(p, 0.16, -H);
-      dummy.rotation.set(0, Math.PI / 2, 0);
+      dummy.position.set(sample.x, 0.07, sample.z);
+      dummy.rotation.set(0, sample.rotY, 0);
       dummy.updateMatrix();
-      tieInst.setMatrixAt(tIdx++, dummy.matrix);
-      dummy.position.set(p, 0.16, H);
+      ballastInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(sample.x, 0.16, sample.z);
       dummy.updateMatrix();
-      tieInst.setMatrixAt(tIdx++, dummy.matrix);
-      dummy.position.set(-H, 0.16, p);
-      dummy.rotation.set(0, 0, 0);
+      tieInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(sample.x - rightX * 1.05, 0.24, sample.z - rightZ * 1.05);
       dummy.updateMatrix();
-      tieInst.setMatrixAt(tIdx++, dummy.matrix);
-      dummy.position.set(H, 0.16, p);
+      leftRailInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(sample.x + rightX * 1.05, 0.24, sample.z + rightZ * 1.05);
       dummy.updateMatrix();
-      tieInst.setMatrixAt(tIdx++, dummy.matrix);
+      rightRailInst.setMatrixAt(i, dummy.matrix);
     }
-    tieInst.count = tIdx;
+    ballastInst.instanceMatrix.needsUpdate = true;
     tieInst.instanceMatrix.needsUpdate = true;
-    scene.add(tieInst);
+    leftRailInst.instanceMatrix.needsUpdate = true;
+    rightRailInst.instanceMatrix.needsUpdate = true;
+    scene.add(ballastInst, tieInst, leftRailInst, rightRailInst);
+
+    // 3b. Visible Solid World Perimeter Border Wall at ±WORLD_BORDER
+    const borderWallMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 }));
+    const borderStripeMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xf59e0b }));
+    const B = WORLD_BORDER;
+    const borderSpan = B * 2 + 4;
+    const borderSides: Array<[number, number, number, number]> = [
+      [0, -B - 1.2, borderSpan, 2.4],
+      [0, B + 1.2, borderSpan, 2.4],
+      [-B - 1.2, 0, 2.4, borderSpan],
+      [B + 1.2, 0, 2.4, borderSpan],
+    ];
+    for (const [wx, wz, ww, wd] of borderSides) {
+      const wall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(ww, 4.5, wd)), borderWallMat);
+      wall.position.set(wx, 2.25, wz);
+      scene.add(wall);
+      const stripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(ww, 0.55, wd + 0.08)), borderStripeMat);
+      stripe.position.set(wx, 4.3, wz);
+      scene.add(stripe);
+    }
 
     const trainGroup = createIndianExpressTrain();
     scene.add(trainGroup);
@@ -726,8 +770,16 @@ export default function OpenWorld3D({
     const bldgMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
     const bldgInst = new THREE.InstancedMesh(bldgGeo, bldgMat, Math.max(1, cityBuildings.length));
     const bldgRoofInst = new THREE.InstancedMesh(bldgGeo, bldgMat, Math.max(1, cityBuildings.length));
+    const bldgIndexById = new Map<string, number>();
+    const cityBuildingById = new Map<string, (typeof cityBuildings)[number]>();
+    const destroyedRubbleMeshes = new Map<string, THREE.Group>();
+    const rubbleBlockGeo = trackGeo(new THREE.DodecahedronGeometry(1.15, 0));
+    const rubbleDarkMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x475569 }));
+    const rubbleCharMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
     const tmpColor = new THREE.Color();
     cityBuildings.forEach((b, idx) => {
+      bldgIndexById.set(b.id, idx);
+      cityBuildingById.set(b.id, b);
       dummy.position.set(b.x, b.h / 2, b.z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(b.w * 0.94, b.h, b.d * 0.94);
@@ -810,7 +862,9 @@ export default function OpenWorld3D({
     bulbInst.instanceMatrix.needsUpdate = true;
     scene.add(poleInst, bulbInst);
 
-    // 6. Static & Dynamic RGS Stunt Ramps + RGS Sandbox Props
+    // 6. Solid Wedge Stunt Ramps (Climb ONLY from low front lip +l/2; solid vertical back & sides!)
+    const rampTrimMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xfacc15 }));
+    const rampEntryMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x22c55e }));
     const makeRampMesh = (r: {
       x: number;
       z: number;
@@ -820,20 +874,38 @@ export default function OpenWorld3D({
       rotY: number;
       color: number;
     }) => {
-      const slopeAngle = Math.atan2(r.h, r.l);
-      const slopeLen = Math.hypot(r.l, r.h);
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(r.w, 0.4, slopeLen),
-        new THREE.MeshLambertMaterial({ color: r.color })
-      );
-      mesh.position.set(r.x, r.h / 2, r.z);
-      mesh.rotation.y = r.rotY;
-      mesh.rotateX(slopeAngle);
-      mesh.receiveShadow = true;
-      return mesh;
+      const grp = new THREE.Group();
+      const shape = new THREE.Shape();
+      // 2D shape in XY, extruded along Z by r.w, centered, then rotated -90deg Y so:
+      // localZ = +r.l/2 is low front entry (y=0), localZ = -r.l/2 is solid high back wall (y=r.h)
+      shape.moveTo(-r.l / 2, 0);
+      shape.lineTo(r.l / 2, 0);
+      shape.lineTo(-r.l / 2, r.h);
+      shape.closePath();
+
+      const wedgeGeo = new THREE.ExtrudeGeometry(shape, { depth: r.w, bevelEnabled: false });
+      wedgeGeo.translate(0, 0, -r.w / 2);
+      wedgeGeo.rotateY(-Math.PI / 2);
+
+      const wedgeMesh = new THREE.Mesh(wedgeGeo, new THREE.MeshLambertMaterial({ color: r.color }));
+      grp.add(wedgeMesh);
+
+      // Yellow launch lip bar at top edge (-l/2)
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(r.w + 0.08, 0.22, 0.35), rampTrimMat);
+      lip.position.set(0, r.h + 0.05, -r.l / 2 + 0.18);
+      grp.add(lip);
+
+      // Green entry guide bar at low front edge (+l/2)
+      const entry = new THREE.Mesh(new THREE.BoxGeometry(r.w * 0.92, 0.08, 0.45), rampEntryMat);
+      entry.position.set(0, 0.05, r.l / 2 - 0.15);
+      grp.add(entry);
+
+      grp.position.set(r.x, 0, r.z);
+      grp.rotation.y = r.rotY;
+      return grp;
     };
     for (const r of layout.ramps) scene.add(makeRampMesh(r));
-    const dynamicRampMeshes = new Map<number, THREE.Mesh>();
+    const dynamicRampMeshes = new Map<number, THREE.Group>();
     const rgsPropMeshes = new Map<number, THREE.Group>();
 
     // 7. Collectible Stunt Stars
@@ -866,7 +938,13 @@ export default function OpenWorld3D({
         activeIds.add(v.id);
         let entry = vehicleHandles.get(v.id);
         if (!entry) {
-          const handle = vehiclePool.createVehicleMesh(v.category, v.color, v.accentColor, v.fx);
+          const handle = vehiclePool.createVehicleMesh(
+            v.category,
+            v.color,
+            v.accentColor,
+            v.fx,
+            Boolean(v.canDropMissiles)
+          );
           scene.add(handle.root);
           entry = { handle, lastColor: v.color };
           vehicleHandles.set(v.id, entry);
@@ -970,13 +1048,22 @@ export default function OpenWorld3D({
       }
     >();
 
-    // 11. 3D Bullets, RPG Rockets & Expanding Fireball Explosions
-    const bulletGeo = trackGeo(new THREE.SphereGeometry(0.14, 6, 6));
+    // 11. Realistic 3D Tracer Bullets, RPG Rockets, Military Missiles, Muzzle Flash & Explosions
+    const bulletGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.1, 1.35));
     const bulletMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
-    const rpgGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.9, 8));
+    const rpgGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 1.05, 8));
     rpgGeo.rotateX(Math.PI / 2);
     const rpgMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+    const missileGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 1.45, 8));
+    missileGeo.rotateX(Math.PI / 2);
+    const missileMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
     const expGeo = trackGeo(new THREE.SphereGeometry(1, 12, 10));
+    const muzzleFlashMesh = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.32, 8, 6)),
+      trackMat(new THREE.MeshBasicMaterial({ color: 0xfde047 }))
+    );
+    muzzleFlashMesh.visible = false;
+    scene.add(muzzleFlashMesh);
     const projMeshes = new Map<number, THREE.Mesh>();
     const expMeshes = new Map<number, { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>();
 
@@ -1067,37 +1154,66 @@ export default function OpenWorld3D({
       if (isHost) {
         if (!studio.isSoftwareGl) stepHostPhysics(now);
       } else {
+        // 60fps Guest Velocity Dead-Reckoning + Local Input Prediction (zero stutter on WiFi/Hotspot!)
         const target = remoteTargetRef.current;
         const cur = worldRef.current;
-        const alpha = 1 - Math.exp(-16 * dt);
+        const alpha = 1 - Math.exp(-15 * dt);
+        const snapAge = lastRemoteSnapAtRef.current > 0
+          ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
+          : 0;
+        const li = localInputRef.current;
+        const localFwd = (li.up ? 1 : 0) - (li.down ? 1 : 0) + (inVehicleRef.current ? 0 : joystickRef.current.y);
+
         const blendedPlayers = target.players.map((tp) => {
           const cp = cur.players.find((x) => x.id === tp.id);
           if (!cp) return tp;
+          let predX = tp.x - Math.sin(tp.rotY) * tp.speed * snapAge;
+          let predZ = tp.z - Math.cos(tp.rotY) * tp.speed * snapAge;
+          if (tp.id === localPlayerId && !tp.vehicleId && Math.abs(localFwd) > 0.08 && Math.abs(tp.speed) < 0.5) {
+            predX -= Math.sin(camYawRef.current) * localFwd * 5.2 * snapAge;
+            predZ -= Math.cos(camYawRef.current) * localFwd * 5.2 * snapAge;
+          }
           return {
             ...tp,
-            x: cp.x + (tp.x - cp.x) * alpha,
+            x: cp.x + (predX - cp.x) * alpha,
             y: cp.y + (tp.y - cp.y) * alpha,
-            z: cp.z + (tp.z - cp.z) * alpha,
+            z: cp.z + (predZ - cp.z) * alpha,
             rotY: lerpAngle(cp.rotY, tp.rotY, alpha),
           };
         });
         const blendedVehicles = target.vehicles.map((tv) => {
           const cv = cur.vehicles.find((x) => x.id === tv.id);
           if (!cv) return tv;
+          const predX = tv.x - Math.sin(tv.rotY) * tv.speed * snapAge;
+          const predZ = tv.z - Math.cos(tv.rotY) * tv.speed * snapAge;
+          const predY = Math.max(0, tv.y + tv.vy * snapAge);
           return {
             ...tv,
-            x: cv.x + (tv.x - cv.x) * alpha,
-            y: cv.y + (tv.y - cv.y) * alpha,
-            z: cv.z + (tv.z - cv.z) * alpha,
+            x: cv.x + (predX - cv.x) * alpha,
+            y: cv.y + (predY - cv.y) * alpha,
+            z: cv.z + (predZ - cv.z) * alpha,
             rotY: lerpAngle(cv.rotY, tv.rotY, alpha),
             pitch: cv.pitch + (tv.pitch - cv.pitch) * alpha,
             roll: cv.roll + (tv.roll - cv.roll) * alpha,
+          };
+        });
+        const blendedPolice = target.policeUnits.map((tc) => {
+          const cc = cur.policeUnits.find((x) => x.id === tc.id);
+          if (!cc) return tc;
+          const predX = tc.x - Math.sin(tc.rotY) * tc.speed * snapAge;
+          const predZ = tc.z - Math.cos(tc.rotY) * tc.speed * snapAge;
+          return {
+            ...tc,
+            x: cc.x + (predX - cc.x) * alpha,
+            z: cc.z + (predZ - cc.z) * alpha,
+            rotY: lerpAngle(cc.rotY, tc.rotY, alpha),
           };
         });
         worldRef.current = {
           ...target,
           players: blendedPlayers,
           vehicles: blendedVehicles,
+          policeUnits: blendedPolice,
         };
       }
 
@@ -1119,21 +1235,61 @@ export default function OpenWorld3D({
         bulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.25, 2.8, nightBlend);
       }
 
+      // Sync Destroyed City Buildings (Hide demolished tower & show rocky rubble pile!)
+      if (world.destroyedBuildingIds && world.destroyedBuildingIds.length > 0) {
+        let hidAny = false;
+        for (const bid of world.destroyedBuildingIds) {
+          if (destroyedRubbleMeshes.has(bid)) continue;
+          const idx = bldgIndexById.get(bid);
+          const bldg = cityBuildingById.get(bid);
+          if (idx !== undefined) {
+            dummy.position.set(0, -100, 0);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(0, 0, 0);
+            dummy.updateMatrix();
+            bldgInst.setMatrixAt(idx, dummy.matrix);
+            bldgRoofInst.setMatrixAt(idx, dummy.matrix);
+            hidAny = true;
+          }
+          if (bldg) {
+            const rubbleGrp = new THREE.Group();
+            rubbleGrp.position.set(bldg.x, 0, bldg.z);
+            for (let k = 0; k < 7; k++) {
+              const ang = (k / 7) * Math.PI * 2;
+              const rad = (k === 0 ? 0 : 1.6 + (k % 3) * 1.15);
+              const rock = new THREE.Mesh(
+                rubbleBlockGeo,
+                k % 2 === 0 ? rubbleDarkMat : rubbleCharMat
+              );
+              const sc = k === 0 ? 2.1 : 0.95 + (k % 3) * 0.45;
+              rock.scale.set(sc * 1.2, sc * 0.72, sc);
+              rock.position.set(Math.cos(ang) * rad, sc * 0.45, Math.sin(ang) * rad);
+              rock.rotation.set(k * 0.7, k * 1.1, k * 0.5);
+              rubbleGrp.add(rock);
+            }
+            scene.add(rubbleGrp);
+            destroyedRubbleMeshes.set(bid, rubbleGrp);
+          }
+        }
+        if (hidAny) {
+          bldgInst.instanceMatrix.needsUpdate = true;
+          bldgRoofInst.instanceMatrix.needsUpdate = true;
+        }
+      }
+
       // Sync Dynamic RGS Stunt Ramps
       const activeRampIds = new Set<number>();
       for (const r of world.dynamicRamps) {
         activeRampIds.add(r.id);
         if (!dynamicRampMeshes.has(r.id)) {
-          const mesh = makeRampMesh(r);
-          scene.add(mesh);
-          dynamicRampMeshes.set(r.id, mesh);
+          const grp = makeRampMesh(r);
+          scene.add(grp);
+          dynamicRampMeshes.set(r.id, grp);
         }
       }
-      for (const [rid, mesh] of dynamicRampMeshes.entries()) {
+      for (const [rid, grp] of dynamicRampMeshes.entries()) {
         if (!activeRampIds.has(rid)) {
-          scene.remove(mesh);
-          mesh.geometry.dispose();
-          (mesh.material as THREE.Material).dispose();
+          scene.remove(grp);
           dynamicRampMeshes.delete(rid);
         }
       }
@@ -1298,23 +1454,78 @@ export default function OpenWorld3D({
         }
       }
 
-      // Sync Bullets, RPG Rockets & Expanding Fireballs
+      // Sync Tracer Bullets, RPG Rockets, Military Missiles, Gunfeel Audio/Recoil & Explosions
       const activeProjIds = new Set<number>();
       for (const pr of world.projectiles) {
         activeProjIds.add(pr.id);
         let mesh = projMeshes.get(pr.id);
         if (!mesh) {
-          mesh = new THREE.Mesh(pr.kind === 'rpg' ? rpgGeo : bulletGeo, pr.kind === 'rpg' ? rpgMat : bulletMat);
+          const geo =
+            pr.kind === 'missile' ? missileGeo : pr.kind === 'rpg' ? rpgGeo : bulletGeo;
+          const mat =
+            pr.kind === 'missile' ? missileMat : pr.kind === 'rpg' ? rpgMat : bulletMat;
+          mesh = new THREE.Mesh(geo, mat);
           scene.add(mesh);
           projMeshes.set(pr.id, mesh);
+
+          if (!seenProjIdsRef.current.has(pr.id)) {
+            seenProjIdsRef.current.add(pr.id);
+            if (seenProjIdsRef.current.size > 180) {
+              seenProjIdsRef.current.clear();
+              seenProjIdsRef.current.add(pr.id);
+            }
+            const shooter = world.players.find((pl) => pl.id === pr.ownerId);
+            const isMine = pr.ownerId === localPlayerId;
+            if (isMine) {
+              const sfxKind =
+                pr.kind === 'missile'
+                  ? 'missile'
+                  : pr.kind === 'rpg'
+                  ? 'rpg'
+                  : shooter?.weapon === 'ak47'
+                  ? 'ak47'
+                  : 'pistol';
+              soundFx.playGunshot(sfxKind);
+              recoilKickRef.current = Math.min(
+                0.085,
+                recoilKickRef.current + (pr.kind === 'rpg' ? 0.055 : pr.kind === 'missile' ? 0.03 : 0.022)
+              );
+              muzzleFlashMesh.position.set(pr.x, pr.y, pr.z);
+              muzzleFlashMesh.scale.setScalar(pr.kind === 'bullet' ? 1.0 : 1.75);
+              muzzleFlashMesh.visible = true;
+              muzzleFlashUntilRef.current = now + 55;
+              setRecoilBloom(true);
+              if (recoilBloomTimerRef.current) window.clearTimeout(recoilBloomTimerRef.current);
+              recoilBloomTimerRef.current = window.setTimeout(() => setRecoilBloom(false), 110);
+            }
+          }
         }
         mesh.position.set(pr.x, pr.y, pr.z);
-        mesh.rotation.y = Math.atan2(pr.vx, pr.vz);
+        const horizSpd = Math.hypot(pr.vx, pr.vz) || 0.001;
+        mesh.rotation.set(-Math.atan2(pr.vy, horizSpd), Math.atan2(pr.vx, pr.vz), 0, 'YXZ');
+      }
+      if (muzzleFlashMesh.visible && now > muzzleFlashUntilRef.current) {
+        muzzleFlashMesh.visible = false;
       }
       for (const [pid, mesh] of projMeshes.entries()) {
         if (!activeProjIds.has(pid)) {
           scene.remove(mesh);
           projMeshes.delete(pid);
+        }
+      }
+
+      // Red X Hit-Marker & Crisp Hit-Tick Feedback for Confirmed Shots
+      if (world.hitEvents && world.hitEvents.length > 0) {
+        for (const ev of world.hitEvents) {
+          if (ev.id > lastSeenHitIdRef.current) {
+            lastSeenHitIdRef.current = ev.id;
+            if (ev.shooterId === localPlayerId) {
+              soundFx.playHitMarker();
+              setHitMarkerActive(true);
+              if (hitMarkerTimerRef.current) window.clearTimeout(hitMarkerTimerRef.current);
+              hitMarkerTimerRef.current = window.setTimeout(() => setHitMarkerActive(false), 210);
+            }
+          }
         }
       }
 
@@ -1332,6 +1543,14 @@ export default function OpenWorld3D({
           scene.add(mesh);
           entry = { mesh, mat };
           expMeshes.set(ex.id, entry);
+          if (!seenExpIdsRef.current.has(ex.id)) {
+            seenExpIdsRef.current.add(ex.id);
+            if (seenExpIdsRef.current.size > 120) {
+              seenExpIdsRef.current.clear();
+              seenExpIdsRef.current.add(ex.id);
+            }
+            soundFx.playExplosion();
+          }
         }
         const t = Math.min(1, ex.age / 0.7);
         const radius = 1.2 + t * 8.5;
@@ -1465,7 +1684,13 @@ export default function OpenWorld3D({
           camera.updateProjectionMatrix();
         }
 
-        const pitch = camPitchRef.current;
+        // Decay recoil kick smoothly and kick camera pitch gently on shots
+        if (recoilKickRef.current > 0.0005) {
+          recoilKickRef.current *= Math.exp(-16 * dt);
+        } else {
+          recoilKickRef.current = 0;
+        }
+        const pitch = camPitchRef.current - recoilKickRef.current;
         const yaw = camYawRef.current;
         const horiz = Math.cos(pitch) * armDist;
         const vert = Math.sin(pitch) * armDist + (isAimingOnFoot ? 1.2 : 1.35);
@@ -1509,6 +1734,8 @@ export default function OpenWorld3D({
     return () => {
       disposed = true;
       if (softPhysicsTimer) window.clearInterval(softPhysicsTimer);
+      if (hitMarkerTimerRef.current) window.clearTimeout(hitMarkerTimerRef.current);
+      if (recoilBloomTimerRef.current) window.clearTimeout(recoilBloomTimerRef.current);
       window.removeEventListener('resize', onResize);
       vehicleHandles.forEach((e) => e.handle.dispose());
       vehicleHandles.clear();
@@ -1522,10 +1749,8 @@ export default function OpenWorld3D({
         c.npcChar?.dispose();
       });
       creatureRigs.clear();
-      dynamicRampMeshes.forEach((m) => {
-        m.geometry.dispose();
-        (m.material as THREE.Material).dispose();
-      });
+      dynamicRampMeshes.clear();
+      destroyedRubbleMeshes.clear();
       expMeshes.forEach((e) => e.mat.dispose());
       ownedGeos.forEach((g) => g.dispose());
       ownedMats.forEach((m) => m.dispose());
@@ -1548,14 +1773,23 @@ export default function OpenWorld3D({
       }
     }
   }
-  const nearVehicle = !inVehicle && nearestVehDist < 9.5;
+  const nearVehicle = !inVehicle && nearestVehDist < 11.5;
   const speedKmh = Math.round(Math.abs(me?.speed ?? 0) * 3.8);
   const altitudeM = Math.max(0, Math.round(me?.y ?? 0));
   const hpVal = me?.infinityHealth ? 100 : Math.max(0, Math.round(me?.health ?? 100));
   const isWasted = Boolean(me?.wastedTimer && me.wastedTimer > 0);
-  const occCount = currentVehicle
-    ? (currentVehicle.driverId ? 1 : 0) + (currentVehicle.passengerIds?.length ?? 0)
-    : 0;
+  const otherPlayersWithDist = useMemo(() => {
+    if (!me) return [];
+    return snapshot.players
+      .filter((p) => p.id !== me.id)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        dist: Math.round(Math.hypot(p.x - me.x, p.z - me.z)),
+      }))
+      .sort((a, b) => a.dist - b.dist);
+  }, [me, snapshot.players]);
 
   const holdKey = (
     key: 'up' | 'down' | 'left' | 'right' | 'boost' | 'descend' | 'wheelie' | 'fire'
@@ -1637,15 +1871,17 @@ export default function OpenWorld3D({
           className="h-full w-full touch-none select-none cursor-grab active:cursor-grabbing"
         />
 
-        {/* TACTICAL TPS AIM CROSSHAIR OVERLAY */}
-        {(!inVehicle && (aimActive || me?.weapon !== 'fists')) || isDrivingTank ? (
+        {/* TACTICAL TPS AIM CROSSHAIR + RECOIL BLOOM + RED X HIT-MARKER */}
+        {(!inVehicle && (aimActive || me?.weapon !== 'fists')) || canFireFromVehicle ? (
           <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center">
             <div className="relative flex items-center justify-center">
               <span
-                className={`block rounded-full transition-all ${
-                  aimActive
-                    ? 'h-7 w-7 border-2 border-amber-400/90 shadow-[0_0_10px_rgba(251,191,36,0.55)]'
-                    : 'h-4 w-4 border border-white/60'
+                className={`block rounded-full transition-transform duration-75 ${
+                  recoilBloom ? 'scale-125' : 'scale-100'
+                } ${
+                  aimActive || canDropAirMissiles || isDrivingTank
+                    ? 'h-8 w-8 border-2 border-amber-400/90 shadow-[0_0_10px_rgba(251,191,36,0.55)]'
+                    : 'h-5 w-5 border border-white/75'
                 }`}
               />
               <span
@@ -1653,13 +1889,22 @@ export default function OpenWorld3D({
                   aimActive ? 'bg-rose-500' : 'bg-amber-300/90'
                 }`}
               />
+              {hitMarkerActive && (
+                <div
+                  data-testid="hit-marker"
+                  className="absolute inset-0 flex items-center justify-center"
+                >
+                  <span className="absolute h-5 w-0.5 rotate-45 bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.9)]" />
+                  <span className="absolute h-5 w-0.5 -rotate-45 bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.9)]" />
+                </div>
+              )}
             </div>
           </div>
         ) : null}
 
         {/* WASTED -> HOSPITAL AMBULANCE OVERLAY */}
         {isWasted && (
-          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-rose-950/65 backdrop-blur-xs">
+          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-rose-950/70">
             <div className="rounded-2xl border border-rose-400/60 bg-[#070D19]/95 px-6 py-4 text-center shadow-2xl">
               <p className="text-2xl font-black tracking-widest text-rose-400">WASTED</p>
               <p className="mt-1 text-xs font-semibold text-slate-200">
@@ -1673,7 +1918,7 @@ export default function OpenWorld3D({
         <div className="pointer-events-none absolute top-2 left-2 right-2 z-10 flex items-start justify-between gap-2">
           {/* Top-Left: Lobby + Numeric Health System + Wanted Stars + Weapon Selector */}
           <div className="pointer-events-auto flex flex-col gap-1.5">
-            <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/88 px-2.5 py-1.5 backdrop-blur-sm">
+            <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/92 px-2.5 py-1.5">
               <button
                 type="button"
                 tabIndex={-1}
@@ -1721,9 +1966,9 @@ export default function OpenWorld3D({
               </span>
             </div>
 
-            {/* Compact Weapon Selector Bar (On Foot) */}
-            {!inVehicle && (
-              <div className="flex items-center gap-1 rounded-xl border border-white/15 bg-[#070D19]/85 p-1 backdrop-blur-sm">
+            {/* Compact Weapon Selector Bar (On Foot OR Vehicle Gunner) */}
+            {(!inVehicle || canFireFromVehicle) && (
+              <div className="flex items-center gap-1 rounded-xl border border-white/15 bg-[#070D19]/92 p-1">
                 {WEAPON_CATALOG.map((w) => (
                   <button
                     key={w.id}
@@ -1743,9 +1988,9 @@ export default function OpenWorld3D({
             )}
           </div>
 
-          {/* Top-Right: Speedometer + Seat Occupancy + Cam/Audio + Compact GPS Minimap */}
+          {/* Top-Right: Speedometer + Seat Occupancy + Cam/Audio + Always-Visible Color-Coded Map Minimap */}
           <div className="pointer-events-auto flex items-start gap-2">
-            <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/88 px-2.5 py-1.5 text-xs backdrop-blur-sm">
+            <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/92 px-2.5 py-1.5 text-xs">
               <span className="font-mono text-[11px] font-bold text-emerald-300 whitespace-nowrap tabular-nums">
                 {currentVehicle
                   ? `${currentVehicle.name} · ${speedKmh} km/h`
@@ -1756,7 +2001,8 @@ export default function OpenWorld3D({
               {currentVehicle && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 whitespace-nowrap">
                   <Users className="h-3 w-3" />
-                  {isDriver ? 'Driver' : 'Pass.'} {occCount}/{currentVehicle.maxSeats ?? 2}
+                  {isDriver ? (occCount > 1 ? 'Pilot/Driver' : 'Solo') : 'Gunner'} {occCount}/
+                  {currentVehicle.maxSeats ?? 2}
                 </span>
               )}
               {isFlyingAir && (
@@ -1785,40 +2031,91 @@ export default function OpenWorld3D({
               </button>
             </div>
 
-            {/* Compact Live GPS Radar Minimap */}
-            <div className="relative hidden sm:block h-16 w-16 md:h-20 md:w-20 overflow-hidden rounded-xl border border-white/20 bg-[#070D19]/90 shadow-lg">
-              <div className="absolute inset-x-0 top-1/2 h-px bg-slate-600/70" />
-              <div className="absolute inset-y-0 left-1/2 w-px bg-slate-600/70" />
-              <span
-                title="Hospital (+HP)"
-                style={{ left: `${toMiniPct(-42)}%`, top: `${toMiniPct(-42)}%` }}
-                className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-rose-400"
-              />
-              <span
-                title="Dino Park"
-                style={{
-                  left: `${toMiniPct(DINO_PARK_CENTER.x)}%`,
-                  top: `${toMiniPct(DINO_PARK_CENTER.z)}%`,
-                }}
-                className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-400"
-              />
-              <span
-                title="Airport"
-                style={{ left: `${toMiniPct(140)}%`, top: `${toMiniPct(-10)}%` }}
-                className="absolute h-2.5 w-1 -translate-x-1/2 -translate-y-1/2 bg-sky-400"
-              />
-              {snapshot.policeUnits.map((cop) => (
+            {/* Always-Visible Color-Coded Map-Style GPS Radar + Live Player Distance Tracker */}
+            <div className="flex flex-col items-end gap-1">
+              <div
+                data-testid="openworld-minimap"
+                className="relative h-24 w-24 sm:h-28 sm:w-28 overflow-hidden rounded-xl border-2 border-amber-400/45 bg-[#1b3326] shadow-xl"
+              >
+                {/* Border fence indicator */}
+                <div className="pointer-events-none absolute inset-1 rounded-lg border border-dashed border-amber-400/50" />
+                {/* Road Grid Lines */}
+                <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 bg-slate-700/90" />
+                <div className="pointer-events-none absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 bg-slate-700/90" />
+                <div className="pointer-events-none absolute inset-x-0 top-[30%] h-0.5 bg-slate-700/75" />
+                <div className="pointer-events-none absolute inset-x-0 top-[70%] h-0.5 bg-slate-700/75" />
+                <div className="pointer-events-none absolute inset-y-0 left-[34%] w-0.5 bg-slate-700/75" />
+                <div className="pointer-events-none absolute inset-y-0 left-[66%] w-0.5 bg-slate-700/75" />
+                {/* Airport Runway Strip */}
                 <span
-                  key={cop.id}
-                  style={{ left: `${toMiniPct(cop.x)}%`, top: `${toMiniPct(cop.z)}%` }}
-                  className="absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-rose-500"
+                  title="Airport & Military Jets"
+                  style={{ left: `${toMiniPct(140)}%`, top: `${toMiniPct(-10)}%` }}
+                  className="absolute h-8 w-2 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-slate-400/80 border border-sky-300/80"
                 />
-              ))}
-              {me && (
+                {/* Dino Park Green Enclosure */}
                 <span
-                  style={{ left: `${toMiniPct(me.x)}%`, top: `${toMiniPct(me.z)}%` }}
-                  className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-amber-400 shadow"
+                  title="Jurassic Dino Park"
+                  style={{
+                    left: `${toMiniPct(DINO_PARK_CENTER.x)}%`,
+                    top: `${toMiniPct(DINO_PARK_CENTER.z)}%`,
+                  }}
+                  className="absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-300 bg-emerald-600/75"
                 />
+                {/* Hospital Marker */}
+                <span
+                  title="Hospital (+HP)"
+                  style={{ left: `${toMiniPct(-42)}%`, top: `${toMiniPct(-42)}%` }}
+                  className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-rose-400"
+                />
+                {/* Police Units */}
+                {snapshot.policeUnits.map((cop) => (
+                  <span
+                    key={cop.id}
+                    style={{ left: `${toMiniPct(cop.x)}%`, top: `${toMiniPct(cop.z)}%` }}
+                    className="absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-blue-400 ring-1 ring-rose-500"
+                  />
+                ))}
+                {/* Every Player Rendered in Their EXACT Character Color! */}
+                {snapshot.players.map((pl) => {
+                  const isSelf = pl.id === localPlayerId;
+                  return (
+                    <span
+                      key={pl.id}
+                      data-testid={`minimap-player-${pl.id}`}
+                      title={`${pl.name}${isSelf ? ' (You)' : ''}`}
+                      style={{
+                        left: `${toMiniPct(pl.x)}%`,
+                        top: `${toMiniPct(pl.z)}%`,
+                        backgroundColor: pl.color,
+                      }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                        isSelf
+                          ? 'z-20 h-3 w-3 border-2 border-white shadow-[0_0_6px_rgba(255,255,255,0.95)]'
+                          : 'z-10 h-2.5 w-2.5 border border-slate-950 shadow'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Live Friend Color & Distance Tracker */}
+              {otherPlayersWithDist.length > 0 && (
+                <div className="flex flex-col gap-0.5 rounded-lg border border-white/15 bg-[#070D19]/92 px-2 py-1 text-[10px]">
+                  {otherPlayersWithDist.slice(0, 3).map((op) => (
+                    <div key={op.id} className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1 truncate max-w-[72px] text-slate-200 font-semibold">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full border border-white/60"
+                          style={{ backgroundColor: op.color }}
+                        />
+                        {op.name}
+                      </span>
+                      <span className="font-mono font-bold text-amber-300 tabular-nums">
+                        {op.dist}m
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -1826,7 +2123,7 @@ export default function OpenWorld3D({
 
         {/* Cheat / Action Toast Banner */}
         {toastMsg && (
-          <div className="pointer-events-none absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-emerald-400/50 bg-[#070D19]/92 px-3.5 py-1.5 text-xs font-bold text-emerald-300 shadow-xl whitespace-nowrap">
+          <div className="pointer-events-none absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-emerald-400/50 bg-[#070D19]/95 px-3.5 py-1.5 text-xs font-bold text-emerald-300 shadow-xl whitespace-nowrap">
             {toastMsg}
           </div>
         )}
@@ -1884,7 +2181,7 @@ export default function OpenWorld3D({
                 }}
               />
             ) : isDriver ? (
-              <div className="flex items-center gap-2.5 rounded-2xl border border-white/15 bg-[#070D19]/70 p-1.5 backdrop-blur-sm">
+              <div className="flex items-center gap-2.5 rounded-2xl border border-white/15 bg-[#070D19]/85 p-1.5">
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1905,14 +2202,14 @@ export default function OpenWorld3D({
                 </button>
               </div>
             ) : (
-              <div className="rounded-xl border border-white/15 bg-[#070D19]/85 px-3 py-2 text-[11px] font-semibold text-amber-300">
-                Passenger Seat ({occCount}/{currentVehicle?.maxSeats ?? 2})
+              <div className="rounded-xl border border-amber-400/40 bg-[#070D19]/92 px-3 py-2 text-[11px] font-bold text-amber-300">
+                Gunner Seat ({occCount}/{currentVehicle?.maxSeats ?? 2}) — Drag to Aim &amp; Hold FIRE
               </div>
             )}
           </div>
         </div>
 
-        {/* BOTTOM-RIGHT: CONTEXT-SENSITIVE ANDROID ACTION CONTROLS */}
+        {/* BOTTOM-RIGHT: ALWAYS-VISIBLE VEHICLE ENTER/EXIT, MULTI-SEAT GUNNER/MISSILE FIRE & RELIABLE GAS */}
         <div className="pointer-events-auto absolute bottom-3 right-3 z-20 flex items-end gap-2">
           {!inVehicle ? (
             <>
@@ -1925,7 +2222,7 @@ export default function OpenWorld3D({
                   className={`flex h-9 w-14 items-center justify-center gap-1 rounded-xl border text-[10px] font-black transition-colors select-none ${
                     aimActive
                       ? 'border-amber-300 bg-amber-500 text-slate-950'
-                      : 'border-white/20 bg-[#070D19]/88 text-slate-200 hover:bg-white/10'
+                      : 'border-white/20 bg-[#070D19]/92 text-slate-200 hover:bg-white/10'
                   }`}
                 >
                   <Target className="h-3.5 w-3.5" />
@@ -1934,9 +2231,10 @@ export default function OpenWorld3D({
                 <button
                   type="button"
                   tabIndex={-1}
+                  data-testid="foot-fire-btn"
                   aria-label="Fire Weapon"
                   {...holdKey('fire')}
-                  className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl border-2 border-rose-400/75 bg-rose-600/85 text-white shadow-lg active:scale-95 select-none touch-none"
+                  className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl border-2 border-rose-400/80 bg-rose-600/90 text-white shadow-lg active:scale-95 select-none touch-none"
                 >
                   <Crosshair className="h-5 w-5" />
                   <span className="text-[9px] font-black uppercase">
@@ -1947,28 +2245,26 @@ export default function OpenWorld3D({
 
               <div className="flex flex-col items-end gap-1.5">
                 {nearVehicle && nearestVeh && (
-                  <GameActionButton
-                    label={
-                      nearestVeh.driverId
-                        ? `Sit ${nearestVeh.name.split(' ')[0]} (${1 + (nearestVeh.passengerIds?.length ?? 0)}/${nearestVeh.maxSeats ?? 2})`
-                        : `Ride ${nearestVeh.name.split(' ')[0]}`
-                    }
-                    sublabel="E"
-                    variant="success"
-                    icon={
-                      nearestVeh.category === 'helicopter' || nearestVeh.category === 'plane' ? (
-                        <Plane className="h-3.5 w-3.5" />
-                      ) : nearestVeh.category === 'superbike' ||
-                        nearestVeh.category === 'cruiser' ||
-                        nearestVeh.category === 'scooter' ? (
-                        <Bike className="h-3.5 w-3.5" />
-                      ) : (
-                        <Car className="h-3.5 w-3.5" />
-                      )
-                    }
-                    onPress={triggerToggleVehicle}
-                    className="h-11 px-3.5 shadow-lg"
-                  />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="vehicle-enter-btn"
+                    onClick={triggerToggleVehicle}
+                    className="flex h-11 items-center gap-1.5 rounded-xl border-2 border-emerald-300 bg-emerald-500 px-3.5 text-xs font-black text-slate-950 shadow-xl active:scale-95 whitespace-nowrap select-none"
+                  >
+                    {nearestVeh.category === 'helicopter' || nearestVeh.category === 'plane' ? (
+                      <Plane className="h-4 w-4" />
+                    ) : nearestVeh.category === 'superbike' ||
+                      nearestVeh.category === 'cruiser' ||
+                      nearestVeh.category === 'scooter' ? (
+                      <Bike className="h-4 w-4" />
+                    ) : (
+                      <Car className="h-4 w-4" />
+                    )}
+                    {nearestVeh.driverId
+                      ? `SIT ${nearestVeh.name.split(' ')[0]} (${1 + (nearestVeh.passengerIds?.length ?? 0)}/${nearestVeh.maxSeats ?? 2})`
+                      : `RIDE ${nearestVeh.name.split(' ')[0]}`}
+                  </button>
                 )}
                 <div className="flex items-center gap-1.5">
                   <GameActionButton
@@ -1990,24 +2286,28 @@ export default function OpenWorld3D({
             </>
           ) : (
             <>
-              {/* Vehicle Utility Column */}
+              {/* Vehicle Utility Column — EXIT is ALWAYS rendered for driver & passengers */}
               <div className="flex flex-col items-end gap-1.5">
                 <div className="flex items-center gap-1.5">
-                  <GameActionButton
-                    label="Exit"
-                    sublabel="E"
-                    onPress={triggerToggleVehicle}
-                    className="h-10 px-3"
-                  />
-                  {isDrivingTank && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="vehicle-exit-btn"
+                    onClick={triggerToggleVehicle}
+                    className="flex h-10 items-center gap-1 rounded-xl border-2 border-amber-300/80 bg-[#0F172A] px-3 text-xs font-black text-amber-300 shadow-lg active:scale-95 whitespace-nowrap select-none"
+                  >
+                    EXIT (E)
+                  </button>
+                  {canFireFromVehicle && (
                     <button
                       type="button"
                       tabIndex={-1}
+                      data-testid="vehicle-fire-btn"
                       {...holdKey('fire')}
-                      className="flex h-10 items-center gap-1 rounded-xl border border-rose-400 bg-rose-600 px-3 text-[11px] font-black text-white active:scale-95 touch-none"
+                      className="flex h-10 items-center gap-1 rounded-xl border-2 border-rose-300 bg-rose-600 px-3 text-[11px] font-black text-white shadow-lg active:scale-95 select-none touch-none"
                     >
                       <Crosshair className="h-3.5 w-3.5" />
-                      CANNON
+                      {canDropAirMissiles ? 'MISSILE' : isDrivingTank ? 'CANNON' : 'FIRE'}
                     </button>
                   )}
                   {isDriver && isRidingBike && (
@@ -2039,7 +2339,7 @@ export default function OpenWorld3D({
                       tabIndex={-1}
                       aria-label="Brake or Reverse"
                       {...holdKey('down')}
-                      className="flex h-14 w-16 flex-col items-center justify-center rounded-xl border-2 border-rose-400/70 bg-rose-600/80 text-white shadow-lg active:scale-95 select-none touch-none"
+                      className="flex h-14 w-16 flex-col items-center justify-center rounded-xl border-2 border-rose-400/70 bg-rose-600/85 text-white shadow-lg active:scale-95 select-none touch-none"
                     >
                       <ArrowDown className="h-5 w-5" />
                       <span className="text-[9px] font-black">BRAKE</span>
@@ -2062,6 +2362,7 @@ export default function OpenWorld3D({
                 <button
                   type="button"
                   tabIndex={-1}
+                  data-testid="gas-btn"
                   aria-label="Accelerate"
                   {...holdKey('up')}
                   className="flex h-24 w-14 sm:w-16 flex-col items-center justify-center rounded-2xl border-2 border-emerald-300 bg-emerald-500 text-slate-950 shadow-xl active:scale-95 select-none touch-none"

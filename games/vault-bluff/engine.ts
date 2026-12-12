@@ -77,36 +77,18 @@ function pushLog(
 }
 
 export function createInitialVaultWorld(roomPlayers: PlayerInfo[]): VaultWorldSnapshot {
-  const players: VaultPlayerState[] = roomPlayers.map((p) => ({
+  const players: VaultPlayerState[] = roomPlayers.map((p, idx) => ({
     id: p.id,
     slot: p.slot,
     name: p.name,
-    color: p.color,
-    isBot: false,
+    color: p.color || PLAYER_PALETTE[idx % PLAYER_PALETTE.length].hex,
+    isBot: p.kind === 'bot',
     score: 0,
     hand: dealRoundHand([]),
     successfulBluffs: 0,
     caughtRaids: 0,
     shielded: false,
   }));
-
-  const botNames = ['Rafi Bot', 'Nadia Bot', 'Tariq Bot', 'Zara Bot'];
-  while (players.length < 4) {
-    const idx = players.length;
-    const palette = PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
-    players.push({
-      id: `bot-vault-${idx + 1}`,
-      slot: idx + 1,
-      name: botNames[idx % botNames.length],
-      color: palette.hex,
-      isBot: true,
-      score: 0,
-      hand: dealRoundHand([]),
-      successfulBluffs: 0,
-      caughtRaids: 0,
-      shielded: false,
-    });
-  }
 
   return {
     round: 1,
@@ -262,6 +244,7 @@ export function applyVaultAction(
     const claimedDef = RESOURCE_DEFS[action.claimedKind];
     const isBluff = actualCard.kind !== action.claimedKind;
 
+    const raidDuration = world.players.length <= 1 ? 0.6 : 6.0;
     world.activeClaim = {
       playerId: actor.id,
       playerName: actor.name,
@@ -270,18 +253,20 @@ export function applyVaultAction(
       claimedValue: claimedDef.value,
       powerUsed,
       isBluff,
-      windowRemaining: 6.0,
+      windowRemaining: raidDuration,
       passedPlayerIds: [actor.id],
       raiderId: null,
       raiderName: null,
       raiderPower: null,
     };
     world.phase = 'RAID_WINDOW';
-    world.phaseTimer = 6.0;
+    world.phaseTimer = raidDuration;
     const pText = powerUsed ? ` + ${POWER_DEFS[powerUsed].label}` : '';
     pushLog(
       world,
-      `${actor.name} claims ${claimedDef.label} (+${claimedDef.value})${pText} — 6s Raid Window!`,
+      world.players.length <= 1
+        ? `${actor.name} banked ${claimedDef.label} (+${claimedDef.value})${pText}.`
+        : `${actor.name} claims ${claimedDef.label} (+${claimedDef.value})${pText} — 6s Raid Window!`,
       'neutral'
     );
     return;

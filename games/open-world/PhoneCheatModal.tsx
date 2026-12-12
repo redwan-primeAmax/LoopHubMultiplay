@@ -44,9 +44,9 @@ type PhoneTab = 'dialer' | 'cheats' | 'style' | 'rgs';
 const KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 const QUICK_CODES = [
   { code: '3000', tag: 'H2R' },
-  { code: '51', tag: 'T-Rex' },
+  { code: '777', tag: 'Apache' },
+  { code: '666', tag: 'Jet' },
   { code: '4040', tag: 'Tank' },
-  { code: '555', tag: 'Plane' },
 ];
 
 /**
@@ -122,7 +122,7 @@ export default function PhoneCheatModal({
   return (
     <div
       data-testid="bd3d-phone-modal"
-      className="pointer-events-auto fixed top-2 bottom-2 left-2 z-40 flex w-[min(268px,calc(100vw-16px))] sm:w-[292px] max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-2xl border border-slate-600/80 bg-[#0B1120]/96 shadow-2xl backdrop-blur-md"
+      className="pointer-events-auto fixed top-2 bottom-2 left-2 z-40 flex w-[min(268px,calc(100vw-16px))] sm:w-[292px] max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-2xl border border-slate-600/80 bg-[#0B1120] shadow-2xl"
     >
       {/* Compact Sticky Phone Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-[#131C31] px-3 py-1.5">

@@ -4,19 +4,33 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { LocalMultiplayerController } from './roomController';
 import { DiscoveredLocalRoom, RoomState } from './types';
 
-export function useLocalRoomDiscovery(): DiscoveredLocalRoom[] {
+export function useLocalRoomDiscovery(enabled = true): DiscoveredLocalRoom[] {
   const [rooms, setRooms] = useState<DiscoveredLocalRoom[]>([]);
 
   useEffect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
+    if (!enabled || typeof BroadcastChannel === 'undefined') {
+      return;
+    }
     const ch = new BroadcastChannel('lanplay_discovery');
     const map = new Map<string, DiscoveredLocalRoom>();
+    let lastSig = '';
+
+    const publishIfChanged = () => {
+      const list = Array.from(map.values()).sort((a, b) => a.roomCode.localeCompare(b.roomCode));
+      const sig = list
+        .map((r) => `${r.roomCode}:${r.gameId}:${r.playerCount}:${r.phase}:${r.hostName}`)
+        .join('|');
+      if (sig !== lastSig) {
+        lastSig = sig;
+        setRooms(list);
+      }
+    };
 
     ch.onmessage = (ev: MessageEvent<DiscoveredLocalRoom>) => {
       const data = ev.data;
       if (!data?.roomCode) return;
       map.set(data.roomCode, { ...data, lastSeen: Date.now() });
-      setRooms(Array.from(map.values()));
+      publishIfChanged();
     };
 
     const prune = setInterval(() => {
@@ -29,7 +43,7 @@ export function useLocalRoomDiscovery(): DiscoveredLocalRoom[] {
         }
       }
       if (changed) {
-        setRooms(Array.from(map.values()));
+        publishIfChanged();
       }
     }, 2000);
 
@@ -37,17 +51,18 @@ export function useLocalRoomDiscovery(): DiscoveredLocalRoom[] {
       clearInterval(prune);
       ch.close();
     };
-  }, []);
+  }, [enabled]);
 
-  return rooms;
+  return enabled ? rooms : [];
 }
+
+const EMPTY_PACKET_STATS = { sentCount: 0, receivedCount: 0 };
 
 export function useMultiplayerRoom() {
   const [controller] = useState(() => new LocalMultiplayerController());
 
   const [room, setRoom] = useState<RoomState | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [packetStats, setPacketStats] = useState({ sentCount: 0, receivedCount: 0 });
 
   const inputHandlerRef = useRef<((playerId: string, payload: unknown, seq: number) => void) | null>(null);
   const stateHandlerRef = useRef<((tick: number, payload: unknown) => void) | null>(null);
@@ -58,7 +73,6 @@ export function useMultiplayerRoom() {
     controller.setCallbacks({
       onRoomChange: (next) => setRoom(next),
       onError: (msg) => setError(msg),
-      onPacketStats: (stats) => setPacketStats(stats),
       onGameInput: (playerId, payload, seq) => inputHandlerRef.current?.(playerId, payload, seq),
       onGameState: (tick, payload) => stateHandlerRef.current?.(tick, payload),
       onGameStart: (gameId, seed) => startHandlerRef.current?.(gameId, seed),
@@ -94,7 +108,7 @@ export function useMultiplayerRoom() {
     isHost: room?.hostId === controller.localId,
     error,
     clearError,
-    packetStats,
+    packetStats: EMPTY_PACKET_STATS,
     setGameHandlers,
   };
 }

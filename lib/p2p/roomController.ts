@@ -31,8 +31,10 @@ interface ConnectedPeerLink {
   playerId: string;
   transport: 'webrtc' | 'broadcast';
   dc?: RTCDataChannel;
+  fastDc?: RTCDataChannel;
   pc?: RTCPeerConnection;
   peerConn?: DataConnection;
+  fastPeerConn?: DataConnection;
   lastPongAt: number;
 }
 
@@ -79,6 +81,76 @@ function parseIncomingPayload(raw: unknown): P2PMessage | null {
   return null;
 }
 
+function compactFloats(value: unknown): unknown {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return 0;
+    return Number.isInteger(value) ? value : Math.round(value * 100) / 100;
+  }
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      out[i] = compactFloats(value[i]);
+    }
+    return out;
+  }
+  if (value && typeof value === 'object') {
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k in src) {
+      if (Object.prototype.hasOwnProperty.call(src, k)) {
+        const v = src[k];
+        if (v !== undefined) {
+          out[k] = compactFloats(v);
+        }
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+const DISCRETE_INPUT_KEYS = new Set([
+  'action',
+  'cheatCode',
+  'spawnVehicle',
+  'weapon',
+  'fire',
+  'shoot',
+  'enterExit',
+  'interact',
+  'jump',
+  'roll',
+  'dash',
+  'honk',
+  'bomb',
+  'raid',
+  'pass',
+  'bank',
+  'steal',
+  'turn',
+  'ready',
+  'respawn',
+  'vehicleAction',
+  'switchWeapon',
+  'missile',
+  'type',
+]);
+
+function hasDiscreteInputEvent(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') return true;
+  const rec = payload as Record<string, unknown>;
+  for (const key in rec) {
+    if (!Object.prototype.hasOwnProperty.call(rec, key)) continue;
+    if (DISCRETE_INPUT_KEYS.has(key)) {
+      const v = rec[key];
+      if (v !== undefined && v !== false && v !== null && v !== '') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export class LocalMultiplayerController {
   public readonly localId: string;
   public role: 'none' | 'host' | 'guest' = 'none';
@@ -99,13 +171,19 @@ export class LocalMultiplayerController {
   // Guest-side transport references
   private guestPeer: Peer | null = null;
   private guestPeerConn: DataConnection | null = null;
+  private guestFastPeerConn: DataConnection | null = null;
   private guestWebRtcSession: GuestAnswerSession | null = null;
   private guestDataChannel: RTCDataChannel | null = null;
+  private guestFastDataChannel: RTCDataChannel | null = null;
   private guestPc: RTCPeerConnection | null = null;
 
   private inputSeq = 0;
   private sentCount = 0;
   private receivedCount = 0;
+  private lastStatsEmitAt = 0;
+  private lastGameStateTick = -1;
+  private lastSentInputKey = '';
+  private lastSentInputAt = 0;
   private cleanupUnload: (() => void) | null = null;
 
   constructor(callbacks: ControllerCallbacks = {}) {
@@ -180,20 +258,26 @@ export class LocalMultiplayerController {
     );
   }
 
+  private emitPacketStatsThrottled() {
+    if (!this.callbacks.onPacketStats) return;
+    const now = Date.now();
+    if (now - this.lastStatsEmitAt >= 1000) {
+      this.lastStatsEmitAt = now;
+      this.callbacks.onPacketStats({
+        sentCount: this.sentCount,
+        receivedCount: this.receivedCount,
+      });
+    }
+  }
+
   private bumpSent() {
     this.sentCount++;
-    this.callbacks.onPacketStats?.({
-      sentCount: this.sentCount,
-      receivedCount: this.receivedCount,
-    });
+    this.emitPacketStatsThrottled();
   }
 
   private bumpReceived() {
     this.receivedCount++;
-    this.callbacks.onPacketStats?.({
-      sentCount: this.sentCount,
-      receivedCount: this.receivedCount,
-    });
+    this.emitPacketStatsThrottled();
   }
 
   // ---------------- HOST FLOW ----------------
@@ -279,6 +363,11 @@ export class LocalMultiplayerController {
       peer.on('connection', (conn) => {
         if (this.sessionNonce !== nonce || this.role !== 'host') {
           conn.close();
+          return;
+        }
+        const meta = (conn.metadata || {}) as { fast?: boolean; playerId?: string };
+        if (conn.label === 'lanplay-fast' || meta.fast) {
+          this.attachHostFastPeerConnection(conn, meta.playerId);
           return;
         }
         this.attachHostPeerConnection(conn);
@@ -400,6 +489,51 @@ export class LocalMultiplayerController {
     });
   }
 
+  private attachHostFastPeerConnection(conn: DataConnection, metaPlayerId?: string) {
+    let boundId = metaPlayerId || '';
+    const bindToPeer = (pid: string) => {
+      if (!pid) return;
+      boundId = pid;
+      const existing = this.peers.get(pid);
+      if (existing) {
+        existing.fastPeerConn = conn;
+      }
+    };
+
+    if (boundId) {
+      bindToPeer(boundId);
+    }
+
+    conn.on('open', () => {
+      if (boundId) bindToPeer(boundId);
+    });
+
+    conn.on('data', (raw) => {
+      const msg = parseIncomingPayload(raw);
+      if (!msg) return;
+      if (msg.type === 'GAME_INPUT') {
+        if (!boundId && msg.playerId) {
+          bindToPeer(msg.playerId);
+        } else if (boundId) {
+          const existing = this.peers.get(boundId);
+          if (existing && existing.fastPeerConn !== conn) {
+            existing.fastPeerConn = conn;
+          }
+        }
+        this.handleHostIncomingMessage(msg, 'webrtc');
+      }
+    });
+
+    conn.on('close', () => {
+      if (boundId) {
+        const existing = this.peers.get(boundId);
+        if (existing && existing.fastPeerConn === conn) {
+          existing.fastPeerConn = undefined;
+        }
+      }
+    });
+  }
+
   private closeBroadcastChannelsOnly() {
     if (this.discoveryTimer) {
       clearInterval(this.discoveryTimer);
@@ -488,7 +622,7 @@ export class LocalMultiplayerController {
       throw new Error('Invite slot expired or already paired.');
     }
 
-    const { channel, guestName } = await finalizeHostWithAnswer(invite, answerToken);
+    const { channel, fastChannel, guestName } = await finalizeHostWithAnswer(invite, answerToken);
     this.pendingInvites.delete(inviteId);
 
     return new Promise<PlayerInfo>((resolve, reject) => {
@@ -501,6 +635,14 @@ export class LocalMultiplayerController {
         }
       };
 
+      fastChannel.onmessage = (ev: MessageEvent<string>) => {
+        const msg = parseIncomingPayload(ev.data);
+        if (!msg) return;
+        if (msg.type === 'GAME_INPUT') {
+          this.handleHostIncomingMessage(msg, 'webrtc', channel, invite.pc);
+        }
+      };
+
       channel.onmessage = (ev: MessageEvent<string>) => {
         const msg = parseIncomingPayload(ev.data);
         if (!msg) return;
@@ -510,7 +652,9 @@ export class LocalMultiplayerController {
             msg.name || guestName,
             'webrtc',
             channel,
-            invite.pc
+            invite.pc,
+            undefined,
+            fastChannel
           );
           if (added) onJoinRegistered(added);
         } else {
@@ -550,7 +694,8 @@ export class LocalMultiplayerController {
     transport: 'webrtc' | 'broadcast',
     dc?: RTCDataChannel,
     pc?: RTCPeerConnection,
-    peerConn?: DataConnection
+    peerConn?: DataConnection,
+    fastDc?: RTCDataChannel
   ): PlayerInfo | null {
     if (!this.room) return null;
 
@@ -558,12 +703,15 @@ export class LocalMultiplayerController {
     const existing = this.room.players.find((p) => p.id === playerId);
     if (existing) {
       existing.connected = true;
+      const prevLink = this.peers.get(playerId);
       this.peers.set(playerId, {
         playerId,
         transport,
         dc,
+        fastDc: fastDc || prevLink?.fastDc,
         pc,
         peerConn,
+        fastPeerConn: prevLink?.fastPeerConn,
         lastPongAt: Date.now(),
       });
       this.sendToTarget(playerId, { type: 'JOIN_ACCEPT', slot: existing.slot, room: this.room });
@@ -604,12 +752,15 @@ export class LocalMultiplayerController {
     this.room.players.push(player);
     this.room.players.sort((a, b) => a.slot - b.slot);
 
+    const prevLink = this.peers.get(playerId);
     this.peers.set(playerId, {
       playerId,
       transport,
       dc,
+      fastDc: fastDc || prevLink?.fastDc,
       pc,
       peerConn,
+      fastPeerConn: prevLink?.fastPeerConn,
       lastPongAt: Date.now(),
     });
 
@@ -662,7 +813,9 @@ export class LocalMultiplayerController {
 
     const peer = this.peers.get(playerId);
     if (peer) {
+      peer.fastPeerConn?.close();
       peer.peerConn?.close();
+      peer.fastDc?.close();
       peer.dc?.close();
       peer.pc?.close();
       this.peers.delete(playerId);
@@ -707,10 +860,11 @@ export class LocalMultiplayerController {
 
   public broadcastGameState(tick: number, payload: unknown) {
     if (this.role !== 'host' || !this.room) return;
+    if (this.peers.size === 0) return;
     this.broadcastFromHost({
       type: 'GAME_STATE',
       tick,
-      payload,
+      payload: compactFloats(payload),
     });
   }
 
@@ -745,22 +899,44 @@ export class LocalMultiplayerController {
 
   private isChannelCongested(dc?: RTCDataChannel, isDroppable = false): boolean {
     if (!isDroppable || !dc) return false;
-    return dc.bufferedAmount > 32768;
+    return dc.bufferedAmount > 16384;
   }
 
   private broadcastFromHost(msg: P2PMessage) {
     let sentBroadcast = false;
     const isDroppable = msg.type === 'GAME_STATE' || msg.type === 'PING';
+    const preferFast = msg.type === 'GAME_STATE';
+    let serialized: string | null = null;
+    const getSerialized = () => {
+      if (serialized === null) serialized = JSON.stringify(msg);
+      return serialized;
+    };
+
     for (const peer of this.peers.values()) {
       try {
-        if (peer.peerConn && peer.peerConn.open) {
+        if (preferFast && peer.fastPeerConn && peer.fastPeerConn.open) {
+          const fastDc = (peer.fastPeerConn as unknown as { dataChannel?: RTCDataChannel })
+            .dataChannel;
+          if (this.isChannelCongested(fastDc, true)) continue;
+          peer.fastPeerConn.send(msg);
+          this.bumpSent();
+        } else if (peer.peerConn && peer.peerConn.open) {
           const dc = (peer.peerConn as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
           if (this.isChannelCongested(dc, isDroppable)) continue;
           peer.peerConn.send(msg);
           this.bumpSent();
+        } else if (
+          preferFast &&
+          peer.transport === 'webrtc' &&
+          peer.fastDc &&
+          peer.fastDc.readyState === 'open'
+        ) {
+          if (this.isChannelCongested(peer.fastDc, true)) continue;
+          peer.fastDc.send(getSerialized());
+          this.bumpSent();
         } else if (peer.transport === 'webrtc' && peer.dc && peer.dc.readyState === 'open') {
           if (this.isChannelCongested(peer.dc, isDroppable)) continue;
-          peer.dc.send(JSON.stringify(msg));
+          peer.dc.send(getSerialized());
           this.bumpSent();
         } else if (peer.transport === 'broadcast' && !sentBroadcast) {
           this.roomChannel?.postMessage(msg);
@@ -828,7 +1004,10 @@ export class LocalMultiplayerController {
         const player = this.room.players.find((p) => p.id === msg.senderId);
         if (player) {
           player.pingMs = rtt;
-          this.emitRoom();
+          // Suppress React lobby tree re-renders during active 3D gameplay
+          if (this.room.phase !== 'PLAYING') {
+            this.emitRoom();
+          }
         }
         break;
       }
@@ -1021,7 +1200,30 @@ export class LocalMultiplayerController {
             settled = true;
             clearTimers();
             this.room = { ...msg.room, wifiStatus: 'ready' };
+            this.lastGameStateTick = -1;
             this.emitRoom();
+            // Open companion unordered UDP-style channel for zero head-of-line blocking GAME_STATE/GAME_INPUT
+            try {
+              const fastConn = peer.connect(targetPeerId, {
+                reliable: false,
+                serialization: 'json',
+                label: 'lanplay-fast',
+                metadata: { fast: true, playerId: this.localId },
+              });
+              this.guestFastPeerConn = fastConn;
+              fastConn.on('data', (fastRaw) => {
+                if (this.sessionNonce !== nonce || this.role !== 'guest') return;
+                const fastMsg = parseIncomingPayload(fastRaw);
+                if (fastMsg) this.handleGuestIncomingMessage(fastMsg);
+              });
+              fastConn.on('close', () => {
+                if (this.guestFastPeerConn === fastConn) {
+                  this.guestFastPeerConn = null;
+                }
+              });
+            } catch {
+              // Fall back cleanly to primary channel if browser blocks second DataChannel
+            }
             resolve(this.room);
             return;
           }
@@ -1095,8 +1297,22 @@ export class LocalMultiplayerController {
     this.guestPc = session.pc;
 
     const waitForConnection = async (): Promise<RoomState> => {
+      session.onFastChannel((fdc) => {
+        this.guestFastDataChannel = fdc;
+        fdc.onmessage = (ev: MessageEvent<string>) => {
+          const msg = parseIncomingPayload(ev.data);
+          if (msg) this.handleGuestIncomingMessage(msg);
+        };
+        fdc.onclose = () => {
+          if (this.guestFastDataChannel === fdc) {
+            this.guestFastDataChannel = null;
+          }
+        };
+      });
+
       const dc = await session.waitForChannel();
       this.guestDataChannel = dc;
+      this.lastGameStateTick = -1;
 
       return new Promise<RoomState>((resolve, reject) => {
         let settled = false;
@@ -1184,6 +1400,8 @@ export class LocalMultiplayerController {
         break;
       }
       case 'GAME_START': {
+        this.lastGameStateTick = -1;
+        this.lastSentInputKey = '';
         if (this.room) {
           this.room.phase = 'PLAYING';
           this.room.gameId = msg.gameId;
@@ -1194,6 +1412,8 @@ export class LocalMultiplayerController {
         break;
       }
       case 'GAME_RETURN_LOBBY': {
+        this.lastGameStateTick = -1;
+        this.lastSentInputKey = '';
         if (this.room) {
           this.room.phase = 'LOBBY';
           this.emitRoom();
@@ -1202,6 +1422,15 @@ export class LocalMultiplayerController {
         break;
       }
       case 'GAME_STATE': {
+        // Drop stale out-of-order UDP-like snapshots while allowing fresh game resets
+        if (
+          this.lastGameStateTick >= 0 &&
+          msg.tick <= this.lastGameStateTick &&
+          this.lastGameStateTick - msg.tick < 120
+        ) {
+          return;
+        }
+        this.lastGameStateTick = msg.tick;
         this.callbacks.onGameState?.(msg.tick, msg.payload);
         break;
       }
@@ -1225,23 +1454,55 @@ export class LocalMultiplayerController {
       return;
     }
     if (this.role === 'guest') {
-      this.sendFromGuest({
-        type: 'GAME_INPUT',
-        playerId: this.localId,
-        seq: this.inputSeq,
-        payload,
-      });
+      const discrete = hasDiscreteInputEvent(payload);
+      if (!discrete) {
+        const now = Date.now();
+        let key = '';
+        try {
+          key = JSON.stringify(payload);
+        } catch {
+          key = '';
+        }
+        if (key && key === this.lastSentInputKey && now - this.lastSentInputAt < 180) {
+          return;
+        }
+        this.lastSentInputKey = key;
+        this.lastSentInputAt = now;
+      } else {
+        this.lastSentInputKey = '';
+      }
+      this.sendFromGuest(
+        {
+          type: 'GAME_INPUT',
+          playerId: this.localId,
+          seq: this.inputSeq,
+          payload,
+        },
+        !discrete
+      );
     }
   }
 
-  private sendFromGuest(msg: P2PMessage) {
+  private sendFromGuest(msg: P2PMessage, preferFast = false) {
     this.bumpSent();
-    const isDroppable = msg.type === 'GAME_INPUT' || msg.type === 'PONG';
+    const isDroppable = (msg.type === 'GAME_INPUT' && preferFast) || msg.type === 'PONG';
     try {
-      if (this.guestPeerConn && this.guestPeerConn.open) {
+      if (preferFast && this.guestFastPeerConn && this.guestFastPeerConn.open) {
+        const fastDc = (this.guestFastPeerConn as unknown as { dataChannel?: RTCDataChannel })
+          .dataChannel;
+        if (this.isChannelCongested(fastDc, true)) return;
+        this.guestFastPeerConn.send(msg);
+      } else if (this.guestPeerConn && this.guestPeerConn.open) {
         const dc = (this.guestPeerConn as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
         if (this.isChannelCongested(dc, isDroppable)) return;
         this.guestPeerConn.send(msg);
+      } else if (
+        preferFast &&
+        this.guestFastDataChannel &&
+        this.guestFastDataChannel.readyState === 'open'
+      ) {
+        if (this.isChannelCongested(this.guestFastDataChannel, true)) return;
+        this.guestFastDataChannel.send(JSON.stringify(msg));
       } else if (this.guestDataChannel && this.guestDataChannel.readyState === 'open') {
         if (this.isChannelCongested(this.guestDataChannel, isDroppable)) return;
         this.guestDataChannel.send(JSON.stringify(msg));
@@ -1278,8 +1539,10 @@ export class LocalMultiplayerController {
     const prevInvites = Array.from(this.pendingInvites.values());
     const prevHostPeer = this.hostPeer;
     const prevGuestPeerConn = this.guestPeerConn;
+    const prevGuestFastPeerConn = this.guestFastPeerConn;
     const prevGuestPeer = this.guestPeer;
     const prevGuestDataChannel = this.guestDataChannel;
+    const prevGuestFastDataChannel = this.guestFastDataChannel;
     const prevGuestPc = this.guestPc;
 
     this.roomChannel = null;
@@ -1288,10 +1551,14 @@ export class LocalMultiplayerController {
     this.pendingInvites.clear();
     this.hostPeer = null;
     this.guestPeerConn = null;
+    this.guestFastPeerConn = null;
     this.guestPeer = null;
     this.guestDataChannel = null;
+    this.guestFastDataChannel = null;
     this.guestPc = null;
     this.guestWebRtcSession = null;
+    this.lastGameStateTick = -1;
+    this.lastSentInputKey = '';
 
     this.role = 'none';
     this.room = null;
@@ -1302,7 +1569,9 @@ export class LocalMultiplayerController {
       prevDiscoveryChannel?.close();
       for (const peer of prevPeers) {
         try {
+          peer.fastPeerConn?.close();
           peer.peerConn?.close();
+          peer.fastDc?.close();
           peer.dc?.close();
           peer.pc?.close();
         } catch {
@@ -1311,6 +1580,7 @@ export class LocalMultiplayerController {
       }
       for (const inv of prevInvites) {
         try {
+          inv.fastChannel.close();
           inv.channel.close();
           inv.pc.close();
         } catch {
@@ -1325,6 +1595,7 @@ export class LocalMultiplayerController {
         }
       }
       try {
+        prevGuestFastPeerConn?.close();
         prevGuestPeerConn?.close();
       } catch {
         // Ignore
@@ -1337,6 +1608,7 @@ export class LocalMultiplayerController {
         }
       }
       try {
+        prevGuestFastDataChannel?.close();
         prevGuestDataChannel?.close();
         prevGuestPc?.close();
       } catch {

@@ -98,12 +98,14 @@ export function createInitialTurboWorld(roomPlayers: PlayerInfo[]): TurboWorldSn
   const racers: RacerState[] = roomPlayers.map((p, idx) => {
     const pos = computeGridSlot(idx);
     const palette = PLAYER_PALETTE[idx % PLAYER_PALETTE.length];
+    const isBot = p.kind === 'bot';
+    const preset = BOT_PRESETS[idx % BOT_PRESETS.length];
     return {
       id: p.id,
       slot: p.slot,
       name: p.name,
-      isBot: false,
-      ready: false,
+      isBot,
+      ready: isBot,
       x: pos.x,
       z: pos.z,
       rotY: pos.rotY,
@@ -118,40 +120,14 @@ export function createInitialTurboWorld(roomPlayers: PlayerInfo[]): TurboWorldSn
       progressScore: 0,
       finished: false,
       finishTime: null,
-      customization: {
-        ...DEFAULT_CAR_CUSTOMIZATION,
-        paintColor: palette.hex,
-      },
+      customization: isBot
+        ? { ...preset.custom, paintColor: p.color || preset.custom.paintColor }
+        : {
+            ...DEFAULT_CAR_CUSTOMIZATION,
+            paintColor: p.color || palette.hex,
+          },
     };
   });
-
-  while (racers.length < 6) {
-    const idx = racers.length;
-    const pos = computeGridSlot(idx);
-    const bot = BOT_PRESETS[idx % BOT_PRESETS.length];
-    racers.push({
-      id: `bot-turbo-${idx + 1}`,
-      slot: idx + 1,
-      name: bot.name,
-      isBot: true,
-      ready: true,
-      x: pos.x,
-      z: pos.z,
-      rotY: pos.rotY,
-      speed: 0,
-      steerAngle: 0,
-      boostFuel: 100,
-      boosting: false,
-      drifting: false,
-      lap: 1,
-      trackT: 0,
-      checkpoint: 0,
-      progressScore: 0,
-      finished: false,
-      finishTime: null,
-      customization: bot.custom,
-    });
-  }
 
   return {
     phase: 'GARAGE',
@@ -230,17 +206,54 @@ export function stepTurboWorld(
 
     if (r.isBot) {
       const proj = projectOntoTrack(r.x, r.z);
-      const lookT = (proj.t + 0.032) % 1;
+      const speedNorm = Math.min(1, Math.abs(r.speed) / 48);
+      const lookAhead = 0.022 + speedNorm * 0.024;
+      const lookT = (proj.t + lookAhead) % 1;
+      const farT = (proj.t + lookAhead * 2.1) % 1;
       const targetPt = TRACK_CURVE.getPointAt(lookT);
-      const laneOffset = ((r.slot % 3) - 1) * 2.5;
-      const dx = targetPt.x + proj.nx * laneOffset - r.x;
-      const dz = targetPt.z + proj.nz * laneOffset - r.z;
+      const tangNear = TRACK_CURVE.getTangentAt(lookT).normalize();
+      const tangFar = TRACK_CURVE.getTangentAt(farT).normalize();
+      const cornerSharpness = 1 - Math.max(-1, Math.min(1, tangNear.dot(tangFar)));
+
+      // Preferred racing lane + rival avoidance
+      let laneOffset = ((r.slot % 3) - 1) * 2.3;
+      for (const other of world.racers) {
+        if (other.id === r.id) continue;
+        const odx = other.x - r.x;
+        const odz = other.z - r.z;
+        const od2 = odx * odx + odz * odz;
+        if (od2 < 64) {
+          const fwdX = -Math.sin(r.rotY);
+          const fwdZ = -Math.cos(r.rotY);
+          const ahead = odx * fwdX + odz * fwdZ;
+          if (ahead > 0.5 && ahead < 7.5) {
+            const side = odx * proj.nx + odz * proj.nz;
+            laneOffset += side >= 0 ? -3.0 : 3.0;
+          }
+        }
+      }
+      laneOffset = Math.max(-TRACK_WIDTH * 0.34, Math.min(TRACK_WIDTH * 0.34, laneOffset));
+
+      const lookNx = -tangNear.z;
+      const lookNz = tangNear.x;
+      const dx = targetPt.x + lookNx * laneOffset - r.x;
+      const dz = targetPt.z + lookNz * laneOffset - r.z;
       const desiredRotY = Math.atan2(-dx, -dz);
       const diff = wrapAngle(desiredRotY - r.rotY);
 
-      gas = true;
-      steerInput = Math.max(-1, Math.min(1, diff * 2.2));
-      wantBoost = Math.abs(diff) < 0.16 && r.boostFuel > 45;
+      // Stuck recovery: gently realign toward track tangent if wedged against a barrier
+      if (Math.abs(r.speed) < 3.5 && Math.abs(diff) > 1.25) {
+        r.rotY = wrapAngle(r.rotY + Math.sign(diff) * Math.min(Math.abs(diff), dt * 3.8));
+        r.x += (proj.nearestX - r.x) * Math.min(1, dt * 2.5);
+        r.z += (proj.nearestZ - r.z) * Math.min(1, dt * 2.5);
+      }
+
+      // Note: r.rotY -= steerInput * ... so positive diff requires NEGATIVE steerInput!
+      steerInput = Math.max(-1, Math.min(1, -diff * 2.35));
+      const needsCornerBrake = (cornerSharpness > 0.14 || Math.abs(diff) > 0.55) && r.speed > 26;
+      gas = !needsCornerBrake;
+      brake = needsCornerBrake && r.speed > 34;
+      wantBoost = Math.abs(diff) < 0.14 && cornerSharpness < 0.05 && r.boostFuel > 45;
     } else {
       const inp = inputsMap.get(r.id);
       if (inp) {

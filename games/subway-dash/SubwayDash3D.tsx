@@ -78,6 +78,7 @@ export default function SubwayDash3D({
   const obstacles = useMemo(() => generateSubwayTrack(seed), [seed]);
   const worldRef = useRef<SubwayWorldSnapshot>(createInitialSubwayWorld(room.players, seed));
   const remoteTargetRef = useRef<SubwayWorldSnapshot>(createInitialSubwayWorld(room.players, seed));
+  const lastRemoteSnapAtRef = useRef(0);
   const pendingInputsRef = useRef<Map<string, SubwayInputAction>>(new Map());
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -91,9 +92,19 @@ export default function SubwayDash3D({
       if (action.jump) soundFx.playJump();
       if (action.roll) soundFx.playSlide();
       if (action.dash) soundFx.playDash();
+      // Instant guest visual prediction for lane swap / jump / roll so controls feel 0ms latency!
+      if (!isHost) {
+        const me = worldRef.current.runners.find((r) => r.id === localPlayerId);
+        if (me && !me.finished) {
+          if (action.left) me.laneX = Math.max(-LANE_SPACING, me.laneX - LANE_SPACING);
+          if (action.right) me.laneX = Math.min(LANE_SPACING, me.laneX + LANE_SPACING);
+          if (action.jump && me.y <= 0.15) me.y = 0.85;
+          if (action.roll) me.rollTimer = Math.max(me.rollTimer, 0.35);
+        }
+      }
       controller.sendGameInput(action);
     },
-    [controller]
+    [controller, isHost, localPlayerId]
   );
 
   // Release button focus on mount so Space/Arrows always control the game
@@ -150,6 +161,7 @@ export default function SubwayDash3D({
         const remote = payload as SubwayWorldSnapshot;
         if (remote && Array.isArray(remote.runners)) {
           remoteTargetRef.current = remote;
+          lastRemoteSnapAtRef.current = performance.now();
           if (remote.phase === 'FINISHED' && worldRef.current.phase !== 'FINISHED') {
             soundFx.playFinish();
           }
@@ -187,7 +199,10 @@ export default function SubwayDash3D({
       }
 
       tick++;
-      controller.broadcastGameState(tick, next);
+      // Broadcast at 15Hz (every 2nd tick) or immediately on discrete events to keep guest WiFi butter-smooth
+      if (tick % 2 === 0 || events.length > 0 || next.phase !== 'RACING') {
+        controller.broadcastGameState(tick, next);
+      }
     }, 33);
 
     return () => window.clearInterval(timer);
@@ -457,22 +472,31 @@ export default function SubwayDash3D({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
       lastFrame = now;
 
-      // Guest smooth interpolation
+      // 60fps Guest Velocity Dead-Reckoning & Smooth Interpolation
       if (!isHost) {
         const target = remoteTargetRef.current;
         const cur = worldRef.current;
-        const lerp = Math.min(1, dt * 16);
+        const snapAge = lastRemoteSnapAtRef.current > 0
+          ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
+          : 0;
+        const lerp = 1 - Math.exp(-16 * dt);
         const blended = target.runners.map((tr) => {
           const cr = cur.runners.find((x) => x.id === tr.id);
           if (!cr) return tr;
+          const predZ = target.phase === 'RACING' && !tr.finished ? tr.z + tr.speed * snapAge : tr.z;
+          const predY = Math.max(0, tr.y + tr.vy * snapAge);
           return {
             ...tr,
             laneX: cr.laneX + (tr.laneX - cr.laneX) * lerp,
-            z: cr.z + (tr.z - cr.z) * lerp,
-            y: cr.y + (tr.y - cr.y) * lerp,
+            z: cr.z + (predZ - cr.z) * lerp,
+            y: cr.y + (predY - cr.y) * lerp,
           };
         });
-        worldRef.current = { ...target, runners: blended };
+        worldRef.current = {
+          ...target,
+          elapsedMs: target.elapsedMs + snapAge * 1000,
+          runners: blended,
+        };
       }
 
       const world = worldRef.current;

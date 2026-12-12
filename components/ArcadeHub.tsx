@@ -25,7 +25,11 @@ import VaultBluffGame from '@/games/vault-bluff/VaultBluffGame';
 import { useLocalRoomDiscovery, useMultiplayerRoom } from '@/lib/p2p/useMultiplayerRoom';
 import HostLobbyPanel from './HostLobbyPanel';
 import MultiplayerTestPanel from './MultiplayerTestPanel';
+import { PWAInstallButton } from './PWAControls';
 import { QrCodeDisplay, QrScannerModal } from './QrPairWidgets';
+
+const STORAGE_PLAYER_NAME = 'lanplay_player_name';
+const STORAGE_LAST_ROOM_CODE = 'lanplay_last_room_code';
 
 interface ArcadeHubProps {
   initialRoomCode?: string;
@@ -45,7 +49,9 @@ export default function ArcadeHub({
     clearError,
     setGameHandlers,
   } = useMultiplayerRoom();
-  const discoveredRooms = useLocalRoomDiscovery();
+  // Room-first flow: 'home' (Create/Join Room) -> 'lobby' (Host picks game, Guests tap Ready) -> 'playing'
+  const [activeView, setActiveView] = useState<'home' | 'lobby' | 'playing'>('home');
+  const discoveredRooms = useLocalRoomDiscovery(!room && activeView === 'home');
 
   const [playerName, setPlayerName] = useState(() =>
     initialRoomCode ? 'Player 2' : 'Player 1'
@@ -65,8 +71,42 @@ export default function ArcadeHub({
   const [activeSeed, setActiveSeed] = useState<number>(1024);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
 
-  // Room-first flow: 'home' (Create/Join Room) -> 'lobby' (Host picks game, Guests tap Ready) -> 'playing'
-  const [activeView, setActiveView] = useState<'home' | 'lobby' | 'playing'>('home');
+  // Restore saved Player Name & last Room Code across page reloads!
+  useEffect(() => {
+    try {
+      const savedName = window.localStorage.getItem(STORAGE_PLAYER_NAME);
+      if (savedName && savedName.trim()) {
+        setPlayerName(savedName);
+      }
+      if (!initialRoomCode) {
+        const savedCode = window.localStorage.getItem(STORAGE_LAST_ROOM_CODE);
+        if (savedCode && savedCode.trim()) {
+          setCodeInput(savedCode.toUpperCase());
+        }
+      }
+    } catch {
+      // Ignore storage access errors in private browsing
+    }
+  }, [initialRoomCode]);
+
+  const handlePlayerNameChange = (nextName: string) => {
+    setPlayerName(nextName);
+    try {
+      window.localStorage.setItem(STORAGE_PLAYER_NAME, nextName);
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleCodeInputChange = (nextCode: string) => {
+    const clean = nextCode.toUpperCase();
+    setCodeInput(clean);
+    try {
+      window.localStorage.setItem(STORAGE_LAST_ROOM_CODE, clean);
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   useEffect(() => {
     setGameHandlers({
@@ -84,6 +124,11 @@ export default function ArcadeHub({
     clearError();
     setJoinError(null);
     setShowDiagnostics(false);
+    try {
+      if (playerName.trim()) window.localStorage.setItem(STORAGE_PLAYER_NAME, playerName);
+    } catch {
+      // Ignore
+    }
     const startGameId = preferredGameId || (initialGameId ? getGameById(initialGameId).id : 'open-world');
     controller.createHostRoom(playerName || 'Host', startGameId);
     setActiveView('lobby');
@@ -95,6 +140,13 @@ export default function ArcadeHub({
       setJoinError('Enter the 4-digit Room Code shown on the Host device.');
       return;
     }
+    try {
+      window.localStorage.setItem(STORAGE_LAST_ROOM_CODE, clean);
+      if (playerName.trim()) window.localStorage.setItem(STORAGE_PLAYER_NAME, playerName);
+    } catch {
+      // Ignore
+    }
+    setCodeInput(clean);
     clearError();
     setJoinError(null);
     setJoinBusy(true);
@@ -193,7 +245,8 @@ export default function ArcadeHub({
               </button>
             </nav>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 shrink-0">
+              <PWAInstallButton />
               <button
                 type="button"
                 onClick={() => {
@@ -356,7 +409,7 @@ export default function ArcadeHub({
                     type="text"
                     maxLength={18}
                     value={playerName}
-                    onChange={(e) => setPlayerName(e.target.value)}
+                    onChange={(e) => handlePlayerNameChange(e.target.value)}
                     placeholder="Enter your name"
                     className="w-full rounded-xl border border-white/15 bg-[#131C31] px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   />
@@ -424,7 +477,7 @@ export default function ArcadeHub({
                           inputMode="numeric"
                           maxLength={6}
                           value={codeInput}
-                          onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+                          onChange={(e) => handleCodeInputChange(e.target.value)}
                           placeholder="4-digit code (e.g. 4821)"
                           aria-label="Room Code"
                           className="w-full rounded-xl border border-white/15 bg-[#0B1120] px-4 py-3 font-mono text-base tracking-widest text-white placeholder:font-sans placeholder:text-sm placeholder:tracking-normal placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-400"

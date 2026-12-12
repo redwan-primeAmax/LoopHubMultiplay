@@ -1,6 +1,7 @@
 import { PlayerTransportKind } from '@/lib/p2p/types';
 
 export const WORLD_HALF_SIZE = 220; // Expanded city + airport + Jurassic Dino Park + stunt park + railway
+export const WORLD_BORDER = WORLD_HALF_SIZE - 4; // Visible solid perimeter border wall
 
 export type VehicleCategory =
   | 'superbike'
@@ -38,6 +39,7 @@ export interface VehicleSpec {
   turnRate: number;
   canWheelie?: boolean;
   canFly?: boolean;
+  canDropMissiles?: boolean;
   fx?: VehicleSpecialFx;
 }
 
@@ -122,6 +124,8 @@ export interface WorldCreature {
   wanderAngle: number;
   state: 'idle' | 'walk' | 'run' | 'attack';
   variant: number;
+  aggroTargetId?: string | null;
+  aggroTimer?: number;
 }
 
 export interface PoliceUnit {
@@ -131,12 +135,14 @@ export interface PoliceUnit {
   rotY: number;
   speed: number;
   targetPlayerId: string | null;
+  hitCooldown?: number;
 }
 
 export interface WorldProjectile {
   id: number;
   ownerId: string;
-  kind: 'bullet' | 'rpg';
+  kind: 'bullet' | 'rpg' | 'missile';
+  damage?: number;
   x: number;
   y: number;
   z: number;
@@ -152,6 +158,12 @@ export interface WorldExplosion {
   y: number;
   z: number;
   age: number; // 0..0.7s
+}
+
+export interface HitEvent {
+  id: number;
+  shooterId: string;
+  targetType: 'player' | 'creature' | 'building';
 }
 
 export interface OpenWorldVehicle {
@@ -173,6 +185,7 @@ export interface OpenWorldVehicle {
   turnRate: number;
   canWheelie: boolean;
   canFly: boolean;
+  canDropMissiles?: boolean;
   fx: VehicleSpecialFx;
   color: string;
   accentColor: string;
@@ -204,6 +217,7 @@ export interface OpenWorldPlayer {
   infinityHealth: boolean;
   wastedTimer?: number;
   wantedStars: number; // 0..5
+  wantedEscapeTimer?: number;
   weapon: WeaponId;
   outfitId: OutfitId;
   fireCooldown: number;
@@ -245,6 +259,8 @@ export interface OpenWorldSnapshot {
   policeUnits: PoliceUnit[];
   projectiles: WorldProjectile[];
   explosions: WorldExplosion[];
+  destroyedBuildingIds?: number[];
+  hitEvents?: HitEvent[];
   train: TrainState;
   lastToast: CheatToast | null;
 }
