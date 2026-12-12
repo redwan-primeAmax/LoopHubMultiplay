@@ -55,6 +55,19 @@ export interface OpenWorldCommand {
   seq: number;
 }
 
+export interface OpenWorldClientPose {
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  rotY: number;
+  speed: number;
+  pitch?: number;
+  roll?: number;
+  steerAngle?: number;
+  vehicleId: string | null;
+}
+
 export interface OpenWorldInput {
   forward: number; // -1..+1 (throttle/brake in vehicle, camera-forward on foot)
   turn: number; // -1 (left) .. +1 (right) (steer in vehicle, camera-strafe on foot)
@@ -68,6 +81,7 @@ export interface OpenWorldInput {
   fire?: boolean; // Punch / Shoot Pistol / AK-47 / RPG / Tank Cannon
   toggleVehicle?: boolean;
   command?: OpenWorldCommand;
+  clientPose?: OpenWorldClientPose;
 }
 
 export interface CityBuilding {
@@ -247,6 +261,7 @@ export interface CheatToast {
 }
 
 export interface OpenWorldSnapshot {
+  __full?: true;
   elapsedMs: number;
   seed: number;
   modifiers: WorldModifiers;
@@ -262,5 +277,52 @@ export interface OpenWorldSnapshot {
   destroyedBuildingIds?: number[];
   hitEvents?: HitEvent[];
   train: TrainState;
+  lastToast: CheatToast | null;
+}
+
+export interface OpenWorldFastDelta {
+  __full: false;
+  elapsedMs: number;
+  players: Array<{
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    vy: number;
+    rotY: number;
+    speed: number;
+    vehicleId: string | null;
+    seatIndex?: number;
+    hasJetpack: boolean;
+    jetpackActive: boolean;
+    health: number;
+    infinityHealth: boolean;
+    wastedTimer?: number;
+    wantedStars: number;
+    weapon: WeaponId;
+    outfitId: OutfitId;
+    stars: number;
+    stuntScore: number;
+  }>;
+  vehicles: Array<{
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    vy: number;
+    rotY: number;
+    pitch: number;
+    roll: number;
+    speed: number;
+    steerAngle?: number;
+    driverId: string | null;
+    passengerIds: string[];
+    color: string;
+  }>;
+  policeUnits: PoliceUnit[];
+  projectiles: WorldProjectile[];
+  explosions: WorldExplosion[];
+  hitEvents?: HitEvent[];
+  trainProgress: number;
   lastToast: CheatToast | null;
 }

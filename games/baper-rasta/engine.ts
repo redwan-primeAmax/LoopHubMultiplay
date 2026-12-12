@@ -2,6 +2,7 @@ import { PlayerInfo } from '@/lib/p2p/types';
 import {
   BAPER_VEHICLES,
   BAPER_VEHICLE_ORDER,
+  BaperFastDelta,
   BaperInput,
   BaperPlayer,
   BaperSnapshot,
@@ -645,57 +646,81 @@ export function stepBaperWorld(
       const boostMul = inp.boost && hasBattery ? 1.32 : 1.0;
       const maxSpd = hasBattery ? spec.maxSpeed * boostMul : 6.0;
 
-      if (inp.forward > 0.05) {
-        next.brakeHoldSec = 0;
-        if (next.speed < -0.5) {
-          next.speed = Math.min(0, next.speed + spec.accel * 2.1 * clampedDt);
-        } else {
-          next.speed += spec.accel * boostMul * inp.forward * clampedDt;
-        }
-      } else if (inp.forward < -0.05) {
-        if (next.speed > 1.0) {
-          next.speed = Math.max(0, next.speed - spec.accel * 2.1 * clampedDt);
-          next.brakeHoldSec = 0;
-        } else if (next.brakeHoldSec < 0.2) {
-          next.speed = 0;
-          next.brakeHoldSec += clampedDt;
-        } else {
-          next.speed += spec.accel * 0.7 * inp.forward * clampedDt;
+      const cp = inp.clientPose;
+      const canAdoptGuestPose =
+        next.kind !== 'host' &&
+        next.kind !== 'bot' &&
+        Boolean(cp) &&
+        Number.isFinite(cp!.x) &&
+        Number.isFinite(cp!.z) &&
+        Number.isFinite(cp!.speed) &&
+        Math.abs(wrappedDeltaZ(cp!.z, next.z)) < 36;
+
+      if (canAdoptGuestPose && cp) {
+        const moveDz = Math.max(0, -wrappedDeltaZ(cp.z, next.z));
+        next.x = Math.max(-ROAD_HALF_WIDTH, Math.min(ROAD_HALF_WIDTH, cp.x));
+        next.z = wrapZ(cp.z);
+        next.rotY = Math.max(-0.4, Math.min(0.4, cp.rotY || 0));
+        next.speed = Math.max(-12, Math.min(maxSpd * 1.08, cp.speed));
+        if (moveDz > 0 && moveDz < 28) next.distanceDriven += moveDz;
+        if (!next.isCharging && Math.abs(next.speed) > 1.5) {
+          const drain =
+            spec.drainRate * (inp.boost ? 1.85 : 1.0) * (Math.abs(next.speed) / spec.maxSpeed);
+          next.battery = Math.max(0, next.battery - drain * clampedDt);
         }
       } else {
-        next.brakeHoldSec = 0;
-        next.speed *= Math.max(0, 1 - 2.1 * clampedDt);
-        if (Math.abs(next.speed) < 0.2) next.speed = 0;
-      }
-
-      if (next.isCharging) next.speed = Math.min(next.speed, 11);
-      next.speed = Math.max(-10, Math.min(maxSpd, next.speed));
-
-      if (!next.isCharging && Math.abs(next.speed) > 1.5) {
-        const drain = spec.drainRate * (inp.boost ? 1.85 : 1.0) * (Math.abs(next.speed) / spec.maxSpeed);
-        next.battery = Math.max(0, next.battery - drain * clampedDt);
-      }
-
-      const steerAuth = Math.min(1, 0.36 + Math.abs(next.speed) / 14);
-      const lateralMove = inp.turn * spec.turnSpeed * 5.9 * steerAuth * rainGrip * clampedDt;
-      const prevX = next.x;
-      let targetX = next.x + lateralMove;
-
-      if (!isDividerBreak(next.z)) {
-        const halfVeh = spec.width * 0.5;
-        if (prevX >= DIVIDER_HALF_WIDTH && targetX < DIVIDER_HALF_WIDTH + halfVeh) {
-          targetX = DIVIDER_HALF_WIDTH + halfVeh;
-        } else if (prevX <= -DIVIDER_HALF_WIDTH && targetX > -DIVIDER_HALF_WIDTH - halfVeh) {
-          targetX = -DIVIDER_HALF_WIDTH - halfVeh;
+        if (inp.forward > 0.05) {
+          next.brakeHoldSec = 0;
+          if (next.speed < -0.5) {
+            next.speed = Math.min(0, next.speed + spec.accel * 2.1 * clampedDt);
+          } else {
+            next.speed += spec.accel * boostMul * inp.forward * clampedDt;
+          }
+        } else if (inp.forward < -0.05) {
+          if (next.speed > 1.0) {
+            next.speed = Math.max(0, next.speed - spec.accel * 2.1 * clampedDt);
+            next.brakeHoldSec = 0;
+          } else if (next.brakeHoldSec < 0.2) {
+            next.speed = 0;
+            next.brakeHoldSec += clampedDt;
+          } else {
+            next.speed += spec.accel * 0.7 * inp.forward * clampedDt;
+          }
+        } else {
+          next.brakeHoldSec = 0;
+          next.speed *= Math.max(0, 1 - 2.1 * clampedDt);
+          if (Math.abs(next.speed) < 0.2) next.speed = 0;
         }
+
+        if (next.isCharging) next.speed = Math.min(next.speed, 11);
+        next.speed = Math.max(-10, Math.min(maxSpd, next.speed));
+
+        if (!next.isCharging && Math.abs(next.speed) > 1.5) {
+          const drain = spec.drainRate * (inp.boost ? 1.85 : 1.0) * (Math.abs(next.speed) / spec.maxSpeed);
+          next.battery = Math.max(0, next.battery - drain * clampedDt);
+        }
+
+        const steerAuth = Math.min(1, 0.36 + Math.abs(next.speed) / 14);
+        const lateralMove = inp.turn * spec.turnSpeed * 5.9 * steerAuth * rainGrip * clampedDt;
+        const prevX = next.x;
+        let targetX = next.x + lateralMove;
+
+        if (!isDividerBreak(next.z)) {
+          const halfVeh = spec.width * 0.5;
+          if (prevX >= DIVIDER_HALF_WIDTH && targetX < DIVIDER_HALF_WIDTH + halfVeh) {
+            targetX = DIVIDER_HALF_WIDTH + halfVeh;
+          } else if (prevX <= -DIVIDER_HALF_WIDTH && targetX > -DIVIDER_HALF_WIDTH - halfVeh) {
+            targetX = -DIVIDER_HALF_WIDTH - halfVeh;
+          }
+        }
+
+        next.x = Math.max(-ROAD_HALF_WIDTH, Math.min(ROAD_HALF_WIDTH, targetX));
+        next.rotY = -inp.turn * 0.22 * steerAuth;
+
+        const moveDz = next.speed * clampedDt;
+        next.z = wrapZ(next.z - moveDz);
+        if (moveDz > 0) next.distanceDriven += moveDz;
       }
-
-      next.x = Math.max(-ROAD_HALF_WIDTH, Math.min(ROAD_HALF_WIDTH, targetX));
-      next.rotY = -inp.turn * 0.22 * steerAuth;
-
-      const moveDz = next.speed * clampedDt;
-      next.z = wrapZ(next.z - moveDz);
-      if (moveDz > 0) next.distanceDriven += moveDz;
     }
 
     // Wrong Side 2x + Combo Chain Multiplier (1x..5x)!
@@ -863,5 +888,111 @@ export function stepBaperWorld(
       feed,
     },
     localEvents,
+  };
+}
+
+/**
+ * Zero-Lag Local Guest Driving for Baper Rasta 3D (runs at 60fps directly on Guest's device!)
+ */
+export function stepLocalBaperPlayer(
+  world: BaperSnapshot,
+  localPlayerId: string,
+  inp: BaperInput,
+  dt: number
+): void {
+  if (world.phase !== 'RACING') return;
+  const p = world.players.find((pl) => pl.id === localPlayerId);
+  if (!p || p.stunTimer > 0 || p.sergeantStop) return;
+
+  const clampedDt = Math.min(dt, 0.05);
+  const spec = BAPER_VEHICLES[p.vehicleType];
+  const hasBattery = p.battery > 0.5;
+  const rainGrip = world.weather === 'rain' ? 0.88 : 1.0;
+  const boostMul = inp.boost && hasBattery ? 1.32 : 1.0;
+  const maxSpd = hasBattery ? spec.maxSpeed * boostMul : 6.0;
+
+  if (inp.forward > 0.05) {
+    p.brakeHoldSec = 0;
+    if (p.speed < -0.5) {
+      p.speed = Math.min(0, p.speed + spec.accel * 2.1 * clampedDt);
+    } else {
+      p.speed += spec.accel * boostMul * inp.forward * clampedDt;
+    }
+  } else if (inp.forward < -0.05) {
+    if (p.speed > 1.0) {
+      p.speed = Math.max(0, p.speed - spec.accel * 2.1 * clampedDt);
+      p.brakeHoldSec = 0;
+    } else if (p.brakeHoldSec < 0.2) {
+      p.speed = 0;
+      p.brakeHoldSec += clampedDt;
+    } else {
+      p.speed += spec.accel * 0.7 * inp.forward * clampedDt;
+    }
+  } else {
+    p.brakeHoldSec = 0;
+    p.speed *= Math.max(0, 1 - 2.1 * clampedDt);
+    if (Math.abs(p.speed) < 0.2) p.speed = 0;
+  }
+
+  if (p.isCharging) p.speed = Math.min(p.speed, 11);
+  p.speed = Math.max(-10, Math.min(maxSpd, p.speed));
+
+  const steerAuth = Math.min(1, 0.36 + Math.abs(p.speed) / 14);
+  const lateralMove = inp.turn * spec.turnSpeed * 5.9 * steerAuth * rainGrip * clampedDt;
+  const prevX = p.x;
+  let targetX = p.x + lateralMove;
+
+  if (!isDividerBreak(p.z)) {
+    const halfVeh = spec.width * 0.5;
+    if (prevX >= DIVIDER_HALF_WIDTH && targetX < DIVIDER_HALF_WIDTH + halfVeh) {
+      targetX = DIVIDER_HALF_WIDTH + halfVeh;
+    } else if (prevX <= -DIVIDER_HALF_WIDTH && targetX > -DIVIDER_HALF_WIDTH - halfVeh) {
+      targetX = -DIVIDER_HALF_WIDTH - halfVeh;
+    }
+  }
+
+  p.x = Math.max(-ROAD_HALF_WIDTH, Math.min(ROAD_HALF_WIDTH, targetX));
+  p.rotY = -inp.turn * 0.22 * steerAuth;
+  p.z = wrapZ(p.z - p.speed * clampedDt);
+}
+
+/**
+ * Compresses 14 KB BaperSnapshot down to ~1 KB single-MTU fast delta!
+ */
+export function buildBaperFastDelta(world: BaperSnapshot): BaperFastDelta {
+  return {
+    __full: false,
+    phase: world.phase,
+    timeLeft: world.timeLeft,
+    elapsed: world.elapsed,
+    weather: world.weather,
+    signalRed: world.signalRed,
+    metroTrainZ: world.metroTrainZ,
+    players: world.players,
+    trafficZ: world.traffic.map((t) => t.z),
+    smashedPropIds: world.props.filter((pr) => pr.smashed).map((pr) => pr.id),
+    feed: world.feed,
+  };
+}
+
+export function mergeBaperFastDelta(prev: BaperSnapshot, delta: BaperFastDelta): BaperSnapshot {
+  const smashedSet = new Set(delta.smashedPropIds);
+  return {
+    ...prev,
+    phase: delta.phase,
+    timeLeft: delta.timeLeft,
+    elapsed: delta.elapsed,
+    weather: delta.weather,
+    signalRed: delta.signalRed,
+    metroTrainZ: delta.metroTrainZ,
+    players: delta.players,
+    traffic: prev.traffic.map((t, i) =>
+      i < delta.trafficZ.length ? { ...t, z: delta.trafficZ[i] } : t
+    ),
+    props: prev.props.map((pr) => ({
+      ...pr,
+      smashed: smashedSet.has(pr.id),
+    })),
+    feed: delta.feed,
   };
 }

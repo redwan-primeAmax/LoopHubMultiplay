@@ -10,13 +10,18 @@ export interface JoystickVector {
 interface VirtualJoystickProps {
   onChange: (vec: JoystickVector) => void;
   label?: string;
+  showLabel?: boolean;
 }
 
 /**
  * Multi-touch safe 360° virtual thumbstick using Pointer Capture + touch-none.
  * Never scrolls the page or gets stuck on unmount, blur, pointercancel, or leave.
  */
-export function VirtualJoystick({ onChange, label = 'Move' }: VirtualJoystickProps) {
+export function VirtualJoystick({
+  onChange,
+  label = 'Move',
+  showLabel = false,
+}: VirtualJoystickProps) {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const activePointerId = useRef<number | null>(null);
   const onChangeRef = useRef(onChange);
@@ -127,7 +132,9 @@ export function VirtualJoystick({ onChange, label = 'Move' }: VirtualJoystickPro
           }`}
         />
       </div>
-      <span className="text-[10px] font-medium text-slate-300">{label}</span>
+      {showLabel && label && (
+        <span className="text-[10px] font-medium text-slate-300">{label}</span>
+      )}
     </div>
   );
 }
@@ -136,6 +143,8 @@ interface GameActionButtonProps {
   label: string;
   sublabel?: string;
   icon?: React.ReactNode;
+  iconOnly?: boolean;
+  badge?: string;
   variant?: 'default' | 'primary' | 'success';
   disabled?: boolean;
   onPress?: () => void;
@@ -151,6 +160,8 @@ export function GameActionButton({
   label,
   sublabel,
   icon,
+  iconOnly = false,
+  badge,
   variant = 'default',
   disabled = false,
   onPress,
@@ -186,6 +197,8 @@ export function GameActionButton({
       type="button"
       tabIndex={-1}
       disabled={disabled}
+      aria-label={label}
+      title={label}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         if (disabled) return;
@@ -207,16 +220,29 @@ export function GameActionButton({
       }}
       onPointerCancel={() => release()}
       onLostPointerCapture={() => release()}
-      className={`touch-none select-none inline-flex flex-col items-center justify-center rounded-xl border px-3 py-2 font-semibold transition-transform disabled:opacity-45 ${styles} ${className}`}
+      className={`relative touch-none select-none inline-flex flex-col items-center justify-center rounded-xl border px-3 py-2 font-semibold transition-transform disabled:opacity-45 ${styles} ${className}`}
     >
-      <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
-        {icon}
-        {label}
-      </span>
-      {sublabel && (
-        <span className="text-[10px] opacity-75 font-mono whitespace-nowrap">
-          {sublabel}
-        </span>
+      {iconOnly ? (
+        <>
+          <span className="inline-flex items-center justify-center">{icon}</span>
+          {badge && (
+            <span className="mt-0.5 font-mono text-[10px] font-bold leading-none opacity-90 tabular-nums">
+              {badge}
+            </span>
+          )}
+        </>
+      ) : (
+        <>
+          <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
+            {icon}
+            {label}
+          </span>
+          {sublabel && (
+            <span className="text-[10px] opacity-75 font-mono whitespace-nowrap">
+              {sublabel}
+            </span>
+          )}
+        </>
       )}
     </button>
   );

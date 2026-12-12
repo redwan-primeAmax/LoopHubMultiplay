@@ -6,12 +6,23 @@ export const TRAIN_ROOF_Y = 3.15;
 
 export type TrackLane = -1 | 0 | 1;
 
+export interface SubwayClientPose {
+  lane: TrackLane;
+  laneX: number;
+  z: number;
+  y: number;
+  vy: number;
+  speed: number;
+  rollTimer: number;
+}
+
 export interface SubwayInputAction {
   left?: boolean;
   right?: boolean;
   jump?: boolean;
   roll?: boolean;
   dash?: boolean;
+  clientPose?: SubwayClientPose;
 }
 
 export type SubwayObstacleKind =

@@ -225,6 +225,13 @@ export interface RoadProp {
   respawnTimer: number;
 }
 
+export interface BaperClientPose {
+  x: number;
+  z: number;
+  rotY: number;
+  speed: number;
+}
+
 export interface BaperInput {
   forward: number; // -1..1
   turn: number; // -1..1
@@ -237,6 +244,7 @@ export interface BaperInput {
   weatherSeq?: number;
   haggleChoice?: { action: 'accept' | 'haggle' | 'decline'; seq: number };
   bribeChoice?: { choice: 'pay' | 'flee'; seq: number };
+  clientPose?: BaperClientPose;
 }
 
 export interface ChaosFeedItem {
@@ -246,6 +254,7 @@ export interface ChaosFeedItem {
 }
 
 export interface BaperSnapshot {
+  __full?: true;
   phase: 'RACING' | 'FINISHED';
   timeLeft: number;
   elapsed: number;
@@ -255,5 +264,19 @@ export interface BaperSnapshot {
   players: BaperPlayer[];
   traffic: TrafficVehicle[];
   props: RoadProp[];
+  feed: ChaosFeedItem[];
+}
+
+export interface BaperFastDelta {
+  __full: false;
+  phase: 'RACING' | 'FINISHED';
+  timeLeft: number;
+  elapsed: number;
+  weather: DhakaWeatherMode;
+  signalRed: boolean;
+  metroTrainZ: number;
+  players: BaperPlayer[];
+  trafficZ: number[];
+  smashedPropIds: string[];
   feed: ChaosFeedItem[];
 }

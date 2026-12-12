@@ -1,6 +1,7 @@
 import type Peer from 'peerjs';
 import type { DataConnection } from 'peerjs';
 import {
+  ChatMessage,
   DiscoveredLocalRoom,
   MAX_PLAYERS,
   P2PMessage,
@@ -117,6 +118,10 @@ const DISCRETE_INPUT_KEYS = new Set([
   'fire',
   'shoot',
   'enterExit',
+  'toggleVehicle',
+  'command',
+  'bribeChoice',
+  'haggleChoice',
   'interact',
   'jump',
   'roll',
@@ -127,7 +132,6 @@ const DISCRETE_INPUT_KEYS = new Set([
   'pass',
   'bank',
   'steal',
-  'turn',
   'ready',
   'respawn',
   'vehicleAction',
@@ -143,7 +147,7 @@ function hasDiscreteInputEvent(payload: unknown): boolean {
     if (!Object.prototype.hasOwnProperty.call(rec, key)) continue;
     if (DISCRETE_INPUT_KEYS.has(key)) {
       const v = rec[key];
-      if (v !== undefined && v !== false && v !== null && v !== '') {
+      if (v !== undefined && v !== false && v !== null && v !== '' && v !== 0) {
         return true;
       }
     }
@@ -165,6 +169,7 @@ export class LocalMultiplayerController {
   // Host-side transports (PeerJS WiFi room code + manual WebRTC QR + BroadcastChannel)
   private hostPeer: Peer | null = null;
   private peers = new Map<string, ConnectedPeerLink>();
+  private pendingFastConns = new Map<string, DataConnection>();
   private pendingInvites = new Map<string, PendingHostInvite>();
   private sessionNonce = 0;
 
@@ -184,6 +189,9 @@ export class LocalMultiplayerController {
   private lastGameStateTick = -1;
   private lastSentInputKey = '';
   private lastSentInputAt = 0;
+  private chatHistory: ChatMessage[] = [];
+  private seenChatIds = new Set<string>();
+  private chatListeners = new Set<(msg: ChatMessage, history: ChatMessage[]) => void>();
   private cleanupUnload: (() => void) | null = null;
 
   constructor(callbacks: ControllerCallbacks = {}) {
@@ -497,6 +505,9 @@ export class LocalMultiplayerController {
       const existing = this.peers.get(pid);
       if (existing) {
         existing.fastPeerConn = conn;
+        this.pendingFastConns.delete(pid);
+      } else {
+        this.pendingFastConns.set(pid, conn);
       }
     };
 
@@ -511,6 +522,10 @@ export class LocalMultiplayerController {
     conn.on('data', (raw) => {
       const msg = parseIncomingPayload(raw);
       if (!msg) return;
+      if (msg.type === 'FAST_HELLO') {
+        bindToPeer(msg.playerId);
+        return;
+      }
       if (msg.type === 'GAME_INPUT') {
         if (!boundId && msg.playerId) {
           bindToPeer(msg.playerId);
@@ -526,6 +541,9 @@ export class LocalMultiplayerController {
 
     conn.on('close', () => {
       if (boundId) {
+        if (this.pendingFastConns.get(boundId) === conn) {
+          this.pendingFastConns.delete(boundId);
+        }
         const existing = this.peers.get(boundId);
         if (existing && existing.fastPeerConn === conn) {
           existing.fastPeerConn = undefined;
@@ -704,6 +722,8 @@ export class LocalMultiplayerController {
     if (existing) {
       existing.connected = true;
       const prevLink = this.peers.get(playerId);
+      const pendingFast = this.pendingFastConns.get(playerId);
+      if (pendingFast) this.pendingFastConns.delete(playerId);
       this.peers.set(playerId, {
         playerId,
         transport,
@@ -711,7 +731,7 @@ export class LocalMultiplayerController {
         fastDc: fastDc || prevLink?.fastDc,
         pc,
         peerConn,
-        fastPeerConn: prevLink?.fastPeerConn,
+        fastPeerConn: pendingFast || prevLink?.fastPeerConn,
         lastPongAt: Date.now(),
       });
       this.sendToTarget(playerId, { type: 'JOIN_ACCEPT', slot: existing.slot, room: this.room });
@@ -753,6 +773,8 @@ export class LocalMultiplayerController {
     this.room.players.sort((a, b) => a.slot - b.slot);
 
     const prevLink = this.peers.get(playerId);
+    const pendingFast = this.pendingFastConns.get(playerId);
+    if (pendingFast) this.pendingFastConns.delete(playerId);
     this.peers.set(playerId, {
       playerId,
       transport,
@@ -760,7 +782,7 @@ export class LocalMultiplayerController {
       fastDc: fastDc || prevLink?.fastDc,
       pc,
       peerConn,
-      fastPeerConn: prevLink?.fastPeerConn,
+      fastPeerConn: pendingFast || prevLink?.fastPeerConn,
       lastPongAt: Date.now(),
     });
 
@@ -858,14 +880,21 @@ export class LocalMultiplayerController {
     this.callbacks.onReturnLobby?.();
   }
 
-  public broadcastGameState(tick: number, payload: unknown) {
+  public broadcastGameState(
+    tick: number,
+    payload: unknown,
+    options?: { reliable?: boolean }
+  ) {
     if (this.role !== 'host' || !this.room) return;
     if (this.peers.size === 0) return;
-    this.broadcastFromHost({
-      type: 'GAME_STATE',
-      tick,
-      payload: compactFloats(payload),
-    });
+    this.broadcastFromHost(
+      {
+        type: 'GAME_STATE',
+        tick,
+        payload: compactFloats(payload),
+      },
+      Boolean(options?.reliable)
+    );
   }
 
   private syncLobby() {
@@ -902,15 +931,23 @@ export class LocalMultiplayerController {
     return dc.bufferedAmount > 16384;
   }
 
-  private broadcastFromHost(msg: P2PMessage) {
+  private broadcastFromHost(msg: P2PMessage, forceReliable = false) {
     let sentBroadcast = false;
-    const isDroppable = msg.type === 'GAME_STATE' || msg.type === 'PING';
-    const preferFast = msg.type === 'GAME_STATE';
+    const isDroppable = (!forceReliable && msg.type === 'GAME_STATE') || msg.type === 'PING';
     let serialized: string | null = null;
     const getSerialized = () => {
       if (serialized === null) serialized = JSON.stringify(msg);
       return serialized;
     };
+    // Keep oversized full-world snapshots on the reliable channel so a single lost WiFi UDP fragment
+    // never discards the whole initial/full sync; small fast ticks (<8KB) fly over unordered UDP channel!
+    let preferFast = msg.type === 'GAME_STATE' && !forceReliable;
+    if (preferFast && this.peers.size > 0) {
+      const hasWebRtcPeer = Array.from(this.peers.values()).some((p) => p.transport === 'webrtc');
+      if (hasWebRtcPeer && getSerialized().length > 8500) {
+        preferFast = false;
+      }
+    }
 
     for (const peer of this.peers.values()) {
       try {
@@ -953,11 +990,96 @@ export class LocalMultiplayerController {
       (msg.type === 'LOBBY_SYNC' ||
         msg.type === 'GAME_START' ||
         msg.type === 'GAME_RETURN_LOBBY' ||
-        msg.type === 'GAME_SELECT')
+        msg.type === 'GAME_SELECT' ||
+        msg.type === 'CHAT_MESSAGE')
     ) {
       this.roomChannel.postMessage(msg);
       this.bumpSent();
     }
+  }
+
+  public getChatHistory(): ChatMessage[] {
+    return [...this.chatHistory];
+  }
+
+  public subscribeChat(listener: (msg: ChatMessage, history: ChatMessage[]) => void): () => void {
+    this.chatListeners.add(listener);
+    return () => {
+      this.chatListeners.delete(listener);
+    };
+  }
+
+  private recordChatMessage(message: ChatMessage): boolean {
+    if (!message || !message.id || this.seenChatIds.has(message.id)) return false;
+    this.seenChatIds.add(message.id);
+    if (this.seenChatIds.size > 120) {
+      const oldest = this.seenChatIds.values().next().value;
+      if (oldest) this.seenChatIds.delete(oldest);
+    }
+    this.chatHistory = [...this.chatHistory.slice(-39), message];
+    const snapshot = [...this.chatHistory];
+    for (const cb of this.chatListeners) {
+      try {
+        cb(message, snapshot);
+      } catch {
+        // Ignore subscriber error
+      }
+    }
+    return true;
+  }
+
+  public sendChatMessage(
+    input:
+      | { kind: 'text'; text: string }
+      | { kind: 'voice'; audioDataUrl: string; durationSec: number }
+  ): ChatMessage | null {
+    if (!this.room || this.role === 'none') return null;
+    const me = this.room.players.find((p) => p.id === this.localId);
+    if (!me || me.kind === 'bot') return null;
+
+    let message: ChatMessage;
+    if (input.kind === 'text') {
+      const cleanText = input.text.trim().slice(0, 260);
+      if (!cleanText) return null;
+      message = {
+        id: makeId('msg'),
+        senderId: me.id,
+        senderName: me.name,
+        senderColor: me.color,
+        senderSlot: me.slot,
+        kind: 'text',
+        text: cleanText,
+        createdAt: Date.now(),
+      };
+    } else {
+      if (
+        !input.audioDataUrl ||
+        !input.audioDataUrl.startsWith('data:audio/') ||
+        input.audioDataUrl.length > 260_000
+      ) {
+        return null;
+      }
+      message = {
+        id: makeId('vox'),
+        senderId: me.id,
+        senderName: me.name,
+        senderColor: me.color,
+        senderSlot: me.slot,
+        kind: 'voice',
+        audioDataUrl: input.audioDataUrl,
+        durationSec: Math.max(1, Math.min(12, Math.round(input.durationSec))),
+        createdAt: Date.now(),
+      };
+    }
+
+    this.recordChatMessage(message);
+    if (this.role === 'host') {
+      // Relay strictly to connected human peers (bots are never in this.peers)
+      this.broadcastFromHost({ type: 'CHAT_MESSAGE', message }, true);
+    } else if (this.role === 'guest') {
+      this.sendFromGuest({ type: 'CHAT_MESSAGE', message }, false);
+    }
+    return message;
   }
 
   private handleHostIncomingMessage(
@@ -989,6 +1111,21 @@ export class LocalMultiplayerController {
       }
       case 'GAME_INPUT': {
         this.callbacks.onGameInput?.(msg.playerId, msg.payload, msg.seq);
+        break;
+      }
+      case 'CHAT_MESSAGE': {
+        const sender = this.room.players.find((p) => p.id === msg.message?.senderId);
+        // Strictly human-to-human only: ignore any non-human/unknown sender
+        if (!sender || sender.kind === 'bot') break;
+        const sanitized: ChatMessage = {
+          ...msg.message,
+          senderName: sender.name,
+          senderColor: sender.color,
+          senderSlot: sender.slot,
+        };
+        if (this.recordChatMessage(sanitized)) {
+          this.broadcastFromHost({ type: 'CHAT_MESSAGE', message: sanitized }, true);
+        }
         break;
       }
       case 'PING': {
@@ -1211,6 +1348,14 @@ export class LocalMultiplayerController {
                 metadata: { fast: true, playerId: this.localId },
               });
               this.guestFastPeerConn = fastConn;
+              fastConn.on('open', () => {
+                if (this.sessionNonce !== nonce || this.role !== 'guest') return;
+                try {
+                  fastConn.send({ type: 'FAST_HELLO', playerId: this.localId });
+                } catch {
+                  // Ignore transient open send
+                }
+              });
               fastConn.on('data', (fastRaw) => {
                 if (this.sessionNonce !== nonce || this.role !== 'guest') return;
                 const fastMsg = parseIncomingPayload(fastRaw);
@@ -1422,16 +1567,30 @@ export class LocalMultiplayerController {
         break;
       }
       case 'GAME_STATE': {
-        // Drop stale out-of-order UDP-like snapshots while allowing fresh game resets
+        const isFullSync = Boolean(
+          msg.payload &&
+            typeof msg.payload === 'object' &&
+            (msg.payload as { __full?: boolean }).__full === true
+        );
+        // Drop stale out-of-order UDP-like snapshots while ALWAYS accepting reliable full syncs & fresh resets
         if (
+          !isFullSync &&
           this.lastGameStateTick >= 0 &&
           msg.tick <= this.lastGameStateTick &&
           this.lastGameStateTick - msg.tick < 120
         ) {
           return;
         }
-        this.lastGameStateTick = msg.tick;
+        if (msg.tick > this.lastGameStateTick || this.lastGameStateTick - msg.tick >= 120) {
+          this.lastGameStateTick = msg.tick;
+        }
         this.callbacks.onGameState?.(msg.tick, msg.payload);
+        break;
+      }
+      case 'CHAT_MESSAGE': {
+        if (msg.message) {
+          this.recordChatMessage(msg.message);
+        }
         break;
       }
       case 'PING': {
@@ -1454,12 +1613,13 @@ export class LocalMultiplayerController {
       return;
     }
     if (this.role === 'guest') {
-      const discrete = hasDiscreteInputEvent(payload);
+      const compactPayload = compactFloats(payload);
+      const discrete = hasDiscreteInputEvent(compactPayload);
       if (!discrete) {
         const now = Date.now();
         let key = '';
         try {
-          key = JSON.stringify(payload);
+          key = JSON.stringify(compactPayload);
         } catch {
           key = '';
         }
@@ -1476,7 +1636,7 @@ export class LocalMultiplayerController {
           type: 'GAME_INPUT',
           playerId: this.localId,
           seq: this.inputSeq,
-          payload,
+          payload: compactPayload,
         },
         !discrete
       );
@@ -1548,6 +1708,7 @@ export class LocalMultiplayerController {
     this.roomChannel = null;
     this.discoveryChannel = null;
     this.peers.clear();
+    this.pendingFastConns.clear();
     this.pendingInvites.clear();
     this.hostPeer = null;
     this.guestPeerConn = null;
@@ -1559,6 +1720,8 @@ export class LocalMultiplayerController {
     this.guestWebRtcSession = null;
     this.lastGameStateTick = -1;
     this.lastSentInputKey = '';
+    this.chatHistory = [];
+    this.seenChatIds.clear();
 
     this.role = 'none';
     this.room = null;

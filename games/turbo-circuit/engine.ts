@@ -203,7 +203,27 @@ export function stepTurboWorld(
     let brake = false;
     let steerInput = 0;
     let wantBoost = false;
+    const rawInp = !r.isBot ? inputsMap.get(r.id) : undefined;
+    const cp = rawInp?.clientPose;
+    const canAdoptGuestPose =
+      !r.isBot &&
+      Boolean(cp) &&
+      Number.isFinite(cp!.x) &&
+      Number.isFinite(cp!.z) &&
+      Number.isFinite(cp!.rotY) &&
+      Number.isFinite(cp!.speed) &&
+      Math.hypot(cp!.x - r.x, cp!.z - r.z) < 34;
 
+    if (canAdoptGuestPose && cp) {
+      r.x = cp.x;
+      r.z = cp.z;
+      r.rotY = cp.rotY;
+      r.speed = Math.max(-16, Math.min(72, cp.speed));
+      r.steerAngle = Math.max(-0.5, Math.min(0.5, cp.steerAngle));
+      r.boostFuel = Math.max(0, Math.min(100, cp.boostFuel));
+      r.boosting = Boolean(cp.boosting);
+      r.drifting = Boolean(cp.drifting);
+    } else {
     if (r.isBot) {
       const proj = projectOntoTrack(r.x, r.z);
       const speedNorm = Math.min(1, Math.abs(r.speed) / 48);
@@ -254,37 +274,37 @@ export function stepTurboWorld(
       gas = !needsCornerBrake;
       brake = needsCornerBrake && r.speed > 34;
       wantBoost = Math.abs(diff) < 0.14 && cornerSharpness < 0.05 && r.boostFuel > 45;
-    } else {
-      const inp = inputsMap.get(r.id);
-      if (inp) {
-        gas = inp.gas;
-        brake = inp.brake;
-        wantBoost = inp.boost;
-        if (typeof inp.steerAxis === 'number' && Math.abs(inp.steerAxis) > 0.04) {
-          steerInput = Math.max(-1, Math.min(1, inp.steerAxis));
-        } else {
-          steerInput = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-        }
+    } else if (rawInp) {
+      gas = rawInp.gas;
+      brake = rawInp.brake;
+      wantBoost = rawInp.boost;
+      if (typeof rawInp.steerAxis === 'number' && Math.abs(rawInp.steerAxis) > 0.04) {
+        steerInput = Math.max(-1, Math.min(1, rawInp.steerAxis));
+      } else {
+        steerInput = (rawInp.right ? 1 : 0) - (rawInp.left ? 1 : 0);
       }
     }
 
-    // Nitro Booster + Auto-refill system
-    const canBoost = wantBoost && r.boostFuel > 4 && r.speed > 6;
+    // Nitro Booster + Auto-refill system (1-tap fires instant explosive surge even from standstill!)
+    const canBoost = wantBoost && r.boostFuel > 4;
     r.boosting = canBoost;
     if (canBoost) {
-      r.boostFuel = Math.max(0, r.boostFuel - 27 * dt);
+      r.boostFuel = Math.max(0, r.boostFuel - 25 * dt);
     } else {
       // Auto-refills over time!
-      r.boostFuel = Math.min(100, r.boostFuel + 14.5 * dt);
+      r.boostFuel = Math.min(100, r.boostFuel + 16 * dt);
     }
 
-    // Acceleration & Top speed (higher with wing/aero/boost)
+    // Acceleration & Top speed (explosive nitro surge on tap!)
     const botPace = r.isBot ? 0.87 + (r.slot % 4) * 0.025 : 1.0;
     const baseMaxSpeed = 48 * botPace;
-    const maxSpeed = canBoost ? baseMaxSpeed * 1.4 : baseMaxSpeed;
-    const accel = (canBoost ? 46 : 28) * botPace;
+    const maxSpeed = canBoost ? baseMaxSpeed * 1.52 : baseMaxSpeed;
+    const accel = (canBoost ? 68 : 29) * botPace;
 
-    if (gas) {
+    if (canBoost && !brake) {
+      r.speed = Math.max(r.speed, baseMaxSpeed * 0.65);
+      r.speed += accel * dt;
+    } else if (gas) {
       r.speed += accel * dt;
     } else if (brake) {
       if (r.speed > 1.5) r.speed -= 42 * dt;
@@ -318,6 +338,7 @@ export function stepTurboWorld(
         r.speed = Math.max(r.speed, baseMaxSpeed * 1.32);
         r.boosting = true;
       }
+    }
     }
 
     // Track barrier guardrail clamping & lap progress
@@ -378,5 +399,95 @@ export function stepTurboWorld(
   const humans = world.racers.filter((r) => !r.isBot);
   if (humans.length > 0 && humans.every((h) => h.finished)) {
     world.phase = 'FINISHED';
+  }
+}
+
+/**
+ * Zero-Lag Local Guest Physics for Turbo Circuit 3D:
+ * Simulates the Guest's own race car at 60fps directly on their device!
+ */
+export function stepLocalTurboRacer(
+  world: TurboWorldSnapshot,
+  localPlayerId: string,
+  inp: TurboInput,
+  dt: number
+): void {
+  if (world.phase !== 'RACING') return;
+  const r = world.racers.find((rc) => rc.id === localPlayerId);
+  if (!r || r.finished) return;
+
+  const steerInput =
+    typeof inp.steerAxis === 'number' && Math.abs(inp.steerAxis) > 0.04
+      ? Math.max(-1, Math.min(1, inp.steerAxis))
+      : (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+
+  const canBoost = inp.boost && r.boostFuel > 4;
+  r.boosting = canBoost;
+  if (canBoost) {
+    r.boostFuel = Math.max(0, r.boostFuel - 25 * dt);
+  } else {
+    r.boostFuel = Math.min(100, r.boostFuel + 16 * dt);
+  }
+
+  const baseMaxSpeed = 48;
+  const maxSpeed = canBoost ? baseMaxSpeed * 1.52 : baseMaxSpeed;
+  const accel = canBoost ? 68 : 29;
+
+  if (canBoost && !inp.brake) {
+    r.speed = Math.max(r.speed, baseMaxSpeed * 0.65);
+    r.speed += accel * dt;
+  } else if (inp.gas) {
+    r.speed += accel * dt;
+  } else if (inp.brake) {
+    if (r.speed > 1.5) r.speed -= 42 * dt;
+    else r.speed -= 18 * dt;
+  } else {
+    r.speed *= Math.max(0, 1 - dt * 1.15);
+  }
+  r.speed = Math.max(-14, Math.min(maxSpeed, r.speed));
+
+  const targetSteerAngle = -steerInput * 0.44;
+  r.steerAngle += (targetSteerAngle - r.steerAngle) * Math.min(1, dt * 10);
+
+  const speedRatio = Math.min(1, Math.abs(r.speed) / 20);
+  const turnDir = r.speed >= -0.5 ? 1 : -1;
+  r.rotY -= steerInput * 2.25 * speedRatio * turnDir * dt;
+  r.drifting = Math.abs(steerInput) > 0.7 && r.speed > 26;
+
+  r.x += -Math.sin(r.rotY) * r.speed * dt;
+  r.z += -Math.cos(r.rotY) * r.speed * dt;
+
+  for (const pad of BOOST_PADS) {
+    const dx = r.x - pad.x;
+    const dz = r.z - pad.z;
+    if (dx * dx + dz * dz < 14) {
+      r.boostFuel = Math.min(100, r.boostFuel + 36);
+      r.speed = Math.max(r.speed, baseMaxSpeed * 1.32);
+      r.boosting = true;
+    }
+  }
+
+  const proj = projectOntoTrack(r.x, r.z);
+  const maxLateral = TRACK_WIDTH * 0.56;
+  if (Math.abs(proj.lateral) > maxLateral) {
+    const sign = Math.sign(proj.lateral);
+    r.x = proj.nearestX + proj.nx * sign * maxLateral;
+    r.z = proj.nearestZ + proj.nz * sign * maxLateral;
+    r.speed *= 0.86;
+  }
+
+  // Soft local bumper avoidance against rival cars
+  for (const other of world.racers) {
+    if (other.id === r.id) continue;
+    const dx = r.x - other.x;
+    const dz = r.z - other.z;
+    const d2 = dx * dx + dz * dz;
+    const minDist = 2.6;
+    if (d2 > 0.001 && d2 < minDist * minDist) {
+      const d = Math.sqrt(d2);
+      const push = (minDist - d) * 0.55;
+      r.x += (dx / d) * push;
+      r.z += (dz / d) * push;
+    }
   }
 }

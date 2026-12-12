@@ -57,6 +57,19 @@ export interface DiscoveredLocalRoom {
   lastSeen: number;
 }
 
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderColor: string;
+  senderSlot: number;
+  kind: 'text' | 'voice';
+  text?: string;
+  audioDataUrl?: string;
+  durationSec?: number;
+  createdAt: number;
+}
+
 export type P2PMessage =
   | { type: 'JOIN_REQUEST'; playerId: string; name: string; transport: 'webrtc' | 'broadcast' }
   | { type: 'JOIN_ACCEPT'; slot: number; room: RoomState }
@@ -69,5 +82,7 @@ export type P2PMessage =
   | { type: 'GAME_RETURN_LOBBY' }
   | { type: 'GAME_INPUT'; playerId: string; seq: number; payload: unknown }
   | { type: 'GAME_STATE'; tick: number; payload: unknown }
+  | { type: 'CHAT_MESSAGE'; message: ChatMessage }
+  | { type: 'FAST_HELLO'; playerId: string }
   | { type: 'PING'; ts: number; senderId: string }
   | { type: 'PONG'; ts: number; senderId: string };

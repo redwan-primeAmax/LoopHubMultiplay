@@ -64,6 +64,17 @@ export interface TurboWorldSnapshot {
   winnerId: string | null;
 }
 
+export interface TurboClientPose {
+  x: number;
+  z: number;
+  rotY: number;
+  speed: number;
+  steerAngle: number;
+  boostFuel: number;
+  boosting: boolean;
+  drifting: boolean;
+}
+
 export interface TurboInput {
   gas: boolean;
   brake: boolean;
@@ -73,4 +84,5 @@ export interface TurboInput {
   steerAxis?: number; // -1..1
   customization?: CarCustomization;
   garageReady?: boolean;
+  clientPose?: TurboClientPose;
 }

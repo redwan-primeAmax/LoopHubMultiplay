@@ -3,8 +3,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ChevronsUp,
   Flame,
   Gauge,
   Paintbrush,
@@ -25,6 +27,7 @@ import { createCustomRaceCar, CustomRaceCarRig } from './carMesh';
 import {
   createInitialTurboWorld,
   startTurboCountdown,
+  stepLocalTurboRacer,
   stepTurboWorld,
 } from './engine';
 import { BOOST_PADS, TRACK_CURVE, TRACK_POINTS, TRACK_WIDTH } from './track';
@@ -268,6 +271,7 @@ export default function TurboCircuit3D({
     garageReady: false,
   });
   const smoothSteerRef = useRef(0);
+  const boostBurstUntilRef = useRef(0);
   const tickRef = useRef(0);
   const isGarage = snapshot.phase === 'GARAGE';
 
@@ -579,37 +583,52 @@ export default function TurboCircuit3D({
         Math.abs(smoothSteerRef.current) > 0.02 ? smoothSteerRef.current : 0;
 
       if (isHost) {
-        inputsMapRef.current.set(localPlayerId, { ...localInputRef.current });
+        const activeBoost =
+          localInputRef.current.boost || performance.now() < boostBurstUntilRef.current;
+        inputsMapRef.current.set(localPlayerId, { ...localInputRef.current, boost: activeBoost });
         stepTurboWorld(worldRef.current, dt, inputsMapRef.current);
       } else {
-        // 60fps Guest Velocity Dead-Reckoning + Local Input Prediction (zero lag stutter!)
+        // ZERO-LAG DISTRIBUTED GUEST RACING:
+        // Local car runs full 60fps physics on Guest's own device; rival cars interpolate smoothly!
         const tgt = remoteTargetRef.current;
-        const snapAge = lastRemoteSnapAtRef.current > 0
-          ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
-          : 0;
+        const snapAge =
+          lastRemoteSnapAtRef.current > 0
+            ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
+            : 0;
         const alpha = 1 - Math.exp(-15 * dt);
 
+        const prevPhase = worldRef.current.phase;
         worldRef.current.phase = tgt.phase;
         worldRef.current.countdown = tgt.countdown;
         worldRef.current.elapsed = tgt.elapsed;
         worldRef.current.winnerId = tgt.winnerId;
+
         for (const tr of tgt.racers) {
           const lr = worldRef.current.racers.find((r) => r.id === tr.id);
-          if (lr) {
-            const isLocalCar = tr.id === localPlayerId;
-            let predRot = tr.rotY;
-            if (isLocalCar && tgt.phase === 'RACING' && Math.abs(localInputRef.current.steerAxis) > 0.03) {
-              predRot -= localInputRef.current.steerAxis * 1.45 * snapAge;
+          if (!lr) continue;
+          const isLocalCar = tr.id === localPlayerId;
+          if (isLocalCar && tgt.phase === 'RACING' && prevPhase === 'RACING' && !tr.finished) {
+            // Keep Guest's 60fps local physics unless reset/diverged > 18m
+            const distFromHost = Math.hypot(tr.x - lr.x, tr.z - lr.z);
+            if (distFromHost > 18) {
+              lr.x = tr.x;
+              lr.z = tr.z;
+              lr.rotY = tr.rotY;
+              lr.speed = tr.speed;
             }
-            const predX = tr.x - Math.sin(predRot) * tr.speed * snapAge;
-            const predZ = tr.z - Math.cos(predRot) * tr.speed * snapAge;
+            lr.lap = tr.lap;
+            lr.checkpoint = tr.checkpoint;
+            lr.progressScore = tr.progressScore;
+            lr.finished = tr.finished;
+            lr.finishTime = tr.finishTime;
+          } else {
+            const predX = tr.x - Math.sin(tr.rotY) * tr.speed * snapAge;
+            const predZ = tr.z - Math.cos(tr.rotY) * tr.speed * snapAge;
             lr.x += (predX - lr.x) * alpha;
             lr.z += (predZ - lr.z) * alpha;
-            lr.rotY = lerpAngle(lr.rotY, predRot, alpha);
+            lr.rotY = lerpAngle(lr.rotY, tr.rotY, alpha);
             lr.speed += (tr.speed - lr.speed) * alpha;
-            lr.steerAngle = isLocalCar
-              ? -localInputRef.current.steerAxis * 0.42
-              : tr.steerAngle;
+            lr.steerAngle = tr.steerAngle;
             lr.boostFuel = tr.boostFuel;
             lr.boosting = tr.boosting;
             lr.drifting = tr.drifting;
@@ -619,6 +638,15 @@ export default function TurboCircuit3D({
             lr.finishTime = tr.finishTime;
           }
         }
+
+        // Simulate Guest's own race car locally at 60fps (0ms lag!)
+        const activeBoost = localInputRef.current.boost || performance.now() < boostBurstUntilRef.current;
+        stepLocalTurboRacer(
+          worldRef.current,
+          localPlayerId,
+          { ...localInputRef.current, boost: activeBoost },
+          dt
+        );
       }
 
       // Update 3D car rigs & running trails
@@ -692,13 +720,35 @@ export default function TurboCircuit3D({
       }
 
       netAcc += dt;
-      if (isHost && netAcc >= 0.065) {
+      if (isHost && netAcc >= 0.055) {
         netAcc = 0;
         tickRef.current += 1;
         controller.broadcastGameState(tickRef.current, worldRef.current);
-      } else if (!isHost && netAcc >= 0.065) {
+      } else if (!isHost && netAcc >= 0.04) {
         netAcc = 0;
-        controller.sendGameInput(localInputRef.current);
+        const myCar = worldRef.current.racers.find((r) => r.id === localPlayerId);
+        const activeBoost = localInputRef.current.boost || performance.now() < boostBurstUntilRef.current;
+        controller.sendGameInput({
+          gas: localInputRef.current.gas,
+          brake: localInputRef.current.brake,
+          left: localInputRef.current.left,
+          right: localInputRef.current.right,
+          boost: activeBoost,
+          steerAxis: localInputRef.current.steerAxis,
+          clientPose:
+            myCar && worldRef.current.phase === 'RACING'
+              ? {
+                  x: myCar.x,
+                  z: myCar.z,
+                  rotY: myCar.rotY,
+                  speed: myCar.speed,
+                  steerAngle: myCar.steerAngle,
+                  boostFuel: myCar.boostFuel,
+                  boosting: myCar.boosting,
+                  drifting: myCar.drifting,
+                }
+              : undefined,
+        });
       }
 
       studio.scheduleNextFrame(frame);
@@ -1186,10 +1236,12 @@ export default function TurboCircuit3D({
             ))}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-2.5">
+          <div className="pointer-events-auto flex items-end gap-2.5">
             <button
               type="button"
               tabIndex={-1}
+              aria-label="Nitro Turbo"
+              title="1-Tap Nitro Turbo"
               onPointerDown={(e) => {
                 e.preventDefault();
                 try {
@@ -1198,6 +1250,8 @@ export default function TurboCircuit3D({
                   // Ignore
                 }
                 localInputRef.current.boost = true;
+                boostBurstUntilRef.current = performance.now() + 1700;
+                soundFx.playDash();
               }}
               onPointerUp={(e) => {
                 e.preventDefault();
@@ -1209,14 +1263,15 @@ export default function TurboCircuit3D({
               onLostPointerCapture={() => {
                 localInputRef.current.boost = false;
               }}
-              className="flex h-16 items-center gap-1.5 rounded-2xl border border-cyan-400/50 bg-cyan-500/25 px-4 text-xs font-extrabold text-cyan-200 active:scale-95 active:bg-cyan-400 active:text-slate-950 select-none touch-none"
+              className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-cyan-400/70 bg-cyan-500/30 text-cyan-200 shadow-lg active:scale-95 active:bg-cyan-400 active:text-slate-950 select-none touch-none"
             >
-              <Flame className="h-5 w-5" />
-              BOOST
+              <Flame className="h-7 w-7" />
             </button>
             <button
               type="button"
               tabIndex={-1}
+              aria-label="Brake"
+              title="Brake / Reverse"
               onPointerDown={(e) => {
                 e.preventDefault();
                 try {
@@ -1236,13 +1291,15 @@ export default function TurboCircuit3D({
               onLostPointerCapture={() => {
                 localInputRef.current.brake = false;
               }}
-              className="flex h-16 w-16 items-center justify-center rounded-2xl border border-rose-400/40 bg-rose-500/25 text-xs font-bold text-rose-100 active:scale-95 active:bg-rose-500 select-none touch-none"
+              className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-rose-400/60 bg-rose-500/30 text-rose-100 shadow-lg active:scale-95 active:bg-rose-500 select-none touch-none"
             >
-              BRAKE
+              <ArrowDown className="h-7 w-7" />
             </button>
             <button
               type="button"
               tabIndex={-1}
+              aria-label="Accelerate"
+              title="Accelerate"
               onPointerDown={(e) => {
                 e.preventDefault();
                 try {
@@ -1262,9 +1319,9 @@ export default function TurboCircuit3D({
               onLostPointerCapture={() => {
                 localInputRef.current.gas = false;
               }}
-              className="flex h-20 w-20 items-center justify-center rounded-2xl border border-emerald-400/50 bg-emerald-500/30 text-xs font-extrabold text-emerald-100 active:scale-95 active:bg-emerald-500 active:text-slate-950 select-none touch-none"
+              className="flex h-20 w-20 items-center justify-center rounded-2xl border-2 border-emerald-400/70 bg-emerald-500/35 text-emerald-100 shadow-xl active:scale-95 active:bg-emerald-500 active:text-slate-950 select-none touch-none"
             >
-              GAS
+              <ChevronsUp className="h-9 w-9" />
             </button>
           </div>
         </div>

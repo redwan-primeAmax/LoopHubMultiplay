@@ -30,6 +30,7 @@ import {
   createInitialSubwayWorld,
   generateSubwayTrack,
   getEffectiveObstacleZ,
+  stepLocalSubwayRunner,
   stepSubwayWorld,
 } from './engine';
 import {
@@ -80,6 +81,7 @@ export default function SubwayDash3D({
   const remoteTargetRef = useRef<SubwayWorldSnapshot>(createInitialSubwayWorld(room.players, seed));
   const lastRemoteSnapAtRef = useRef(0);
   const pendingInputsRef = useRef<Map<string, SubwayInputAction>>(new Map());
+  const localGuestActionRef = useRef<SubwayInputAction>({});
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const toggleMute = () => {
@@ -92,14 +94,31 @@ export default function SubwayDash3D({
       if (action.jump) soundFx.playJump();
       if (action.roll) soundFx.playSlide();
       if (action.dash) soundFx.playDash();
-      // Instant guest visual prediction for lane swap / jump / roll so controls feel 0ms latency!
       if (!isHost) {
+        // Queue immediately for 60fps local Guest simulation (0ms response!)
+        const cur = localGuestActionRef.current;
+        localGuestActionRef.current = {
+          left: cur.left || action.left,
+          right: cur.right || action.right,
+          jump: cur.jump || action.jump,
+          roll: cur.roll || action.roll,
+          dash: cur.dash || action.dash,
+        };
         const me = worldRef.current.runners.find((r) => r.id === localPlayerId);
-        if (me && !me.finished) {
-          if (action.left) me.laneX = Math.max(-LANE_SPACING, me.laneX - LANE_SPACING);
-          if (action.right) me.laneX = Math.min(LANE_SPACING, me.laneX + LANE_SPACING);
-          if (action.jump && me.y <= 0.15) me.y = 0.85;
-          if (action.roll) me.rollTimer = Math.max(me.rollTimer, 0.35);
+        if (me) {
+          controller.sendGameInput({
+            ...action,
+            clientPose: {
+              lane: me.lane,
+              laneX: me.laneX,
+              z: me.z,
+              y: me.y,
+              vy: me.vy,
+              speed: me.speed,
+              rollTimer: me.rollTimer,
+            },
+          });
+          return;
         }
       }
       controller.sendGameInput(action);
@@ -154,6 +173,7 @@ export default function SubwayDash3D({
           jump: prev.jump || inc.jump,
           roll: prev.roll || inc.roll,
           dash: prev.dash || inc.dash,
+          clientPose: inc.clientPose ?? prev.clientPose,
         });
       },
       onGameState: (_tick, payload) => {
@@ -169,6 +189,29 @@ export default function SubwayDash3D({
       },
     });
   }, [controller, isHost]);
+
+  // Guest 20Hz lightweight pose heartbeat so Host always sees Guest's exact lane/jump/roll
+  useEffect(() => {
+    if (isHost) return;
+    const timer = window.setInterval(() => {
+      const world = worldRef.current;
+      if (world.phase === 'FINISHED') return;
+      const me = world.runners.find((r) => r.id === localPlayerId);
+      if (!me || me.finished) return;
+      controller.sendGameInput({
+        clientPose: {
+          lane: me.lane,
+          laneX: me.laneX,
+          z: me.z,
+          y: me.y,
+          vy: me.vy,
+          speed: me.speed,
+          rollTimer: me.rollTimer,
+        },
+      });
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [controller, isHost, localPlayerId]);
 
   // Authoritative 30Hz Host physics loop
   useEffect(() => {
@@ -472,17 +515,55 @@ export default function SubwayDash3D({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
       lastFrame = now;
 
-      // 60fps Guest Velocity Dead-Reckoning & Smooth Interpolation
+      // 60fps Distributed Local Simulation for Guest + Smooth Interpolation for Other Runners
       if (!isHost) {
         const target = remoteTargetRef.current;
         const cur = worldRef.current;
         const snapAge = lastRemoteSnapAtRef.current > 0
           ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
           : 0;
-        const lerp = 1 - Math.exp(-16 * dt);
+        const lerp = 1 - Math.exp(-15 * dt);
+        const softZ = 1 - Math.exp(-4.5 * dt);
+        const pendingLocal = localGuestActionRef.current;
+        localGuestActionRef.current = {};
+        const simElapsedSec = (target.elapsedMs + snapAge * 1000) / 1000;
+
         const blended = target.runners.map((tr) => {
           const cr = cur.runners.find((x) => x.id === tr.id);
           if (!cr) return tr;
+
+          if (tr.id === localPlayerId && !tr.finished && target.phase !== 'FINISHED') {
+            // Run full 60fps local runner physics (0ms lane swap, jump, roll, train roof surfing!)
+            const stepped = stepLocalSubwayRunner(
+              {
+                ...cr,
+                coins: tr.coins,
+                collectedCoins: tr.collectedCoins,
+                hitObstacles: tr.hitObstacles,
+                rank: tr.rank,
+                finished: tr.finished,
+                finishTimeMs: tr.finishTimeMs,
+                energy: tr.energy,
+                dashTimer: Math.max(cr.dashTimer, tr.dashTimer),
+                stunTimer: tr.stunTimer > 0.1 ? tr.stunTimer : cr.stunTimer,
+              },
+              target.phase,
+              simElapsedSec,
+              obstacles,
+              pendingLocal,
+              dt
+            );
+            const predZ = target.phase === 'RACING' ? tr.z + tr.speed * snapAge : tr.z;
+            const zErr = Math.abs(predZ - stepped.z);
+            if (tr.stunTimer > 0.1 || zErr > 8) {
+              stepped.z = stepped.z + (predZ - stepped.z) * lerp;
+              stepped.speed = tr.speed;
+            } else if (zErr > 0.25) {
+              stepped.z = stepped.z + (predZ - stepped.z) * softZ;
+            }
+            return stepped;
+          }
+
           const predZ = target.phase === 'RACING' && !tr.finished ? tr.z + tr.speed * snapAge : tr.z;
           const predY = Math.max(0, tr.y + tr.vy * snapAge);
           return {
@@ -779,39 +860,39 @@ export default function SubwayDash3D({
             <div className="grid grid-cols-5 gap-2">
               <GameActionButton
                 label="Left"
-                sublabel="A / ←"
-                icon={<ArrowLeft className="h-4 w-4" />}
+                iconOnly
+                icon={<ArrowLeft className="h-6 w-6" />}
                 onPress={() => dispatchAction({ left: true })}
-                className="min-h-[50px]"
+                className="min-h-[54px]"
               />
               <GameActionButton
                 label="Jump"
-                sublabel="W / ↑"
-                icon={<ArrowUp className="h-4 w-4 text-sky-400" />}
+                iconOnly
+                icon={<ArrowUp className="h-6 w-6 text-sky-400" />}
                 onPress={() => dispatchAction({ jump: true })}
-                className="min-h-[50px]"
+                className="min-h-[54px]"
               />
               <GameActionButton
                 label="Roll"
-                sublabel="S / ↓"
-                icon={<ArrowDown className="h-4 w-4 text-emerald-400" />}
+                iconOnly
+                icon={<ArrowDown className="h-6 w-6 text-emerald-400" />}
                 onPress={() => dispatchAction({ roll: true })}
-                className="min-h-[50px]"
+                className="min-h-[54px]"
               />
               <GameActionButton
                 label="Right"
-                sublabel="D / →"
-                icon={<ArrowRight className="h-4 w-4" />}
+                iconOnly
+                icon={<ArrowRight className="h-6 w-6" />}
                 onPress={() => dispatchAction({ right: true })}
-                className="min-h-[50px]"
+                className="min-h-[54px]"
               />
               <GameActionButton
                 label="Boost"
-                sublabel="Space"
+                iconOnly
                 variant={(localRunner?.energy ?? 0) >= 45 ? 'primary' : 'default'}
-                icon={<Zap className="h-4 w-4" />}
+                icon={<Zap className="h-6 w-6" />}
                 onPress={() => dispatchAction({ dash: true })}
-                className="min-h-[50px]"
+                className="min-h-[54px]"
               />
             </div>
           </div>

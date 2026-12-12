@@ -157,43 +157,66 @@ export function stepBumperWorld(
     k.ramTimer = Math.max(0, k.ramTimer - dt);
     k.ramCooldown = Math.max(0, k.ramCooldown - dt);
 
-    const mag = Math.hypot(inp.moveX, inp.moveZ);
-    let dirX = 0;
-    let dirZ = 0;
-    if (mag > 0.08) {
-      const clampedMag = Math.min(1, mag);
-      dirX = (inp.moveX / mag) * clampedMag;
-      dirZ = (inp.moveZ / mag) * clampedMag;
-      // Rotate kart nose smoothly toward desired travel vector (-sin(rotY), -cos(rotY))
-      const targetRotY = Math.atan2(-dirX, -dirZ);
-      let diff = targetRotY - k.rotY;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      k.rotY += diff * Math.min(1, dt * 12);
+    const cp = k.kind !== 'host' && k.kind !== 'bot' ? inp.clientPose : undefined;
+    const poseValid =
+      Boolean(cp) &&
+      Number.isFinite(cp!.x) &&
+      Number.isFinite(cp!.z) &&
+      Number.isFinite(cp!.vx) &&
+      Number.isFinite(cp!.vz) &&
+      Number.isFinite(cp!.rotY) &&
+      Math.hypot(cp!.x - k.x, cp!.z - k.z) < 6.0 &&
+      Math.hypot(cp!.vx - k.vx, cp!.vz - k.vz) < 12.5;
+
+    if (poseValid && cp) {
+      k.x = Math.max(-40, Math.min(40, cp.x));
+      k.z = Math.max(-40, Math.min(40, cp.z));
+      k.vx = Math.max(-42, Math.min(42, cp.vx));
+      k.vz = Math.max(-42, Math.min(42, cp.vz));
+      k.rotY = cp.rotY;
+      if (inp.ram && k.ramCooldown <= 0) {
+        k.ramTimer = 0.45;
+        k.ramCooldown = 2.2;
+      }
+    } else {
+      const mag = Math.hypot(inp.moveX, inp.moveZ);
+      let dirX = 0;
+      let dirZ = 0;
+      if (mag > 0.08) {
+        const clampedMag = Math.min(1, mag);
+        dirX = (inp.moveX / mag) * clampedMag;
+        dirZ = (inp.moveZ / mag) * clampedMag;
+        // Rotate kart nose smoothly toward desired travel vector (-sin(rotY), -cos(rotY))
+        const targetRotY = Math.atan2(-dirX, -dirZ);
+        let diff = targetRotY - k.rotY;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        k.rotY += diff * Math.min(1, dt * 12);
+      }
+
+      if (inp.ram && k.ramCooldown <= 0) {
+        k.ramTimer = 0.45;
+        k.ramCooldown = 2.2;
+        const burstX = mag > 0.08 ? inp.moveX / mag : -Math.sin(k.rotY);
+        const burstZ = mag > 0.08 ? inp.moveZ / mag : -Math.cos(k.rotY);
+        k.vx += burstX * 26;
+        k.vz += burstZ * 26;
+      }
+
+      const thrust = k.ramTimer > 0 ? 40 : 30;
+      if (mag > 0.08) {
+        k.vx += dirX * thrust * dt;
+        k.vz += dirZ * thrust * dt;
+      }
+
+      // Damping
+      const drag = Math.max(0, 1 - dt * 2.2);
+      k.vx *= drag;
+      k.vz *= drag;
+
+      k.x += k.vx * dt;
+      k.z += k.vz * dt;
     }
-
-    if (inp.ram && k.ramCooldown <= 0) {
-      k.ramTimer = 0.45;
-      k.ramCooldown = 2.2;
-      const burstX = mag > 0.08 ? inp.moveX / mag : -Math.sin(k.rotY);
-      const burstZ = mag > 0.08 ? inp.moveZ / mag : -Math.cos(k.rotY);
-      k.vx += burstX * 26;
-      k.vz += burstZ * 26;
-    }
-
-    const thrust = k.ramTimer > 0 ? 40 : 30;
-    if (mag > 0.08) {
-      k.vx += dirX * thrust * dt;
-      k.vz += dirZ * thrust * dt;
-    }
-
-    // Damping
-    const drag = Math.max(0, 1 - dt * 2.2);
-    k.vx *= drag;
-    k.vz *= drag;
-
-    k.x += k.vx * dt;
-    k.z += k.vz * dt;
   }
 
   // Elastic Kart-to-Kart Bumper Collisions!
@@ -275,4 +298,57 @@ export function stepBumperWorld(
     bumpOccurred,
     knockoutOccurred,
   };
+}
+
+/**
+ * 60fps Local Guest kart physics for instant steering & turbo ram response with 0ms lag.
+ */
+export function stepLocalBumperKart(
+  kart: BumperKartState,
+  inp: BumperInput,
+  dtSec: number
+): BumperKartState {
+  const dt = Math.min(0.05, Math.max(0.001, dtSec));
+  if (kart.eliminated) return kart;
+
+  const k: BumperKartState = { ...kart };
+  k.ramTimer = Math.max(0, k.ramTimer - dt);
+  k.ramCooldown = Math.max(0, k.ramCooldown - dt);
+
+  const mag = Math.hypot(inp.moveX, inp.moveZ);
+  let dirX = 0;
+  let dirZ = 0;
+  if (mag > 0.08) {
+    const clampedMag = Math.min(1, mag);
+    dirX = (inp.moveX / mag) * clampedMag;
+    dirZ = (inp.moveZ / mag) * clampedMag;
+    const targetRotY = Math.atan2(-dirX, -dirZ);
+    let diff = targetRotY - k.rotY;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    k.rotY += diff * Math.min(1, dt * 12);
+  }
+
+  if (inp.ram && k.ramCooldown <= 0) {
+    k.ramTimer = 0.45;
+    k.ramCooldown = 2.2;
+    const burstX = mag > 0.08 ? inp.moveX / mag : -Math.sin(k.rotY);
+    const burstZ = mag > 0.08 ? inp.moveZ / mag : -Math.cos(k.rotY);
+    k.vx += burstX * 26;
+    k.vz += burstZ * 26;
+  }
+
+  const thrust = k.ramTimer > 0 ? 40 : 30;
+  if (mag > 0.08) {
+    k.vx += dirX * thrust * dt;
+    k.vz += dirZ * thrust * dt;
+  }
+
+  const drag = Math.max(0, 1 - dt * 2.2);
+  k.vx *= drag;
+  k.vz *= drag;
+
+  k.x += k.vx * dt;
+  k.z += k.vz * dt;
+  return k;
 }

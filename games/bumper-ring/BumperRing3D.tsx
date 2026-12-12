@@ -18,7 +18,7 @@ import { soundFx } from '@/lib/audio/soundFx';
 import { GameActionButton, JoystickVector, VirtualJoystick } from '@/components/VirtualGamepad';
 import LandscapeGameShell from '@/components/LandscapeGameShell';
 import { createBumperKart, createStudioRenderer } from '@/lib/three/sceneKit';
-import { createInitialBumperWorld, stepBumperWorld } from './engine';
+import { createInitialBumperWorld, stepBumperWorld, stepLocalBumperKart } from './engine';
 import { BumperInput, BumperKartState, BumperWorldSnapshot, INITIAL_ARENA_RADIUS } from './types';
 
 interface BumperRing3DProps {
@@ -63,6 +63,7 @@ export default function BumperRing3D({
     left: false,
     right: false,
     ramQueued: false,
+    ramLocalQueued: false,
   });
 
   const toggleMute = () => {
@@ -72,6 +73,7 @@ export default function BumperRing3D({
 
   const triggerRam = useCallback(() => {
     localInputRef.current.ramQueued = true;
+    localInputRef.current.ramLocalQueued = true;
     soundFx.playDash();
   }, []);
 
@@ -157,6 +159,7 @@ export default function BumperRing3D({
           moveX: inc.moveX,
           moveZ: inc.moveZ,
           ram: Boolean(prev?.ram || inc.ram),
+          clientPose: inc.clientPose ?? prev?.clientPose,
         });
       },
       onGameState: (_tick, payload) => {
@@ -184,11 +187,23 @@ export default function BumperRing3D({
         moveZ: Math.max(-1, Math.min(1, keyZ - joy.y)),
         ram: li.ramQueued,
       };
+      if (!isHost && worldRef.current.phase === 'PLAYING') {
+        const me = worldRef.current.karts.find((k) => k.id === localPlayerId);
+        if (me && !me.eliminated) {
+          payload.clientPose = {
+            x: me.x,
+            z: me.z,
+            vx: me.vx,
+            vz: me.vz,
+            rotY: me.rotY,
+          };
+        }
+      }
       li.ramQueued = false;
       controller.sendGameInput(payload);
-    }, isHost ? 33 : 55);
+    }, isHost ? 33 : 40);
     return () => window.clearInterval(timer);
-  }, [controller, isHost]);
+  }, [controller, isHost, localPlayerId]);
 
   useEffect(() => {
     if (!isHost) return;
@@ -339,28 +354,57 @@ export default function BumperRing3D({
       lastFrame = now;
 
       if (!isHost) {
-        // 60fps Guest Velocity Dead-Reckoning + Local Input Prediction
+        // 60fps Distributed Local Kart Physics for Guest + Authoritative Knockback Sync
         const target = remoteTargetRef.current;
         const cur = worldRef.current;
         const snapAge = lastRemoteSnapAtRef.current > 0
           ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
           : 0;
-        const lerp = 1 - Math.exp(-16 * dt);
+        const lerp = 1 - Math.exp(-15 * dt);
+        const soft = 1 - Math.exp(-3.5 * dt);
         const li = localInputRef.current;
         const joy = joystickRef.current;
         const localMx = Math.max(-1, Math.min(1, (li.right ? 1 : 0) - (li.left ? 1 : 0) + joy.x));
         const localMz = Math.max(-1, Math.min(1, (li.down ? 1 : 0) - (li.up ? 1 : 0) - joy.y));
+        const localRam = li.ramLocalQueued;
+        li.ramLocalQueued = false;
 
         const blended = target.karts.map((tk) => {
           const ck = cur.karts.find((x) => x.id === tk.id);
           if (!ck) return tk;
-          let predX = tk.x + tk.vx * snapAge;
-          let predZ = tk.z + tk.vz * snapAge;
-          const predY = tk.y + tk.vy * snapAge;
+
           if (tk.id === localPlayerId && !tk.eliminated && target.phase === 'PLAYING') {
-            predX += localMx * 3.5 * snapAge;
-            predZ += localMz * 3.5 * snapAge;
+            const stepped = stepLocalBumperKart(
+              {
+                ...ck,
+                knockouts: tk.knockouts,
+                lastHitBy: tk.lastHitBy,
+                eliminated: tk.eliminated,
+                eliminatedAtMs: tk.eliminatedAtMs,
+              },
+              { moveX: localMx, moveZ: localMz, ram: localRam },
+              dt
+            );
+            const predX = tk.x + tk.vx * snapAge;
+            const predZ = tk.z + tk.vz * snapAge;
+            const posErr = Math.hypot(predX - stepped.x, predZ - stepped.z);
+            const velErr = Math.hypot(tk.vx - stepped.vx, tk.vz - stepped.vz);
+            // If Host triggered a strong bumper knockback, adopt Host velocity immediately!
+            if (velErr > 9.5 || posErr > 5.0) {
+              stepped.x = stepped.x + (predX - stepped.x) * lerp;
+              stepped.z = stepped.z + (predZ - stepped.z) * lerp;
+              stepped.vx = stepped.vx + (tk.vx - stepped.vx) * lerp;
+              stepped.vz = stepped.vz + (tk.vz - stepped.vz) * lerp;
+            } else if (posErr > 0.35) {
+              stepped.x = stepped.x + (predX - stepped.x) * soft;
+              stepped.z = stepped.z + (predZ - stepped.z) * soft;
+            }
+            return stepped;
           }
+
+          const predX = tk.x + tk.vx * snapAge;
+          const predZ = tk.z + tk.vz * snapAge;
+          const predY = tk.y + tk.vy * snapAge;
           return {
             ...tk,
             x: ck.x + (predX - ck.x) * lerp,
@@ -576,15 +620,16 @@ export default function BumperRing3D({
               </span>
             </div>
 
-            {/* Right Turbo Ram Button */}
+            {/* Right Icon-Only Turbo Ram Button */}
             <div className="pointer-events-auto rounded-2xl border border-white/15 bg-[#0B1120]/85 p-2.5">
               <GameActionButton
                 label="Turbo Ram"
-                sublabel={me && me.ramCooldown > 0 ? `${me.ramCooldown.toFixed(1)}s` : 'Space'}
+                iconOnly
+                badge={me && me.ramCooldown > 0 ? `${me.ramCooldown.toFixed(1)}s` : undefined}
                 variant={me && me.ramCooldown <= 0 ? 'primary' : 'default'}
-                icon={<Zap className="h-4 w-4" />}
+                icon={<Zap className="h-7 w-7" />}
                 onPress={triggerRam}
-                className="min-h-[64px] min-w-[110px]"
+                className="h-16 w-16 rounded-2xl"
               />
             </div>
           </div>

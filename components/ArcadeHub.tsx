@@ -27,6 +27,7 @@ import HostLobbyPanel from './HostLobbyPanel';
 import MultiplayerTestPanel from './MultiplayerTestPanel';
 import { PWAInstallButton } from './PWAControls';
 import { QrCodeDisplay, QrScannerModal } from './QrPairWidgets';
+import GameChatInbox from './GameChatInbox';
 
 const STORAGE_PLAYER_NAME = 'lanplay_player_name';
 const STORAGE_LAST_ROOM_CODE = 'lanplay_last_room_code';
@@ -348,6 +349,11 @@ export default function ArcadeHub({
                   onExitToLobby={() => setActiveView('lobby')}
                 />
               )}
+              <GameChatInbox
+                controller={controller}
+                room={room}
+                localPlayerId={localPlayerId}
+              />
             </motion.div>
           ) : showDiagnostics ? (
             <motion.div

@@ -262,9 +262,18 @@ export function stepSubwayWorld(
     const updatedCountdownRunners = world.runners.map((orig) => {
       const r = { ...orig };
       const act = pendingInputs.get(r.id);
-      if (act?.left && r.lane > -1) r.lane = (r.lane - 1) as TrackLane;
-      else if (act?.right && r.lane < 1) r.lane = (r.lane + 1) as TrackLane;
-      r.laneX += (r.lane * LANE_SPACING - r.laneX) * Math.min(1, dt * 16);
+      if (act?.clientPose && r.kind !== 'host' && r.kind !== 'bot') {
+        const cp = act.clientPose;
+        const clampedLane = (cp.lane <= -1 ? -1 : cp.lane >= 1 ? 1 : 0) as TrackLane;
+        r.lane = clampedLane;
+        if (Number.isFinite(cp.laneX)) {
+          r.laneX = Math.max(-LANE_SPACING, Math.min(LANE_SPACING, cp.laneX));
+        }
+      } else {
+        if (act?.left && r.lane > -1) r.lane = (r.lane - 1) as TrackLane;
+        else if (act?.right && r.lane < 1) r.lane = (r.lane + 1) as TrackLane;
+        r.laneX += (r.lane * LANE_SPACING - r.laneX) * Math.min(1, dt * 16);
+      }
       return r;
     });
 
@@ -305,36 +314,61 @@ export function stepSubwayWorld(
     r.stunTimer = Math.max(0, r.stunTimer - dt);
     r.energy = Math.min(100, r.energy + dt * 6);
 
-    // Track lane switching (3 tracks: -1, 0, +1)
-    if (action.left && r.lane > -1) {
-      r.lane = (r.lane - 1) as TrackLane;
-    } else if (action.right && r.lane < 1) {
-      r.lane = (r.lane + 1) as TrackLane;
-    }
+    const cp = r.kind !== 'host' && r.kind !== 'bot' ? action.clientPose : undefined;
+    const useClientPose =
+      Boolean(cp) &&
+      r.stunTimer <= 0 &&
+      Number.isFinite(cp!.laneX) &&
+      Number.isFinite(cp!.y) &&
+      Number.isFinite(cp!.vy);
 
-    // Smooth X lateral glide
-    const targetX = r.lane * LANE_SPACING;
-    r.laneX += (targetX - r.laneX) * Math.min(1, dt * 16);
-
-    // Jump & Roll controls (allow jumping from ground or train roof/ramp cleanly)
-    const isNearSurface = r.y <= 0.2 || Math.abs(r.y - TRAIN_ROOF_Y) <= 0.35 || Math.abs(r.vy) < 0.25;
-    if (action.jump && isNearSurface) {
-      r.vy = jumpVel;
-      r.rollTimer = 0;
-    }
-    if (action.roll) {
-      if (r.y > 0.25) {
-        r.vy = Math.min(r.vy, -26);
+    if (useClientPose && cp) {
+      // Adopt Guest's exact lane/jump/roll so obstacle dodging is 0ms responsive on WiFi
+      const clampedLane = (cp.lane <= -1 ? -1 : cp.lane >= 1 ? 1 : 0) as TrackLane;
+      r.lane = clampedLane;
+      r.laneX = Math.max(-LANE_SPACING, Math.min(LANE_SPACING, cp.laneX));
+      r.y = Math.max(0, Math.min(10, cp.y));
+      r.vy = Math.max(-45, Math.min(24, cp.vy));
+      if (Number.isFinite(cp.rollTimer)) {
+        r.rollTimer = Math.max(0, Math.min(0.7, cp.rollTimer));
       }
-      r.rollTimer = 0.62;
-    }
-    if (action.dash && r.energy >= 45 && r.dashTimer <= 0) {
-      r.energy -= 45;
-      r.dashTimer = 2.0;
-      r.stunTimer = 0;
+      if (action.dash && r.energy >= 45 && r.dashTimer <= 0) {
+        r.energy -= 45;
+        r.dashTimer = 2.0;
+        r.stunTimer = 0;
+      }
+    } else {
+      // Track lane switching (3 tracks: -1, 0, +1)
+      if (action.left && r.lane > -1) {
+        r.lane = (r.lane - 1) as TrackLane;
+      } else if (action.right && r.lane < 1) {
+        r.lane = (r.lane + 1) as TrackLane;
+      }
+
+      // Smooth X lateral glide
+      const targetX = r.lane * LANE_SPACING;
+      r.laneX += (targetX - r.laneX) * Math.min(1, dt * 16);
+
+      // Jump & Roll controls (allow jumping from ground or train roof/ramp cleanly)
+      const isNearSurface = r.y <= 0.2 || Math.abs(r.y - TRAIN_ROOF_Y) <= 0.35 || Math.abs(r.vy) < 0.25;
+      if (action.jump && isNearSurface) {
+        r.vy = jumpVel;
+        r.rollTimer = 0;
+      }
+      if (action.roll) {
+        if (r.y > 0.25) {
+          r.vy = Math.min(r.vy, -26);
+        }
+        r.rollTimer = 0.62;
+      }
+      if (action.dash && r.energy >= 45 && r.dashTimer <= 0) {
+        r.energy -= 45;
+        r.dashTimer = 2.0;
+        r.stunTimer = 0;
+      }
     }
 
-    // Forward speed
+    // Forward speed (Host authoritative so race timing & finish ranks stay 100% fair)
     let targetSpeed = baseSpeed;
     if (r.stunTimer > 0) targetSpeed = baseSpeed * 0.44;
     else if (r.dashTimer > 0) targetSpeed = baseSpeed * 1.48;
@@ -406,8 +440,10 @@ export function stepSubwayWorld(
     }
 
     // Vertical physics with landing on ground or train roof
-    r.y += r.vy * dt;
-    r.vy += gravity * dt;
+    if (!useClientPose) {
+      r.y += r.vy * dt;
+      r.vy += gravity * dt;
+    }
     if (r.y <= supportY) {
       r.y = supportY;
       r.vy = 0;
@@ -479,4 +515,97 @@ export function stepSubwayWorld(
     },
     events,
   };
+}
+
+/**
+ * 60fps Local Guest runner physics so Guests switch lanes, jump, roll, and surf train roofs
+ * with 0ms lag on their own screen without waiting for a WiFi round-trip from Host.
+ */
+export function stepLocalSubwayRunner(
+  runner: SubwayRunnerState,
+  phase: SubwayPhase,
+  elapsedSec: number,
+  obstacles: SubwayObstacle[],
+  action: SubwayInputAction,
+  dtSec: number
+): SubwayRunnerState {
+  const dt = Math.min(0.05, Math.max(0.001, dtSec));
+  if (runner.finished || phase === 'FINISHED') return runner;
+
+  const r: SubwayRunnerState = { ...runner };
+
+  if (action.left && r.lane > -1) {
+    r.lane = (r.lane - 1) as TrackLane;
+  } else if (action.right && r.lane < 1) {
+    r.lane = (r.lane + 1) as TrackLane;
+  }
+
+  const targetX = r.lane * LANE_SPACING;
+  r.laneX += (targetX - r.laneX) * Math.min(1, dt * 16);
+
+  if (phase === 'COUNTDOWN') {
+    return r;
+  }
+
+  const baseSpeed = 30;
+  const gravity = -34;
+  const jumpVel = 14.5;
+
+  r.rollTimer = Math.max(0, r.rollTimer - dt);
+  r.dashTimer = Math.max(0, r.dashTimer - dt);
+  r.stunTimer = Math.max(0, r.stunTimer - dt);
+  r.energy = Math.min(100, r.energy + dt * 6);
+
+  const isNearSurface = r.y <= 0.2 || Math.abs(r.y - TRAIN_ROOF_Y) <= 0.35 || Math.abs(r.vy) < 0.25;
+  if (action.jump && isNearSurface) {
+    r.vy = jumpVel;
+    r.rollTimer = 0;
+  }
+  if (action.roll) {
+    if (r.y > 0.25) {
+      r.vy = Math.min(r.vy, -26);
+    }
+    r.rollTimer = 0.62;
+  }
+  if (action.dash && r.energy >= 45 && r.dashTimer <= 0) {
+    r.energy -= 45;
+    r.dashTimer = 2.0;
+    r.stunTimer = 0;
+  }
+
+  let targetSpeed = baseSpeed;
+  if (r.stunTimer > 0) targetSpeed = baseSpeed * 0.44;
+  else if (r.dashTimer > 0) targetSpeed = baseSpeed * 1.48;
+  else if (r.y >= TRAIN_ROOF_Y - 0.1) targetSpeed = baseSpeed * 1.08;
+
+  r.speed += (targetSpeed - r.speed) * Math.min(1, dt * 8);
+  r.z = Math.min(TRACK_FINISH_Z, r.z + r.speed * dt);
+
+  let supportY = 0;
+  for (const obs of obstacles) {
+    if (obs.lane !== r.lane || obs.kind === 'coin') continue;
+    const oz = getEffectiveObstacleZ(obs, elapsedSec);
+    if (obs.kind === 'train_ramp') {
+      const rampStart = oz - 7;
+      if (r.z >= rampStart && r.z <= oz) {
+        const t = (r.z - rampStart) / 7;
+        supportY = Math.max(supportY, t * TRAIN_ROOF_Y);
+      } else if (r.z > oz && r.z <= oz + obs.length && r.y >= TRAIN_ROOF_Y - 0.85) {
+        supportY = Math.max(supportY, TRAIN_ROOF_Y);
+      }
+    } else if (obs.kind === 'train_static' || obs.kind === 'train_moving') {
+      if (r.z >= oz - 0.8 && r.z <= oz + obs.length && r.y >= TRAIN_ROOF_Y - 0.75) {
+        supportY = Math.max(supportY, TRAIN_ROOF_Y);
+      }
+    }
+  }
+
+  r.y += r.vy * dt;
+  r.vy += gravity * dt;
+  if (r.y <= supportY) {
+    r.y = supportY;
+    r.vy = 0;
+  }
+
+  return r;
 }

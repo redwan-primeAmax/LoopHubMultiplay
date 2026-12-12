@@ -4,10 +4,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   BatteryCharging,
   ChevronLeft,
+  ChevronsUp,
   CloudRain,
   Coins,
   Flame,
@@ -30,11 +32,14 @@ import { instantiateStaticGlb } from '@/lib/three/glbLibrary';
 import { createStudioRenderer } from '@/lib/three/sceneKit';
 import {
   BAPER_LOOP_LEN,
+  buildBaperFastDelta,
   createBaperSeqTracker,
   createInitialBaperWorld,
   getDhakaZoneForZ,
   isDividerBreak,
+  mergeBaperFastDelta,
   stepBaperWorld,
+  stepLocalBaperPlayer,
   wrappedDeltaZ,
 } from './engine';
 import {
@@ -54,6 +59,7 @@ import {
 import {
   BAPER_VEHICLES,
   BAPER_VEHICLE_ORDER,
+  BaperFastDelta,
   BaperInput,
   BaperSnapshot,
   BaperVehicleType,
@@ -219,13 +225,28 @@ export default function BaperRasta3D({
   const trackerRef = useRef(createBaperSeqTracker());
   const tickRef = useRef(0);
   const lastChargeSfxRef = useRef(0);
+  const turboBurstUntilRef = useRef(0);
 
   const buildLocalInput = useCallback((): BaperInput => {
     const k = localInputRef.current;
+    const turboBurst = performance.now() < turboBurstUntilRef.current;
+    const rawForward = (k.up ? 1 : 0) - (k.down ? 1 : 0);
+    let clientPose: BaperInput['clientPose'] = undefined;
+    if (!isHost) {
+      const myP = worldRef.current.players.find((pl) => pl.id === localPlayerId);
+      if (myP && myP.stunTimer <= 0 && !myP.sergeantStop) {
+        clientPose = {
+          x: myP.x,
+          z: myP.z,
+          rotY: myP.rotY,
+          speed: myP.speed,
+        };
+      }
+    }
     return {
-      forward: (k.up ? 1 : 0) - (k.down ? 1 : 0),
+      forward: turboBurst && !k.down ? 1 : rawForward,
       turn: (k.right ? 1 : 0) - (k.left ? 1 : 0),
-      boost: k.boost,
+      boost: k.boost || turboBurst,
       hookCharge: k.hookCharge,
       hornSeq: k.hornSeq,
       soundBombSeq: k.soundBombSeq,
@@ -234,8 +255,9 @@ export default function BaperRasta3D({
       weatherSeq: k.weatherSeq,
       haggleChoice: k.haggleChoice,
       bribeChoice: k.bribeChoice,
+      clientPose,
     };
-  }, []);
+  }, [isHost, localPlayerId]);
 
   const triggerHorn = useCallback(() => {
     localInputRef.current.hornSeq += 1;
@@ -355,7 +377,12 @@ export default function BaperRasta3D({
       },
       onGameState: (_tick, payload) => {
         if (!isHost && payload && typeof payload === 'object') {
-          remoteTargetRef.current = payload as BaperSnapshot;
+          const maybeDelta = payload as BaperFastDelta | BaperSnapshot;
+          if (maybeDelta.__full === false) {
+            remoteTargetRef.current = mergeBaperFastDelta(remoteTargetRef.current, maybeDelta);
+          } else {
+            remoteTargetRef.current = maybeDelta as BaperSnapshot;
+          }
           lastRemoteSnapAtRef.current = performance.now();
         }
       },
@@ -659,6 +686,7 @@ export default function BaperRasta3D({
 
     let lastTime = performance.now();
     let lastNetSend = 0;
+    let lastFullSync = 0;
     let lastUiSync = 0;
 
     const runPhysicsStep = (dt: number) => {
@@ -681,12 +709,22 @@ export default function BaperRasta3D({
           }
         }
 
-        if (now - lastNetSend > 85) {
+        if (now - lastNetSend > 55) {
           lastNetSend = now;
           tickRef.current += 1;
-          controller.broadcastGameState(tickRef.current, worldRef.current);
+          if (lastFullSync === 0 || now - lastFullSync > 1400 || worldRef.current.phase === 'FINISHED') {
+            lastFullSync = now;
+            controller.broadcastGameState(
+              tickRef.current,
+              { ...worldRef.current, __full: true },
+              { reliable: true }
+            );
+          } else {
+            // Ultra-compact ~1 KB fast delta over unordered UDP channel (14x smaller!)
+            controller.broadcastGameState(tickRef.current, buildBaperFastDelta(worldRef.current));
+          }
         }
-      } else if (now - lastNetSend > 70) {
+      } else if (now - lastNetSend > 40) {
         lastNetSend = now;
         controller.sendGameInput(myInput);
       }
@@ -714,22 +752,34 @@ export default function BaperRasta3D({
       }
 
       if (!isHost) {
-        // 60fps Guest Velocity Dead-Reckoning + Local Steer Prediction (smooth Dhaka highway on WiFi/Hotspot!)
+        // ZERO-LAG DISTRIBUTED GUEST DHAKA DRIVING:
+        // Guest's own vehicle simulates at 60fps locally; traffic, metro & other players interpolate smoothly!
         const tgt = remoteTargetRef.current;
         const cur = worldRef.current;
-        const snapAge = lastRemoteSnapAtRef.current > 0
-          ? Math.min(0.16, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
-          : 0;
+        const snapAge =
+          lastRemoteSnapAtRef.current > 0
+            ? Math.min(0.16, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
+            : 0;
         const alpha = 1 - Math.exp(-15 * dt);
-        const k = localInputRef.current;
-        const localTurn = (k.right ? 1 : 0) - (k.left ? 1 : 0);
 
         const blendedPlayers = tgt.players.map((tp) => {
           const cp = cur.players.find((x) => x.id === tp.id);
-          if (!cp) return tp;
-          let predX = tp.x;
-          if (tp.id === localPlayerId && localTurn !== 0 && tp.stunTimer <= 0) {
-            predX = Math.max(-13.8, Math.min(13.8, tp.x + localTurn * 6.5 * snapAge));
+          if (!cp) return { ...tp };
+          if (tp.id === localPlayerId) {
+            // Keep Guest's 60fps local movement unless stunned/sergeant-stopped or diverged > 20m!
+            const serverForced = tp.stunTimer > 0 || tp.sergeantStop;
+            const zDiff = Math.abs(wrappedDeltaZ(tp.z, cp.z));
+            if (serverForced || zDiff > 20) {
+              return { ...tp };
+            }
+            return {
+              ...tp,
+              x: cp.x,
+              z: cp.z,
+              rotY: cp.rotY,
+              speed: cp.speed,
+              brakeHoldSec: cp.brakeHoldSec,
+            };
           }
           const predZ =
             (((tp.z - tp.speed * snapAge) % BAPER_LOOP_LEN) + BAPER_LOOP_LEN) % BAPER_LOOP_LEN;
@@ -737,7 +787,7 @@ export default function BaperRasta3D({
           const nextZ = (((cp.z + dz * alpha) % BAPER_LOOP_LEN) + BAPER_LOOP_LEN) % BAPER_LOOP_LEN;
           return {
             ...tp,
-            x: cp.x + (predX - cp.x) * alpha,
+            x: cp.x + (tp.x - cp.x) * alpha,
             z: nextZ,
             rotY: cp.rotY + (tp.rotY - cp.rotY) * alpha,
           };
@@ -764,6 +814,9 @@ export default function BaperRasta3D({
           traffic: blendedTraffic,
           metroTrainZ: nextMetroZ,
         };
+
+        // Run Guest's own 60fps local driving physics (0ms latency!)
+        stepLocalBaperPlayer(worldRef.current, localPlayerId, buildLocalInput(), dt);
       }
 
       const world = worldRef.current;
@@ -1448,41 +1501,86 @@ export default function BaperRasta3D({
               </div>
             </div>
 
-            {/* Bottom-Right: Charge, Horn, Sound Bomb + Brake/Rev & Turbo/Gas Pedals */}
+            {/* Bottom-Right: Icon-Only Charge, Horn, Sound Bomb + Brake & 1-Tap Turbo/Gas Pedals */}
             <div className="absolute bottom-3 right-3 z-10 flex items-end gap-2">
-              <div className="flex flex-col gap-1.5">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  {...holdKey('hookCharge')}
-                  className={`flex h-10 items-center justify-center gap-1 rounded-xl border-2 px-2.5 text-[10px] font-black shadow-lg active:scale-95 select-none touch-none ${
-                    me?.nearPoleId
-                      ? 'border-cyan-300 bg-cyan-400 text-slate-950 animate-pulse'
-                      : 'border-cyan-400/50 bg-[#070D19]/88 text-cyan-300'
-                  }`}
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  {me?.nearPoleId ? 'HOOK CHARGE [C]!' : 'CHARGE [C]'}
-                </button>
-
+              <div className="flex flex-col items-end gap-1.5">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     tabIndex={-1}
-                    onClick={triggerHorn}
-                    className="flex h-10 w-13 flex-col items-center justify-center rounded-xl border border-amber-400/60 bg-amber-500/20 text-[9px] font-bold text-amber-300 active:scale-95"
+                    aria-label="Hook Charge"
+                    title="Hook Charge (C)"
+                    {...holdKey('hookCharge')}
+                    className={`flex h-11 w-11 items-center justify-center rounded-xl border-2 shadow-lg active:scale-95 select-none touch-none ${
+                      me?.nearPoleId
+                        ? 'border-cyan-300 bg-cyan-400 text-slate-950 animate-pulse'
+                        : 'border-cyan-400/50 bg-[#070D19]/88 text-cyan-300'
+                    }`}
                   >
-                    <Volume2 className="h-3.5 w-3.5" />
-                    HORN
+                    <Zap className="h-5 w-5" />
                   </button>
                   <button
                     type="button"
                     tabIndex={-1}
-                    onClick={triggerSoundBomb}
-                    className="flex h-10 w-15 flex-col items-center justify-center rounded-xl border border-rose-400/70 bg-rose-500/25 text-[9px] font-bold text-rose-200 active:scale-95"
+                    aria-label="Horn"
+                    title="Horn (H)"
+                    onClick={triggerHorn}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-amber-400/60 bg-amber-500/20 text-amber-300 active:scale-95"
                   >
-                    <Megaphone className="h-3.5 w-3.5" />
-                    BOMB [B]
+                    <Volume2 className="h-5 w-5" />
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="Sound Bomb"
+                    title="Sound Bomb (B)"
+                    onClick={triggerSoundBomb}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-rose-400/70 bg-rose-500/25 text-rose-200 active:scale-95"
+                  >
+                    <Megaphone className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <div className="flex items-end gap-2">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="Brake or Reverse"
+                    title="Brake / Reverse"
+                    {...holdKey('down')}
+                    className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-rose-400/75 bg-rose-600/40 text-rose-100 shadow-lg active:scale-95 active:bg-rose-500/70 select-none touch-none"
+                  >
+                    <ArrowDown className="h-6 w-6" />
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="Turbo Boost"
+                    title="1-Tap Turbo Boost"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // Ignore
+                      }
+                      localInputRef.current.boost = true;
+                      turboBurstUntilRef.current = performance.now() + 1600;
+                    }}
+                    onPointerUp={(e) => {
+                      e.preventDefault();
+                      localInputRef.current.boost = false;
+                    }}
+                    onPointerCancel={() => {
+                      localInputRef.current.boost = false;
+                    }}
+                    onLostPointerCapture={() => {
+                      localInputRef.current.boost = false;
+                    }}
+                    className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-orange-400/85 bg-orange-500/45 text-orange-100 shadow-lg active:scale-95 active:bg-orange-400 active:text-slate-950 select-none touch-none"
+                  >
+                    <Flame className="h-6 w-6" />
                   </button>
                 </div>
               </div>
@@ -1490,35 +1588,13 @@ export default function BaperRasta3D({
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label="Brake / Reverse"
-                {...holdKey('down')}
-                className="flex h-15 w-14 flex-col items-center justify-center rounded-2xl border-2 border-rose-400/70 bg-rose-600/35 text-rose-100 shadow-lg active:scale-95 active:bg-rose-500/60 select-none touch-none"
+                aria-label="Accelerate"
+                title="Accelerate"
+                {...holdKey('up')}
+                className="flex h-24 w-15 items-center justify-center rounded-2xl border-2 border-emerald-400/80 bg-emerald-500/45 text-emerald-50 shadow-xl active:scale-95 active:bg-emerald-500 active:text-slate-950 select-none touch-none"
               >
-                <span className="text-[11px] font-black tracking-wider">BRAKE</span>
-                <span className="text-[9px] text-rose-200">REV</span>
+                <ChevronsUp className="h-8 w-8" />
               </button>
-
-              <div className="flex flex-col items-center gap-1.5">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  {...holdKey('boost')}
-                  className="flex h-9 w-15 items-center justify-center gap-1 rounded-xl border border-orange-400/80 bg-orange-500/35 text-[10px] font-black text-orange-100 active:scale-95 select-none touch-none"
-                >
-                  <Flame className="h-3.5 w-3.5" />
-                  TURBO
-                </button>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label="Gas Pedal"
-                  {...holdKey('up')}
-                  className="flex h-22 w-15 flex-col items-center justify-center rounded-2xl border-2 border-emerald-400/80 bg-emerald-500/40 text-emerald-50 shadow-lg active:scale-95 active:bg-emerald-500/70 select-none touch-none"
-                >
-                  <span className="text-xs font-black tracking-wider">GAS</span>
-                  <span className="mt-1 h-5 w-2 rounded-full bg-emerald-200/80" />
-                </button>
-              </div>
             </div>
           </>
         )}

@@ -11,6 +11,7 @@ import {
   CityStar,
   HitEvent,
   OpenWorldCommand,
+  OpenWorldFastDelta,
   OpenWorldInput,
   OpenWorldPlayer,
   OpenWorldSnapshot,
@@ -1326,9 +1327,38 @@ export function stepOpenWorld(
     }
 
     // 4. Vehicle Physics (Only the Driver steers/accelerates; passengers follow vehicle transform!)
+    // Distributed Client-Owned Local Movement: Guests simulate their own vehicle/character at 60fps
+    // with 0ms latency and send their pose; Host validates bounds & adopts it cleanly!
+    const cp = inp.clientPose;
+    const canAdoptGuestPose =
+      p.kind !== 'host' &&
+      p.kind !== 'bot' &&
+      Boolean(cp) &&
+      !inp.toggleVehicle &&
+      !inp.command &&
+      cp!.vehicleId === p.vehicleId &&
+      Number.isFinite(cp!.x) &&
+      Number.isFinite(cp!.y) &&
+      Number.isFinite(cp!.z) &&
+      Number.isFinite(cp!.rotY) &&
+      Number.isFinite(cp!.speed);
+
     if (activeVeh && isDriverOfVeh) {
       const veh = activeVeh;
-      if (veh.category === 'plane') {
+      if (canAdoptGuestPose && cp && Math.hypot(cp.x - veh.x, cp.z - veh.z) < 42) {
+        const limit = WORLD_BORDER - getVehicleRadius(veh);
+        veh.x = Math.max(-limit, Math.min(limit, cp.x));
+        veh.y = Math.max(0, Math.min(100, cp.y));
+        veh.z = Math.max(-limit, Math.min(limit, cp.z));
+        veh.vy = Math.max(-45, Math.min(45, cp.vy || 0));
+        veh.rotY = cp.rotY;
+        veh.speed = Math.max(-18, Math.min(veh.boostSpeed * 1.15, cp.speed));
+        if (typeof cp.pitch === 'number' && Number.isFinite(cp.pitch)) veh.pitch = cp.pitch;
+        if (typeof cp.roll === 'number' && Number.isFinite(cp.roll)) veh.roll = cp.roll;
+        if (typeof cp.steerAngle === 'number' && Number.isFinite(cp.steerAngle)) {
+          veh.steerAngle = cp.steerAngle;
+        }
+      } else if (veh.category === 'plane') {
         const targetThrottle = inp.forward > 0.05 ? 1 : inp.forward < -0.05 ? -0.4 : 0.22;
         const maxSpd = inp.boost ? veh.boostSpeed : veh.maxSpeed;
         veh.speed += targetThrottle * veh.accel * dt;
@@ -1513,6 +1543,16 @@ export function stepOpenWorld(
       p.rotY = veh.rotY;
       p.speed = veh.speed;
     } else if (!activeVeh) {
+      if (canAdoptGuestPose && cp && Math.hypot(cp.x - p.x, cp.z - p.z) < 28) {
+        const limit = WORLD_BORDER - 0.62;
+        p.x = Math.max(-limit, Math.min(limit, cp.x));
+        p.y = Math.max(0, Math.min(110, cp.y));
+        p.z = Math.max(-limit, Math.min(limit, cp.z));
+        p.vy = Math.max(-45, Math.min(45, cp.vy || 0));
+        if (!inp.fire) p.rotY = cp.rotY;
+        p.speed = Math.max(-14, Math.min(14, cp.speed));
+        p.jetpackActive = Boolean(p.hasJetpack && inp.boost);
+      } else {
       // 5. UNITY / UNREAL-GRADE CAMERA-RELATIVE 3RD-PERSON ON-FOOT CONTROLLER (Calm & Smooth!)
       const maxWalkSpeed = inp.boost ? 9.6 : 5.6;
       let moveX = 0;
@@ -1579,6 +1619,7 @@ export function stepOpenWorld(
       if (p.y > 110) {
         p.y = 110;
         p.vy = Math.min(0, p.vy);
+      }
       }
     }
 
@@ -2040,5 +2081,414 @@ export function stepOpenWorld(
     starCollectedBy,
     cheatTriggeredBy,
     explosionTriggered,
+  };
+}
+
+/**
+ * Zero-Lag Distributed Local Movement for Guests:
+ * Runs the exact same vehicle / flying / on-foot / building / solid-ramp / vehicle collision physics
+ * at 60fps on the Guest's own device for their own character/driven vehicle!
+ */
+export function stepLocalOpenWorldMovement(
+  world: OpenWorldSnapshot,
+  layout: CityLayout,
+  localPlayerId: string,
+  inp: OpenWorldInput,
+  dtSec: number
+): void {
+  const p = world.players.find((pl) => pl.id === localPlayerId);
+  if (!p || (p.wastedTimer && p.wastedTimer > 0)) return;
+
+  const rawDt = Math.min(0.05, Math.max(0.001, dtSec));
+  const timeScale = world.modifiers.slowMotion ? 0.42 : 1.0;
+  const dt = rawDt * timeScale;
+  const gravity = 28.0;
+
+  const destroyedSet = new Set<number>(world.destroyedBuildingIds ?? []);
+  const allRamps = [...layout.ramps, ...world.dynamicRamps];
+  const rgsBuildings: CityBuilding[] = [
+    ...layout.buildings.filter((b) => !destroyedSet.has(b.id)),
+    ...world.rgsProps
+      .filter((pr) => pr.kind === 'house' || pr.kind === 'crate' || pr.kind === 'barrier')
+      .map((pr) => ({
+        id: 5000 + pr.id,
+        x: pr.x,
+        z: pr.z,
+        w: pr.kind === 'house' ? 11 : pr.kind === 'barrier' ? 4.5 : 2.6,
+        d: pr.kind === 'house' ? 10 : pr.kind === 'barrier' ? 1.2 : 2.6,
+        h: pr.kind === 'house' ? 9 : pr.kind === 'barrier' ? 1.4 : 2.6,
+        color: 0xffffff,
+        roofAccent: 0xffffff,
+      })),
+  ];
+
+  const activeVeh = p.vehicleId ? world.vehicles.find((v) => v.id === p.vehicleId) || null : null;
+  const isDriverOfVeh = Boolean(activeVeh && activeVeh.driverId === p.id);
+
+  if (activeVeh && isDriverOfVeh) {
+    const veh = activeVeh;
+    if (veh.category === 'plane') {
+      const targetThrottle = inp.forward > 0.05 ? 1 : inp.forward < -0.05 ? -0.4 : 0.22;
+      const maxSpd = inp.boost ? veh.boostSpeed : veh.maxSpeed;
+      veh.speed += targetThrottle * veh.accel * dt;
+      veh.speed = Math.max(0, Math.min(maxSpd, veh.speed));
+
+      const canLift = veh.speed > 16;
+      const climbInput = inp.boost ? 1 : inp.descend ? -1 : 0;
+      const targetVy = canLift
+        ? climbInput * 18 + (veh.y < 1.5 && inp.forward > 0.3 ? 5 : 0)
+        : -9;
+      veh.vy += (targetVy - veh.vy) * Math.min(1, dt * 4.5);
+      veh.y = Math.max(0, Math.min(95, veh.y + veh.vy * dt));
+
+      veh.rotY -= inp.turn * veh.turnRate * dt;
+      const nextX = veh.x - Math.sin(veh.rotY) * veh.speed * dt;
+      const nextZ = veh.z - Math.cos(veh.rotY) * veh.speed * dt;
+      const col = resolveBuildingCollision(nextX, veh.y, nextZ, 3.0, rgsBuildings);
+      veh.x = col.x;
+      veh.z = col.z;
+      if (col.hit) veh.speed *= 0.25;
+
+      const targetPitch = Math.max(-0.35, Math.min(0.42, veh.vy * 0.02));
+      const targetRoll = -inp.turn * (veh.y > 1.5 ? 0.48 : 0.08);
+      veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * 6);
+      veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 6);
+      veh.steerAngle =
+        (veh.steerAngle ?? 0) + (-inp.turn * 0.38 - (veh.steerAngle ?? 0)) * Math.min(1, dt * 8);
+    } else if (veh.canFly) {
+      const targetClimb = inp.boost ? 20 : inp.descend ? -16 : 0;
+      veh.vy += (targetClimb - veh.vy) * Math.min(1, dt * 5.0);
+      veh.y = Math.max(0, Math.min(82, veh.y + veh.vy * dt));
+
+      const maxFly = inp.boost ? veh.boostSpeed : veh.maxSpeed;
+      if (Math.abs(inp.forward) > 0.05) {
+        veh.speed += inp.forward * veh.accel * dt;
+      } else {
+        veh.speed *= Math.max(0, 1 - dt * 2.4);
+      }
+      veh.speed = Math.max(-14, Math.min(maxFly, veh.speed));
+      veh.rotY -= inp.turn * veh.turnRate * dt;
+
+      const nextX = veh.x - Math.sin(veh.rotY) * veh.speed * dt;
+      const nextZ = veh.z - Math.cos(veh.rotY) * veh.speed * dt;
+      const col = resolveBuildingCollision(nextX, veh.y, nextZ, 2.6, rgsBuildings);
+      veh.x = col.x;
+      veh.z = col.z;
+      if (col.hit) veh.speed *= -0.25;
+
+      const targetPitch = -Math.max(-0.26, Math.min(0.26, veh.speed * 0.008));
+      const targetRoll = -inp.turn * 0.32;
+      veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * 6);
+      veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 6);
+      veh.steerAngle = 0;
+    } else {
+      const topSpeed = inp.boost ? veh.boostSpeed : veh.maxSpeed;
+      const brakeHold = veh.brakeHoldSec ?? 0;
+
+      if (inp.forward > 0.05) {
+        veh.brakeHoldSec = 0;
+        if (veh.speed < -0.5) {
+          veh.speed = Math.min(0, veh.speed + veh.accel * 2.2 * dt);
+        } else {
+          veh.speed += inp.forward * veh.accel * (inp.boost ? 1.25 : 1.0) * dt;
+        }
+      } else if (inp.forward < -0.05) {
+        if (veh.speed > 0.9) {
+          veh.speed = Math.max(0, veh.speed - veh.accel * 2.3 * dt);
+          veh.brakeHoldSec = 0;
+        } else if (brakeHold < 0.2) {
+          veh.speed = 0;
+          veh.brakeHoldSec = brakeHold + dt;
+        } else {
+          veh.speed += inp.forward * veh.accel * 0.6 * dt;
+        }
+      } else {
+        veh.brakeHoldSec = 0;
+        veh.speed *= Math.max(0, 1 - dt * 3.2);
+        if (Math.abs(veh.speed) < 0.2) veh.speed = 0;
+      }
+      veh.speed = Math.max(-12, Math.min(topSpeed, veh.speed));
+
+      for (const pr of world.rgsProps) {
+        if (pr.kind === 'boostpad' && Math.hypot(pr.x - veh.x, pr.z - veh.z) < 4.0) {
+          veh.speed = Math.max(veh.speed, veh.boostSpeed * 1.05);
+        }
+      }
+
+      const targetSteer = -inp.turn * 0.44;
+      veh.steerAngle =
+        (veh.steerAngle ?? 0) + (targetSteer - (veh.steerAngle ?? 0)) * Math.min(1, dt * 8.5);
+
+      const absSpd = Math.abs(veh.speed);
+      if (absSpd > 0.4) {
+        const dirSign = veh.speed >= 0 ? 1 : -1;
+        const speedRatio = Math.min(1, absSpd / 14);
+        const highSpeedDamp = 1 - Math.min(0.28, Math.max(0, absSpd - 22) / 90);
+        const turnFactor = (0.52 + speedRatio * 0.48) * highSpeedDamp;
+        veh.rotY -= inp.turn * veh.turnRate * turnFactor * dt * dirSign;
+      } else if (veh.category === 'tank' && Math.abs(inp.turn) > 0.1) {
+        veh.rotY -= inp.turn * 1.35 * dt;
+      }
+
+      const prevRamp = getRampHeight(veh.x, veh.z, allRamps);
+      const nextX = veh.x - Math.sin(veh.rotY) * veh.speed * dt;
+      const nextZ = veh.z - Math.cos(veh.rotY) * veh.speed * dt;
+      const colRadius =
+        veh.category === 'superbike' ||
+        veh.category === 'cruiser' ||
+        veh.category === 'scooter'
+          ? 0.9
+          : veh.category === 'monster' || veh.category === 'tank' || veh.category === 'truck'
+          ? 2.25
+          : 1.75;
+
+      const col = resolveBuildingCollision(nextX, veh.y, nextZ, colRadius, rgsBuildings);
+      const rampRes = resolveRampInteraction(col.x, veh.y, col.z, colRadius, allRamps);
+      veh.x = rampRes.x;
+      veh.z = rampRes.z;
+      if (col.hit || rampRes.hitWall) {
+        veh.speed *= -0.18;
+      }
+
+      // Local collision against other vehicles
+      for (const other of world.vehicles) {
+        if (other.id === veh.id || Math.abs(other.y - veh.y) > 2.6) continue;
+        const minDist = getVehicleRadius(veh) + getVehicleRadius(other);
+        const dx = veh.x - other.x;
+        const dz = veh.z - other.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 0.0001 && d2 < minDist * minDist) {
+          const d = Math.sqrt(d2);
+          const overlap = minDist - d;
+          veh.x = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, veh.x + (dx / d) * overlap));
+          veh.z = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, veh.z + (dz / d) * overlap));
+          if (Math.abs(veh.speed) > 4) veh.speed *= 0.65;
+        }
+      }
+
+      const ramp = { height: rampRes.height, slope: rampRes.slope };
+      if (prevRamp.height > 1.8 && ramp.height < 0.5 && veh.speed > 8 && veh.y > 1.6) {
+        veh.vy = Math.max(veh.vy, veh.speed * 0.48);
+      }
+
+      veh.y += veh.vy * dt;
+      veh.vy -= gravity * dt;
+      const onGround = veh.y <= ramp.height + 0.08;
+      if (veh.y <= ramp.height) {
+        veh.y = ramp.height;
+        veh.vy = 0;
+      }
+
+      const isBike =
+        veh.category === 'superbike' ||
+        veh.category === 'cruiser' ||
+        veh.category === 'scooter';
+      const doingWheelie =
+        veh.canWheelie &&
+        onGround &&
+        veh.speed > 6 &&
+        Boolean(inp.wheelie || (inp.boost && inp.forward > 0.5 && inp.descend));
+
+      const targetPitch = doingWheelie
+        ? 0.46
+        : !onGround
+        ? Math.max(-0.35, Math.min(0.42, veh.vy * 0.025))
+        : ramp.height > 0.1
+        ? ramp.slope
+        : inp.forward < -0.1 && veh.speed > 2
+        ? -0.05
+        : 0;
+      const targetRoll = isBike
+        ? -inp.turn * Math.min(0.42, Math.abs(veh.speed) * 0.014)
+        : -inp.turn * Math.min(0.07, Math.abs(veh.speed) * 0.002);
+
+      veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * 8.5);
+      veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 9.0);
+    }
+
+    p.x = veh.x;
+    p.y = veh.y;
+    p.z = veh.z;
+    p.vy = veh.vy;
+    p.rotY = veh.rotY;
+    p.speed = veh.speed;
+  } else if (!activeVeh) {
+    if (inp.aiming && typeof inp.cameraYaw === 'number') {
+      p.rotY = lerpAngleShortest(p.rotY, inp.cameraYaw, 18 * dt);
+    }
+
+    const maxWalkSpeed = inp.boost ? 9.6 : 5.6;
+    let moveX = 0;
+    let moveZ = 0;
+
+    if (typeof inp.cameraYaw === 'number') {
+      const fwdX = -Math.sin(inp.cameraYaw);
+      const fwdZ = -Math.cos(inp.cameraYaw);
+      const rightX = Math.cos(inp.cameraYaw);
+      const rightZ = -Math.sin(inp.cameraYaw);
+      moveX = fwdX * inp.forward + rightX * inp.turn;
+      moveZ = fwdZ * inp.forward + rightZ * inp.turn;
+      const mag = Math.hypot(moveX, moveZ);
+      if (mag > 0.06) {
+        const clampedMag = Math.min(1, mag);
+        moveX /= mag;
+        moveZ /= mag;
+        if (!inp.aiming) {
+          const desiredYaw = Math.atan2(-moveX, -moveZ);
+          p.rotY = lerpAngleShortest(p.rotY, desiredYaw, 13.0 * dt);
+        }
+        const targetSpd = clampedMag * maxWalkSpeed;
+        p.speed += (targetSpd - p.speed) * Math.min(1, dt * 12);
+      } else {
+        p.speed *= Math.max(0, 1 - dt * 14);
+        if (Math.abs(p.speed) < 0.15) p.speed = 0;
+      }
+    } else {
+      p.rotY -= inp.turn * 2.8 * dt;
+      p.speed = inp.forward * maxWalkSpeed;
+      moveX = -Math.sin(p.rotY);
+      moveZ = -Math.cos(p.rotY);
+    }
+
+    const nextX = p.x + moveX * p.speed * dt;
+    const nextZ = p.z + moveZ * p.speed * dt;
+    const col = resolveBuildingCollision(nextX, p.y, nextZ, 0.62, rgsBuildings);
+    const floor = resolveRampInteraction(col.x, p.y, col.z, 0.62, allRamps);
+    p.x = floor.x;
+    p.z = floor.z;
+
+    for (const v of world.vehicles) {
+      if (Math.abs(p.y - v.y) > 2.4) continue;
+      const minDist = getVehicleRadius(v) + 0.55;
+      const dx = p.x - v.x;
+      const dz = p.z - v.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 0.0001 && d2 < minDist * minDist) {
+        const d = Math.sqrt(d2);
+        const push = minDist - d;
+        p.x = Math.max(-WORLD_BORDER + 1, Math.min(WORLD_BORDER - 1, p.x + (dx / d) * push));
+        p.z = Math.max(-WORLD_BORDER + 1, Math.min(WORLD_BORDER - 1, p.z + (dz / d) * push));
+      }
+    }
+
+    if (p.hasJetpack && inp.boost) {
+      p.jetpackActive = true;
+      p.vy = Math.min(18, p.vy + 42 * dt);
+    } else {
+      p.jetpackActive = false;
+      if (inp.jump && p.y <= floor.height + 0.16) {
+        const jumpVel =
+          world.modifiers.superJumpLevel === 2
+            ? 30
+            : world.modifiers.superJumpLevel === 1
+            ? 19
+            : 10.8;
+        p.vy = jumpVel;
+      }
+    }
+
+    p.y += p.vy * dt;
+    p.vy -= gravity * dt;
+    if (p.y <= floor.height) {
+      p.y = floor.height;
+      p.vy = 0;
+    }
+    if (p.y > 110) {
+      p.y = 110;
+      p.vy = Math.min(0, p.vy);
+    }
+  }
+}
+
+export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFastDelta {
+  // Only include occupied, moving, or airborne vehicles in the fast 18Hz UDP tick so packet stays < 1.2 KB!
+  const activeVehicles = world.vehicles
+    .filter(
+      (v) =>
+        v.driverId !== null ||
+        (v.passengerIds && v.passengerIds.length > 0) ||
+        Math.abs(v.speed) > 0.15 ||
+        v.y > 0.15
+    )
+    .map((v) => ({
+      id: v.id,
+      x: v.x,
+      y: v.y,
+      z: v.z,
+      vy: v.vy,
+      rotY: v.rotY,
+      pitch: v.pitch,
+      roll: v.roll,
+      speed: v.speed,
+      steerAngle: v.steerAngle,
+      driverId: v.driverId,
+      passengerIds: v.passengerIds,
+      color: v.color,
+    }));
+
+  return {
+    __full: false,
+    elapsedMs: world.elapsedMs,
+    players: world.players.map((p) => ({
+      id: p.id,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      vy: p.vy,
+      rotY: p.rotY,
+      speed: p.speed,
+      vehicleId: p.vehicleId,
+      seatIndex: p.seatIndex,
+      hasJetpack: p.hasJetpack,
+      jetpackActive: p.jetpackActive,
+      health: p.health,
+      infinityHealth: p.infinityHealth,
+      wastedTimer: p.wastedTimer,
+      wantedStars: p.wantedStars,
+      weapon: p.weapon,
+      outfitId: p.outfitId,
+      stars: p.stars,
+      stuntScore: p.stuntScore,
+    })),
+    vehicles: activeVehicles,
+    policeUnits: world.policeUnits,
+    projectiles: world.projectiles,
+    explosions: world.explosions,
+    hitEvents: world.hitEvents,
+    trainProgress: world.train.progress,
+    lastToast: world.lastToast,
+  };
+}
+
+export function mergeOpenWorldFastDelta(
+  prev: OpenWorldSnapshot,
+  delta: OpenWorldFastDelta
+): OpenWorldSnapshot {
+  const playerMap = new Map(delta.players.map((p) => [p.id, p]));
+  const vehMap = new Map(delta.vehicles.map((v) => [v.id, v]));
+
+  const nextPlayers = prev.players.map((p) => {
+    const dp = playerMap.get(p.id);
+    if (!dp) return p;
+    return { ...p, ...dp };
+  });
+
+  const nextVehicles = prev.vehicles.map((v) => {
+    const dv = vehMap.get(v.id);
+    if (!dv) return v;
+    return { ...v, ...dv };
+  });
+
+  return {
+    ...prev,
+    elapsedMs: delta.elapsedMs,
+    players: nextPlayers,
+    vehicles: nextVehicles,
+    policeUnits: delta.policeUnits,
+    projectiles: delta.projectiles,
+    explosions: delta.explosions,
+    hitEvents: delta.hitEvents,
+    train: sampleTrainTransform(delta.trainProgress),
+    lastToast: delta.lastToast,
   };
 }

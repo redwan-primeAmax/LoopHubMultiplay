@@ -10,15 +10,19 @@ import {
   Bike,
   Camera,
   Car,
+  ChevronsUp,
   Crosshair,
   Flame,
   Heart,
+  LogOut,
   Megaphone,
   Phone,
   Plane,
+  Rocket,
   ShieldAlert,
   Star,
   Target,
+  TrendingUp,
   Users,
   Volume2,
   VolumeX,
@@ -44,16 +48,20 @@ import {
   ProceduralCharacterHandle,
 } from './characterMesh';
 import {
+  buildOpenWorldFastDelta,
   createInitialOpenWorld,
   DINO_PARK_CENTER,
   generateCityLayout,
+  mergeOpenWorldFastDelta,
   RAIL_TRACK_HALF,
   sampleTrainTransform,
+  stepLocalOpenWorldMovement,
   stepOpenWorld,
 } from './engine';
 import { WEAPON_CATALOG } from './cheats';
 import {
   OpenWorldCommand,
+  OpenWorldFastDelta,
   OpenWorldInput,
   OpenWorldPlayer,
   OpenWorldSnapshot,
@@ -170,6 +178,8 @@ export default function OpenWorld3D({
 
   // Track driving state & smooth progressive steering ramp
   const inVehicleRef = useRef(false);
+  const isFlyingAirRef = useRef(false);
+  const nitroBurstUntilRef = useRef(0);
   const smoothSteerRef = useRef(0);
   const joystickRef = useRef<JoystickVector>({ x: 0, y: 0 });
   const localInputRef = useRef({
@@ -183,6 +193,7 @@ export default function OpenWorld3D({
     fire: false,
     aimHold: false,
     jumpQueued: false,
+    localJumpQueued: false,
     toggleVehicleQueued: false,
   });
 
@@ -215,7 +226,8 @@ export default function OpenWorld3D({
 
   useEffect(() => {
     aimActiveRef.current = aimActive && !inVehicle;
-  }, [aimActive, inVehicle]);
+    isFlyingAirRef.current = isFlyingAir;
+  }, [aimActive, inVehicle, isFlyingAir]);
 
   // Reset directional keys ONLY on mount/dismount (NOT when altitude/jetpack/passengers change, so holding GAS never drops!)
   useEffect(() => {
@@ -252,6 +264,7 @@ export default function OpenWorld3D({
 
   const triggerJump = useCallback(() => {
     localInputRef.current.jumpQueued = true;
+    localInputRef.current.localJumpQueued = true;
     soundFx.playJump();
   }, []);
 
@@ -328,9 +341,15 @@ export default function OpenWorld3D({
         localInputRef.current.right = true;
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || key === 'shift') {
         localInputRef.current.boost = true;
+        if (!e.repeat && !isFlyingAirRef.current) {
+          nitroBurstUntilRef.current = performance.now() + 1800;
+        }
       } else if (e.code === 'Space' || key === ' ') {
         e.preventDefault();
-        if (!e.repeat) localInputRef.current.jumpQueued = true;
+        if (!e.repeat) {
+          localInputRef.current.jumpQueued = true;
+          localInputRef.current.localJumpQueued = true;
+        }
         localInputRef.current.boost = true;
       } else if (e.code === 'KeyQ' || key === 'q') {
         e.preventDefault();
@@ -421,28 +440,38 @@ export default function OpenWorld3D({
           jump: Boolean(prev?.jump || inc.jump),
           toggleVehicle: Boolean(prev?.toggleVehicle || inc.toggleVehicle),
           command: inc.command ?? prev?.command,
+          clientPose: inc.clientPose ?? prev?.clientPose,
         });
       },
       onGameState: (_tick, payload) => {
         if (isHost) return;
-        const remote = payload as OpenWorldSnapshot;
-        if (remote && Array.isArray(remote.players)) {
-          remoteTargetRef.current = remote;
+        if (!payload || typeof payload !== 'object') return;
+        const maybeDelta = payload as OpenWorldFastDelta | OpenWorldSnapshot;
+        if (maybeDelta.__full === false) {
+          remoteTargetRef.current = mergeOpenWorldFastDelta(
+            remoteTargetRef.current,
+            maybeDelta
+          );
           lastRemoteSnapAtRef.current = performance.now();
+        } else {
+          const remote = maybeDelta as OpenWorldSnapshot;
+          if (Array.isArray(remote.players)) {
+            remoteTargetRef.current = remote;
+            lastRemoteSnapAtRef.current = performance.now();
+          }
         }
       },
     });
   }, [controller, isHost]);
 
-  // Build local input payload — smooth progressive steering ramp + strict vehicle/foot isolation
-  const buildLocalInputPayload = useCallback((): OpenWorldInput => {
+  // Sample current analog/button steering & throttle without consuming network one-shot flags
+  const sampleAnalogControls = useCallback((consumeLocalJump: boolean): OpenWorldInput => {
     const li = localInputRef.current;
     const driving = inVehicleRef.current;
     const joy = driving ? { x: 0, y: 0 } : joystickRef.current;
     const keyForward = (li.up ? 1 : 0) - (li.down ? 1 : 0);
     const keyTurn = (li.right ? 1 : 0) - (li.left ? 1 : 0);
 
-    // Progressive steering ramp so Left/Right UI buttons turn cars fluidly instead of snapping!
     if (driving) {
       const targetSteer = Math.max(-1, Math.min(1, keyTurn));
       const rate = Math.abs(targetSteer) > 0.05 ? 0.24 : 0.34;
@@ -454,32 +483,87 @@ export default function OpenWorld3D({
       smoothSteerRef.current = 0;
     }
 
-    const forward = Math.max(-1, Math.min(1, keyForward + joy.y));
+    const burstActive = !isFlyingAirRef.current && performance.now() < nitroBurstUntilRef.current;
+    const boostActive = li.boost || burstActive;
+    // 1-Tap Nitro in a land vehicle auto-propels forward super fast unless player hits brake!
+    const rawForward = Math.max(-1, Math.min(1, keyForward + joy.y));
+    const forward = driving && burstActive && !li.down ? Math.max(1, rawForward) : rawForward;
     const turn = driving
       ? Math.max(-1, Math.min(1, smoothSteerRef.current))
       : Math.max(-1, Math.min(1, keyTurn + joy.x));
 
-    const payload: OpenWorldInput = {
+    const localJump = consumeLocalJump ? li.localJumpQueued : false;
+    if (consumeLocalJump) li.localJumpQueued = false;
+
+    return {
       forward,
       turn,
       cameraYaw: camYawRef.current,
       cameraPitch: camPitchRef.current,
       aiming: aimActiveRef.current || li.aimHold,
-      boost: li.boost,
+      boost: boostActive,
       descend: li.descend,
       wheelie: li.wheelie,
       fire: li.fire,
+      jump: localJump,
+    };
+  }, []);
+
+  // Build local input payload — attaches Guest's 60fps local pose for zero-lag distributed WiFi sync!
+  const buildLocalInputPayload = useCallback((): OpenWorldInput => {
+    const li = localInputRef.current;
+    const base = sampleAnalogControls(false);
+
+    let clientPose: OpenWorldInput['clientPose'] = undefined;
+    if (!isHost) {
+      const localP = worldRef.current.players.find((pl) => pl.id === localPlayerId);
+      if (localP && !(localP.wastedTimer && localP.wastedTimer > 0)) {
+        const drivenVeh = localP.vehicleId
+          ? worldRef.current.vehicles.find(
+              (v) => v.id === localP.vehicleId && v.driverId === localPlayerId
+            ) || null
+          : null;
+        if (drivenVeh) {
+          clientPose = {
+            x: drivenVeh.x,
+            y: drivenVeh.y,
+            z: drivenVeh.z,
+            vy: drivenVeh.vy,
+            rotY: drivenVeh.rotY,
+            speed: drivenVeh.speed,
+            pitch: drivenVeh.pitch,
+            roll: drivenVeh.roll,
+            steerAngle: drivenVeh.steerAngle,
+            vehicleId: drivenVeh.id,
+          };
+        } else if (!localP.vehicleId) {
+          clientPose = {
+            x: localP.x,
+            y: localP.y,
+            z: localP.z,
+            vy: localP.vy,
+            rotY: localP.rotY,
+            speed: localP.speed,
+            vehicleId: null,
+          };
+        }
+      }
+    }
+
+    const payload: OpenWorldInput = {
+      ...base,
       jump: li.jumpQueued,
       toggleVehicle: li.toggleVehicleQueued,
       command: pendingCommandRef.current ?? undefined,
+      clientPose,
     };
     li.jumpQueued = false;
     li.toggleVehicleQueued = false;
     pendingCommandRef.current = null;
     return payload;
-  }, []);
+  }, [isHost, localPlayerId, sampleAnalogControls]);
 
-  // Guests transmit local input at 25Hz
+  // Guests transmit local input + compact pose at 25Hz over fast unordered UDP channel
   useEffect(() => {
     if (isHost) return;
     const timer = window.setInterval(() => {
@@ -770,9 +854,9 @@ export default function OpenWorld3D({
     const bldgMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
     const bldgInst = new THREE.InstancedMesh(bldgGeo, bldgMat, Math.max(1, cityBuildings.length));
     const bldgRoofInst = new THREE.InstancedMesh(bldgGeo, bldgMat, Math.max(1, cityBuildings.length));
-    const bldgIndexById = new Map<string, number>();
-    const cityBuildingById = new Map<string, (typeof cityBuildings)[number]>();
-    const destroyedRubbleMeshes = new Map<string, THREE.Group>();
+    const bldgIndexById = new Map<number, number>();
+    const cityBuildingById = new Map<number, (typeof cityBuildings)[number]>();
+    const destroyedRubbleMeshes = new Map<number, THREE.Group>();
     const rubbleBlockGeo = trackGeo(new THREE.DodecahedronGeometry(1.15, 0));
     const rubbleDarkMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x475569 }));
     const rubbleCharMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
@@ -1093,8 +1177,17 @@ export default function OpenWorld3D({
     let lastSimTime = performance.now();
     let lastUiSync = 0;
     let lastNetBroadcast = 0;
+    let lastFullSyncAt = 0;
+    let lastStructSig = '';
     let netTick = 0;
     let nightBlend = 0;
+
+    const getStructSig = (w: OpenWorldSnapshot) =>
+      `${w.vehicles.length}|${w.dynamicRamps.length}|${w.rgsProps.length}|${
+        w.destroyedBuildingIds?.length ?? 0
+      }|${w.creatures.length}|${w.stars.filter((s) => s.active).length}|${
+        w.modifiers.nightMode ? 1 : 0
+      }${w.modifiers.slowMotion ? 1 : 0}${w.modifiers.superJumpLevel}`;
 
     const stepHostPhysics = (now: number) => {
       if (!isHost) return;
@@ -1125,10 +1218,24 @@ export default function OpenWorld3D({
         if (explosionTriggered) soundFx.playDash();
       }
 
-      if (now - lastNetBroadcast >= 66) {
+      if (now - lastNetBroadcast >= 55) {
         lastNetBroadcast = now;
         netTick++;
-        controller.broadcastGameState(netTick, worldRef.current);
+        const sig = getStructSig(worldRef.current);
+        const needFull =
+          lastFullSyncAt === 0 || now - lastFullSyncAt >= 650 || sig !== lastStructSig;
+        if (needFull) {
+          lastFullSyncAt = now;
+          lastStructSig = sig;
+          controller.broadcastGameState(
+            netTick,
+            { ...worldRef.current, __full: true },
+            { reliable: true }
+          );
+        } else {
+          // Single-MTU (<1.2 KB) fast delta over unordered UDP channel — zero WiFi fragmentation!
+          controller.broadcastGameState(netTick, buildOpenWorldFastDelta(worldRef.current));
+        }
       }
     };
 
@@ -1154,36 +1261,52 @@ export default function OpenWorld3D({
       if (isHost) {
         if (!studio.isSoftwareGl) stepHostPhysics(now);
       } else {
-        // 60fps Guest Velocity Dead-Reckoning + Local Input Prediction (zero stutter on WiFi/Hotspot!)
+        // ZERO-LAG DISTRIBUTED GUEST SIMULATION:
+        // 1) Local player (and vehicle driven by local player) runs full 60fps local physics (0ms latency!)
+        // 2) Other players, other vehicles, police & creatures interpolate smoothly at 60fps from Host deltas!
         const target = remoteTargetRef.current;
         const cur = worldRef.current;
         const alpha = 1 - Math.exp(-15 * dt);
-        const snapAge = lastRemoteSnapAtRef.current > 0
-          ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
-          : 0;
-        const li = localInputRef.current;
-        const localFwd = (li.up ? 1 : 0) - (li.down ? 1 : 0) + (inVehicleRef.current ? 0 : joystickRef.current.y);
+        const snapAge =
+          lastRemoteSnapAtRef.current > 0
+            ? Math.min(0.14, Math.max(0, (now - lastRemoteSnapAtRef.current) / 1000))
+            : 0;
 
-        const blendedPlayers = target.players.map((tp) => {
-          const cp = cur.players.find((x) => x.id === tp.id);
-          if (!cp) return tp;
-          let predX = tp.x - Math.sin(tp.rotY) * tp.speed * snapAge;
-          let predZ = tp.z - Math.cos(tp.rotY) * tp.speed * snapAge;
-          if (tp.id === localPlayerId && !tp.vehicleId && Math.abs(localFwd) > 0.08 && Math.abs(tp.speed) < 0.5) {
-            predX -= Math.sin(camYawRef.current) * localFwd * 5.2 * snapAge;
-            predZ -= Math.cos(camYawRef.current) * localFwd * 5.2 * snapAge;
-          }
-          return {
-            ...tp,
-            x: cp.x + (predX - cp.x) * alpha,
-            y: cp.y + (tp.y - cp.y) * alpha,
-            z: cp.z + (predZ - cp.z) * alpha,
-            rotY: lerpAngle(cp.rotY, tp.rotY, alpha),
-          };
-        });
+        const targetMe = target.players.find((x) => x.id === localPlayerId);
+        const curMe = cur.players.find((x) => x.id === localPlayerId);
+        const localOwnedVehicleId =
+          targetMe?.vehicleId &&
+          target.vehicles.some((v) => v.id === targetMe.vehicleId && v.driverId === localPlayerId)
+            ? targetMe.vehicleId
+            : null;
+        const vehicleSwitched = Boolean(curMe && targetMe && curMe.vehicleId !== targetMe.vehicleId);
+        const isWastedOrRespawning = Boolean(
+          (targetMe?.wastedTimer && targetMe.wastedTimer > 0) ||
+            (curMe?.wastedTimer && curMe.wastedTimer > 0)
+        );
+
         const blendedVehicles = target.vehicles.map((tv) => {
           const cv = cur.vehicles.find((x) => x.id === tv.id);
-          if (!cv) return tv;
+          if (!cv) return { ...tv };
+          // Keep Guest's own driven vehicle under 100% 60fps local physics unless just mounted or teleported!
+          if (tv.id === localOwnedVehicleId && !vehicleSwitched && !isWastedOrRespawning) {
+            const distFromHost = Math.hypot(tv.x - cv.x, tv.z - cv.z);
+            if (distFromHost < 18) {
+              return {
+                ...tv,
+                x: cv.x,
+                y: cv.y,
+                z: cv.z,
+                vy: cv.vy,
+                rotY: cv.rotY,
+                pitch: cv.pitch,
+                roll: cv.roll,
+                speed: cv.speed,
+                steerAngle: cv.steerAngle,
+                brakeHoldSec: cv.brakeHoldSec,
+              };
+            }
+          }
           const predX = tv.x - Math.sin(tv.rotY) * tv.speed * snapAge;
           const predZ = tv.z - Math.cos(tv.rotY) * tv.speed * snapAge;
           const predY = Math.max(0, tv.y + tv.vy * snapAge);
@@ -1197,6 +1320,39 @@ export default function OpenWorld3D({
             roll: cv.roll + (tv.roll - cv.roll) * alpha,
           };
         });
+
+        const blendedPlayers = target.players.map((tp) => {
+          const cp = cur.players.find((x) => x.id === tp.id);
+          if (!cp) return { ...tp };
+          if (tp.id === localPlayerId) {
+            const isPassengerOnly = Boolean(tp.vehicleId && tp.vehicleId !== localOwnedVehicleId);
+            const distFromHost = Math.hypot(tp.x - cp.x, tp.z - cp.z);
+            // Only snap Guest's local position when mounting/exiting, respawning, riding as passenger, or teleported!
+            if (vehicleSwitched || isWastedOrRespawning || isPassengerOnly || distFromHost > 18) {
+              return { ...tp };
+            }
+            return {
+              ...tp,
+              x: cp.x,
+              y: cp.y,
+              z: cp.z,
+              vy: cp.vy,
+              rotY: cp.rotY,
+              speed: cp.speed,
+              jetpackActive: cp.jetpackActive,
+            };
+          }
+          const predX = tp.x - Math.sin(tp.rotY) * tp.speed * snapAge;
+          const predZ = tp.z - Math.cos(tp.rotY) * tp.speed * snapAge;
+          return {
+            ...tp,
+            x: cp.x + (predX - cp.x) * alpha,
+            y: cp.y + (tp.y - cp.y) * alpha,
+            z: cp.z + (predZ - cp.z) * alpha,
+            rotY: lerpAngle(cp.rotY, tp.rotY, alpha),
+          };
+        });
+
         const blendedPolice = target.policeUnits.map((tc) => {
           const cc = cur.policeUnits.find((x) => x.id === tc.id);
           if (!cc) return tc;
@@ -1209,12 +1365,34 @@ export default function OpenWorld3D({
             rotY: lerpAngle(cc.rotY, tc.rotY, alpha),
           };
         });
+
+        const blendedCreatures = target.creatures.map((tc) => {
+          const cc = cur.creatures.find((x) => x.id === tc.id);
+          if (!cc) return tc;
+          return {
+            ...tc,
+            x: cc.x + (tc.x - cc.x) * Math.min(1, dt * 8),
+            z: cc.z + (tc.z - cc.z) * Math.min(1, dt * 8),
+            rotY: lerpAngle(cc.rotY, tc.rotY, Math.min(1, dt * 8)),
+          };
+        });
+
         worldRef.current = {
           ...target,
           players: blendedPlayers,
           vehicles: blendedVehicles,
           policeUnits: blendedPolice,
+          creatures: blendedCreatures,
         };
+
+        // Run Guest's own 60fps vehicle / on-foot movement locally — instant 0ms response!
+        stepLocalOpenWorldMovement(
+          worldRef.current,
+          layout,
+          localPlayerId,
+          sampleAnalogControls(true),
+          dt
+        );
       }
 
       const world = worldRef.current;
@@ -2209,7 +2387,7 @@ export default function OpenWorld3D({
           </div>
         </div>
 
-        {/* BOTTOM-RIGHT: ALWAYS-VISIBLE VEHICLE ENTER/EXIT, MULTI-SEAT GUNNER/MISSILE FIRE & RELIABLE GAS */}
+        {/* BOTTOM-RIGHT: ICON-ONLY ACTION CONTROLS + 1-TAP NITRO/SPRINT BURST */}
         <div className="pointer-events-auto absolute bottom-3 right-3 z-20 flex items-end gap-2">
           {!inVehicle ? (
             <>
@@ -2219,27 +2397,25 @@ export default function OpenWorld3D({
                   tabIndex={-1}
                   onClick={() => setAimActive((a) => !a)}
                   aria-label="Toggle Aim"
-                  className={`flex h-9 w-14 items-center justify-center gap-1 rounded-xl border text-[10px] font-black transition-colors select-none ${
+                  title="Toggle Aim"
+                  className={`flex h-11 w-11 items-center justify-center rounded-xl border-2 transition-colors active:scale-95 select-none ${
                     aimActive
                       ? 'border-amber-300 bg-amber-500 text-slate-950'
                       : 'border-white/20 bg-[#070D19]/92 text-slate-200 hover:bg-white/10'
                   }`}
                 >
-                  <Target className="h-3.5 w-3.5" />
-                  AIM
+                  <Target className="h-5 w-5" />
                 </button>
                 <button
                   type="button"
                   tabIndex={-1}
                   data-testid="foot-fire-btn"
-                  aria-label="Fire Weapon"
+                  aria-label={me?.weapon === 'fists' ? 'Punch' : 'Fire Weapon'}
+                  title={me?.weapon === 'fists' ? 'Punch' : 'Fire Weapon'}
                   {...holdKey('fire')}
-                  className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl border-2 border-rose-400/80 bg-rose-600/90 text-white shadow-lg active:scale-95 select-none touch-none"
+                  className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-rose-400/80 bg-rose-600/90 text-white shadow-lg active:scale-95 select-none touch-none"
                 >
-                  <Crosshair className="h-5 w-5" />
-                  <span className="text-[9px] font-black uppercase">
-                    {me?.weapon === 'fists' ? 'PUNCH' : 'FIRE'}
-                  </span>
+                  <Crosshair className="h-6 w-6" />
                 </button>
               </div>
 
@@ -2250,109 +2426,156 @@ export default function OpenWorld3D({
                     tabIndex={-1}
                     data-testid="vehicle-enter-btn"
                     onClick={triggerToggleVehicle}
-                    className="flex h-11 items-center gap-1.5 rounded-xl border-2 border-emerald-300 bg-emerald-500 px-3.5 text-xs font-black text-slate-950 shadow-xl active:scale-95 whitespace-nowrap select-none"
+                    aria-label={nearestVeh.driverId ? 'Sit in Vehicle' : 'Ride Vehicle'}
+                    title={`${nearestVeh.name} (E)`}
+                    className="flex h-12 min-w-[48px] items-center justify-center gap-1 rounded-xl border-2 border-emerald-300 bg-emerald-500 px-3 text-xs font-black text-slate-950 shadow-xl active:scale-95 select-none"
                   >
                     {nearestVeh.category === 'helicopter' || nearestVeh.category === 'plane' ? (
-                      <Plane className="h-4 w-4" />
+                      <Plane className="h-5 w-5" />
                     ) : nearestVeh.category === 'superbike' ||
                       nearestVeh.category === 'cruiser' ||
                       nearestVeh.category === 'scooter' ? (
-                      <Bike className="h-4 w-4" />
+                      <Bike className="h-5 w-5" />
                     ) : (
-                      <Car className="h-4 w-4" />
+                      <Car className="h-5 w-5" />
                     )}
-                    {nearestVeh.driverId
-                      ? `SIT ${nearestVeh.name.split(' ')[0]} (${1 + (nearestVeh.passengerIds?.length ?? 0)}/${nearestVeh.maxSeats ?? 2})`
-                      : `RIDE ${nearestVeh.name.split(' ')[0]}`}
+                    {nearestVeh.driverId && (
+                      <span className="font-mono text-[10px]">
+                        {1 + (nearestVeh.passengerIds?.length ?? 0)}/{nearestVeh.maxSeats ?? 2}
+                      </span>
+                    )}
                   </button>
                 )}
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <GameActionButton
-                    label={isJetpackMode ? 'Fly Up' : 'Sprint'}
+                    label={isJetpackMode ? 'Fly Up' : 'Sprint Boost'}
+                    iconOnly
                     variant="primary"
-                    icon={<Zap className="h-3.5 w-3.5" />}
+                    icon={isJetpackMode ? <Flame className="h-6 w-6" /> : <Zap className="h-6 w-6" />}
+                    onPress={() => {
+                      if (!isJetpackMode) {
+                        nitroBurstUntilRef.current = performance.now() + 1800;
+                        soundFx.playDash();
+                      }
+                    }}
                     onHoldChange={(held) => {
                       localInputRef.current.boost = held;
                     }}
-                    className="h-12 w-16"
+                    className="h-14 w-14 rounded-2xl"
                   />
                   <GameActionButton
                     label="Jump"
+                    iconOnly
+                    icon={<ArrowUp className="h-6 w-6" />}
                     onPress={triggerJump}
-                    className="h-12 w-14"
+                    className="h-14 w-14 rounded-2xl"
                   />
                 </div>
               </div>
             </>
           ) : (
             <>
-              {/* Vehicle Utility Column — EXIT is ALWAYS rendered for driver & passengers */}
+              {/* Vehicle Utility Column — Icon-Only EXIT, Weapon, Wheelie, Descend */}
               <div className="flex flex-col items-end gap-1.5">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     tabIndex={-1}
                     data-testid="vehicle-exit-btn"
+                    aria-label="Exit Vehicle"
+                    title="Exit Vehicle (E)"
                     onClick={triggerToggleVehicle}
-                    className="flex h-10 items-center gap-1 rounded-xl border-2 border-amber-300/80 bg-[#0F172A] px-3 text-xs font-black text-amber-300 shadow-lg active:scale-95 whitespace-nowrap select-none"
+                    className="flex h-11 w-11 items-center justify-center rounded-xl border-2 border-amber-300/80 bg-[#0F172A] text-amber-300 shadow-lg active:scale-95 select-none"
                   >
-                    EXIT (E)
+                    <LogOut className="h-5 w-5" />
                   </button>
                   {canFireFromVehicle && (
                     <button
                       type="button"
                       tabIndex={-1}
                       data-testid="vehicle-fire-btn"
+                      aria-label={canDropAirMissiles ? 'Drop Missile' : isDrivingTank ? 'Fire Cannon' : 'Fire'}
+                      title={canDropAirMissiles ? 'Drop Missile' : isDrivingTank ? 'Fire Cannon' : 'Fire'}
                       {...holdKey('fire')}
-                      className="flex h-10 items-center gap-1 rounded-xl border-2 border-rose-300 bg-rose-600 px-3 text-[11px] font-black text-white shadow-lg active:scale-95 select-none touch-none"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border-2 border-rose-300 bg-rose-600 text-white shadow-lg active:scale-95 select-none touch-none"
                     >
-                      <Crosshair className="h-3.5 w-3.5" />
-                      {canDropAirMissiles ? 'MISSILE' : isDrivingTank ? 'CANNON' : 'FIRE'}
+                      {canDropAirMissiles || isDrivingTank ? (
+                        <Rocket className="h-5 w-5" />
+                      ) : (
+                        <Crosshair className="h-5 w-5" />
+                      )}
                     </button>
                   )}
                   {isDriver && isRidingBike && (
                     <GameActionButton
                       label="Wheelie"
+                      iconOnly
                       variant="primary"
+                      icon={<TrendingUp className="h-5 w-5" />}
                       onHoldChange={(held) => {
                         localInputRef.current.wheelie = held;
                       }}
-                      className="h-10 px-2.5"
+                      className="h-11 w-11"
                     />
                   )}
                   {isDriver && isFlyingAir && (
                     <GameActionButton
-                      label="Down"
-                      icon={<ArrowDown className="h-3.5 w-3.5" />}
+                      label="Descend"
+                      iconOnly
+                      icon={<ArrowDown className="h-5 w-5" />}
                       onHoldChange={(held) => {
                         localInputRef.current.descend = held;
                       }}
-                      className="h-10 px-2.5"
+                      className="h-11 w-11"
                     />
                   )}
                 </div>
 
                 {isDriver && (
-                  <div className="flex items-end gap-1.5">
+                  <div className="flex items-end gap-2">
                     <button
                       type="button"
                       tabIndex={-1}
                       aria-label="Brake or Reverse"
+                      title="Brake / Reverse"
                       {...holdKey('down')}
-                      className="flex h-14 w-16 flex-col items-center justify-center rounded-xl border-2 border-rose-400/70 bg-rose-600/85 text-white shadow-lg active:scale-95 select-none touch-none"
+                      className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-rose-400/75 bg-rose-600/85 text-white shadow-lg active:scale-95 select-none touch-none"
                     >
-                      <ArrowDown className="h-5 w-5" />
-                      <span className="text-[9px] font-black">BRAKE</span>
+                      <ArrowDown className="h-6 w-6" />
                     </button>
                     <button
                       type="button"
                       tabIndex={-1}
-                      aria-label={isFlyingAir ? 'Climb Up' : 'Nitro Boost'}
-                      {...holdKey('boost')}
-                      className="flex h-14 w-16 flex-col items-center justify-center rounded-xl border-2 border-amber-300 bg-amber-500 text-slate-950 shadow-lg active:scale-95 select-none touch-none"
+                      data-testid="openworld-nitro-btn"
+                      aria-label={isFlyingAir ? 'Climb Up' : 'Nitro Turbo'}
+                      title={isFlyingAir ? 'Climb Up' : '1-Tap Nitro Turbo'}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // Ignore
+                        }
+                        localInputRef.current.boost = true;
+                        if (!isFlyingAir) {
+                          nitroBurstUntilRef.current = performance.now() + 1800;
+                          soundFx.playDash();
+                        }
+                      }}
+                      onPointerUp={(e) => {
+                        e.preventDefault();
+                        localInputRef.current.boost = false;
+                      }}
+                      onPointerCancel={() => {
+                        localInputRef.current.boost = false;
+                      }}
+                      onLostPointerCapture={() => {
+                        localInputRef.current.boost = false;
+                      }}
+                      className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-amber-300 bg-amber-500 text-slate-950 shadow-lg active:scale-95 select-none touch-none"
                     >
-                      {isFlyingAir ? <ArrowUp className="h-5 w-5" /> : <Flame className="h-5 w-5" />}
-                      <span className="text-[9px] font-black">{isFlyingAir ? 'CLIMB' : 'NITRO'}</span>
+                      {isFlyingAir ? <ArrowUp className="h-6 w-6" /> : <Flame className="h-6 w-6" />}
                     </button>
                   </div>
                 )}
@@ -2364,11 +2587,11 @@ export default function OpenWorld3D({
                   tabIndex={-1}
                   data-testid="gas-btn"
                   aria-label="Accelerate"
+                  title="Accelerate"
                   {...holdKey('up')}
-                  className="flex h-24 w-14 sm:w-16 flex-col items-center justify-center rounded-2xl border-2 border-emerald-300 bg-emerald-500 text-slate-950 shadow-xl active:scale-95 select-none touch-none"
+                  className="flex h-24 w-14 sm:w-16 items-center justify-center rounded-2xl border-2 border-emerald-300 bg-emerald-500 text-slate-950 shadow-xl active:scale-95 select-none touch-none"
                 >
-                  <ArrowUp className="h-6 w-6" />
-                  <span className="mt-0.5 text-[10px] font-black">GAS</span>
+                  <ChevronsUp className="h-8 w-8" />
                 </button>
               )}
             </>

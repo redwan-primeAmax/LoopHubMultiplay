@@ -3,10 +3,19 @@ import { PlayerTransportKind } from '@/lib/p2p/types';
 export const INITIAL_ARENA_RADIUS = 24;
 export const MIN_ARENA_RADIUS = 7.5;
 
+export interface BumperClientPose {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  rotY: number;
+}
+
 export interface BumperInput {
   moveX: number; // -1 (Left/-X) .. +1 (Right/+X)
   moveZ: number; // -1 (Up/-Z) .. +1 (Down/+Z)
   ram?: boolean;
+  clientPose?: BumperClientPose;
 }
 
 export interface BumperKartState {
