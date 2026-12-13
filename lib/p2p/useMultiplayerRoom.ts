@@ -7,25 +7,30 @@ import { DiscoveredLocalRoom, RoomState } from './types';
 export function useLocalRoomDiscovery(enabled = true): {
   rooms: DiscoveredLocalRoom[];
   scanning: boolean;
+  hasScanned: boolean;
+  scanNow: () => void;
 } {
   const [rooms, setRooms] = useState<DiscoveredLocalRoom[]>([]);
-  const [scanning, setScanning] = useState(enabled);
+  const [scanning, setScanning] = useState(false);
+  const [hasScanned, setHasScanned] = useState(false);
+  const scanCleanupRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
+  const stopActiveScan = useCallback(() => {
+    scanCleanupRef.current?.();
+    scanCleanupRef.current = null;
+  }, []);
+
+  const scanNow = useCallback(() => {
+    if (!enabled) return;
+    stopActiveScan();
+    setScanning(true);
+    setHasScanned(true);
 
     let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) setScanning(true);
-    });
-
     const localMap = new Map<string, DiscoveredLocalRoom>();
     const lanMap = new Map<string, DiscoveredLocalRoom>();
-    let lastSig = '';
 
-    const publishIfChanged = () => {
+    const publish = () => {
       if (cancelled) return;
       const merged = new Map<string, DiscoveredLocalRoom>();
       for (const [code, info] of lanMap.entries()) {
@@ -38,19 +43,9 @@ export function useLocalRoomDiscovery(enabled = true): {
         if (Boolean(a.sameLan) !== Boolean(b.sameLan)) return a.sameLan ? -1 : 1;
         return b.lastSeen - a.lastSeen;
       });
-      const sig = list
-        .map(
-          (r) =>
-            `${r.roomCode}:${r.gameId}:${r.playerCount}:${r.phase}:${r.hostName}:${r.sameLan ? 1 : 0}`
-        )
-        .join('|');
-      if (sig !== lastSig) {
-        lastSig = sig;
-        setRooms(list);
-      }
+      setRooms(list);
     };
 
-    // 1) Same-device instant discovery via BroadcastChannel
     let ch: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
       ch = new BroadcastChannel('lanplay_discovery');
@@ -58,64 +53,60 @@ export function useLocalRoomDiscovery(enabled = true): {
         const data = ev.data;
         if (!data?.roomCode) return;
         localMap.set(data.roomCode, { ...data, lastSeen: Date.now(), sameLan: true });
-        publishIfChanged();
+        publish();
       };
-    }
-
-    // 2) Optional external LAN/WiFi discovery endpoint if configured
-    const roomsApi = process.env.NEXT_PUBLIC_ROOMS_API?.trim();
-    const pollLanRooms = async () => {
-      if (cancelled || !roomsApi) return;
+      // Actively ping hosts to respond immediately during scan
       try {
-        const res = await fetch(roomsApi, { cache: 'no-store' });
-        if (!res.ok || cancelled) return;
-        const json = (await res.json()) as { rooms?: DiscoveredLocalRoom[] };
-        lanMap.clear();
-        if (Array.isArray(json.rooms)) {
-          for (const r of json.rooms) {
-            if (r?.roomCode) {
-              lanMap.set(r.roomCode, r);
-            }
-          }
-        }
-        publishIfChanged();
+        ch.postMessage({ type: 'DISCOVERY_PROBE' });
       } catch {
-        // Offline or unreachable — BroadcastChannel still works seamlessly
+        // Ignore
       }
-    };
-
-    if (roomsApi) {
-      void pollLanRooms();
     }
-    const pollTimer = roomsApi
-      ? setInterval(() => {
-          void pollLanRooms();
-        }, 2500)
-      : null;
 
-    const prune = setInterval(() => {
-      const now = Date.now();
-      let changed = false;
-      for (const [code, info] of localMap.entries()) {
-        if (now - info.lastSeen > 5000) {
-          localMap.delete(code);
-          changed = true;
-        }
-      }
-      if (changed) {
-        publishIfChanged();
-      }
-    }, 2000);
+    const roomsApi = process.env.NEXT_PUBLIC_ROOMS_API?.trim();
+    if (roomsApi) {
+      void fetch(roomsApi, { cache: 'no-store' })
+        .then((res) => (res.ok ? (res.json() as Promise<{ rooms?: DiscoveredLocalRoom[] }>) : null))
+        .then((json) => {
+          if (cancelled || !json?.rooms) return;
+          for (const r of json.rooms) {
+            if (r?.roomCode) lanMap.set(r.roomCode, r);
+          }
+          publish();
+        })
+        .catch(() => {});
+    }
 
-    return () => {
-      cancelled = true;
-      if (pollTimer) clearInterval(pollTimer);
-      clearInterval(prune);
+    const finishTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      publish();
+      setScanning(false);
       ch?.close();
-    };
-  }, [enabled]);
+      ch = null;
+      scanCleanupRef.current = null;
+    }, 2400);
 
-  return { rooms: enabled ? rooms : [], scanning: enabled && scanning };
+    scanCleanupRef.current = () => {
+      cancelled = true;
+      window.clearTimeout(finishTimer);
+      ch?.close();
+      ch = null;
+      setScanning(false);
+    };
+  }, [enabled, stopActiveScan]);
+
+  useEffect(() => {
+    return () => {
+      stopActiveScan();
+    };
+  }, [stopActiveScan]);
+
+  return {
+    rooms: enabled ? rooms : [],
+    scanning: enabled && scanning,
+    hasScanned: enabled && hasScanned,
+    scanNow,
+  };
 }
 
 const EMPTY_PACKET_STATS = { sentCount: 0, receivedCount: 0 };

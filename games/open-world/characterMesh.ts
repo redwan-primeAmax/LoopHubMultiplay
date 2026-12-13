@@ -17,6 +17,7 @@ export interface ProceduralCharacterHandle {
       seatIsDriver?: boolean;
       airborne?: boolean;
       aiming?: boolean;
+      punching?: boolean;
       rgbMode?: boolean;
       elapsedSec?: number;
     }
@@ -231,14 +232,70 @@ export function createProceduralHeroCharacter(
   weaponGroup.position.set(0, -0.58, -0.14);
   armR.add(weaponGroup);
 
-  const pistolMesh = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.11, 0.28), gunMetalMat);
-  pistolMesh.visible = false;
+  const woodGunMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+  const darkGunSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.3,
+    metalness: 0.85,
+  });
+  const grenadeMat = new THREE.MeshStandardMaterial({
+    color: 0x365314,
+    roughness: 0.45,
+    metalness: 0.25,
+  });
 
+  // Pistol (slide + grip)
+  const pistolGroup = new THREE.Group();
+  const pistolSlide = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.075, 0.26), darkGunSteelMat);
+  const pistolGrip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.13, 0.08), woodGunMat);
+  pistolGrip.position.set(0, -0.07, 0.08);
+  pistolGrip.rotation.x = 0.2;
+  pistolGroup.add(pistolSlide, pistolGrip);
+  pistolGroup.visible = false;
+
+  // Detailed Iconic AK-47 Rifle (Wood Stock, Receiver, Pistol Grip, Curved Banana Mag, Handguard, Gas Tube, Barrel, Front Sight)
   const akGroup = new THREE.Group();
-  const akBody = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.62), gunMetalMat);
-  const akStock = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.12, 0.22), accentMat);
-  akStock.position.z = 0.28;
-  akGroup.add(akBody, akStock);
+  const akReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.11, 0.34), darkGunSteelMat);
+  const akStock = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.125, 0.26), woodGunMat);
+  akStock.position.set(0, -0.025, 0.27);
+  akStock.rotation.x = 0.14;
+  const akGrip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.14, 0.075), woodGunMat);
+  akGrip.position.set(0, -0.1, 0.09);
+  akGrip.rotation.x = 0.28;
+  // Curved banana magazine (2-segment curved steel clip)
+  const akMagTop = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.13, 0.085), darkGunSteelMat);
+  akMagTop.position.set(0, -0.11, -0.06);
+  akMagTop.rotation.x = -0.18;
+  const akMagBot = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.12, 0.08), darkGunSteelMat);
+  akMagBot.position.set(0, -0.21, -0.095);
+  akMagBot.rotation.x = -0.45;
+  // Wooden front handguard + upper gas tube
+  const akHandguard = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.09, 0.24), woodGunMat);
+  akHandguard.position.set(0, 0.005, -0.27);
+  const akGasTube = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.02, 0.02, 0.24, 6).rotateX(Math.PI / 2),
+    darkGunSteelMat
+  );
+  akGasTube.position.set(0, 0.06, -0.27);
+  // Long steel barrel + front sight post + muzzle brake
+  const akBarrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.017, 0.019, 0.34, 8).rotateX(Math.PI / 2),
+    darkGunSteelMat
+  );
+  akBarrel.position.set(0, 0.022, -0.49);
+  const akSight = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.065, 0.03), darkGunSteelMat);
+  akSight.position.set(0, 0.065, -0.58);
+  akGroup.add(
+    akReceiver,
+    akStock,
+    akGrip,
+    akMagTop,
+    akMagBot,
+    akHandguard,
+    akGasTube,
+    akBarrel,
+    akSight
+  );
   akGroup.visible = false;
 
   const rpgMesh = new THREE.Mesh(
@@ -247,7 +304,14 @@ export function createProceduralHeroCharacter(
   );
   rpgMesh.visible = false;
 
-  weaponGroup.add(pistolMesh, akGroup, rpgMesh);
+  const grenadeHandGroup = new THREE.Group();
+  const gBody = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 8), grenadeMat);
+  const gPin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.04), gunMetalMat);
+  gPin.position.y = 0.09;
+  grenadeHandGroup.add(gBody, gPin);
+  grenadeHandGroup.visible = false;
+
+  weaponGroup.add(pistolGroup, akGroup, rpgMesh, grenadeHandGroup);
   bodyRoot.add(armL, armR);
 
   let activeProfile: CharacterProfile | undefined = initialProfile;
@@ -307,12 +371,14 @@ export function createProceduralHeroCharacter(
   };
 
   const setWeapon = (weapon: WeaponId) => {
-    pistolMesh.visible = weapon === 'pistol';
+    pistolGroup.visible = weapon === 'pistol';
     akGroup.visible = weapon === 'ak47';
     rpgMesh.visible = weapon === 'rpg';
+    grenadeHandGroup.visible = weapon === 'grenade';
   };
 
   let smoothAim = 0;
+  let smoothPunch = 0;
 
   const update = (
     dt: number,
@@ -324,6 +390,7 @@ export function createProceduralHeroCharacter(
       seatIsDriver?: boolean;
       airborne?: boolean;
       aiming?: boolean;
+      punching?: boolean;
       rgbMode?: boolean;
       elapsedSec?: number;
     }
@@ -373,7 +440,10 @@ export function createProceduralHeroCharacter(
       legR.rotation.x = -swing;
       armL.rotation.x = -swing * 0.8;
       smoothAim += ((opts?.aiming ? 1 : 0) - smoothAim) * Math.min(1, dt * 14);
-      armR.rotation.x = THREE.MathUtils.lerp(swing * 0.8, 1.48, smoothAim);
+      smoothPunch += ((opts?.punching ? 1 : 0) - smoothPunch) * Math.min(1, dt * 24);
+      const baseArmR = THREE.MathUtils.lerp(swing * 0.8, 1.48, smoothAim);
+      armR.rotation.x = THREE.MathUtils.lerp(baseArmR, 1.85, smoothPunch);
+      bodyRoot.rotation.y = smoothPunch * 0.25;
     }
   };
 
@@ -393,6 +463,9 @@ export function createProceduralHeroCharacter(
     visorMat.dispose();
     neonVisorMat.dispose();
     gunMetalMat.dispose();
+    woodGunMat.dispose();
+    darkGunSteelMat.dispose();
+    grenadeMat.dispose();
   };
 
   return {

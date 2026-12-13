@@ -110,26 +110,6 @@ export const GAME_REGISTRY: GameDefinition[] = [
     ],
   },
   {
-    id: 'vault-bluff',
-    title: 'Vault Bluff',
-    category: 'Party',
-    shortDesc: '10-round bluff & raid heist card table with Smuggler, Police, Raid & Bribe cards',
-    tagline:
-      'Outsmart friends and bots over 10 tense rounds! Declare Gold (+10), Cash (+20), or Diamond (+30) claims with Truth or Bluff, empower stashes with Smuggler/Bribe, and intercept rivals during the 6-second Raid Window.',
-    minPlayers: 1,
-    maxPlayers: 10,
-    avgDuration: '10 Rounds',
-    controlsSummary: 'Select Resource + Optional Power Card · Play Truth or Bluff · Raid/Pass in 6s Window',
-    iconBg: 'from-emerald-600 via-green-700 to-amber-600',
-    accentHex: '#10B981',
-    status: 'playable',
-    rules: [
-      'Each round deals Resource cards (Gold +10, Cash +20, Diamond +30) and Power cards (Smuggler, Police, Raid, Bribe).',
-      'On your turn, stash a Resource card and declare Truth or Bluff. Any opponent can trigger Raid within 6 seconds!',
-      'Catching a bluff steals the stash +10 bonus; falsely raiding an honest player pays a penalty while the owner banks bonus points.',
-    ],
-  },
-  {
     id: 'bumper-ring',
     title: 'Bumper Ring 3D',
     category: 'Party',

@@ -71,22 +71,37 @@ export default function SubwayDash3D({
 }: SubwayDash3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [muted, setMuted] = useState(false);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(true);
+  const [reqSent, setReqSent] = useState(false);
+  const raceDistance = Math.max(400, room.settings?.subwayRaceDistance || TRACK_FINISH_Z);
   const [snapshot, setSnapshot] = useState<SubwayWorldSnapshot>(() =>
-    createInitialSubwayWorld(room.players, seed)
+    createInitialSubwayWorld(room.players, seed, raceDistance)
   );
 
-  const obstacles = useMemo(() => generateSubwayTrack(seed), [seed]);
-  const worldRef = useRef<SubwayWorldSnapshot>(createInitialSubwayWorld(room.players, seed));
-  const remoteTargetRef = useRef<SubwayWorldSnapshot>(createInitialSubwayWorld(room.players, seed));
+  const obstacles = useMemo(
+    () => generateSubwayTrack(seed, raceDistance),
+    [seed, raceDistance]
+  );
+  const worldRef = useRef<SubwayWorldSnapshot>(
+    createInitialSubwayWorld(room.players, seed, raceDistance)
+  );
+  const remoteTargetRef = useRef<SubwayWorldSnapshot>(
+    createInitialSubwayWorld(room.players, seed, raceDistance)
+  );
   const lastRemoteSnapAtRef = useRef(0);
   const pendingInputsRef = useRef<Map<string, SubwayInputAction>>(new Map());
   const localGuestActionRef = useRef<SubwayInputAction>({});
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const showNamesRef = useRef(controller.getShowPlayerNames());
   const roomPlayersRef = useRef(room.players);
   useEffect(() => {
     roomPlayersRef.current = room.players;
   }, [room.players]);
+  useEffect(() => {
+    return controller.subscribeShowPlayerNames((v) => {
+      showNamesRef.current = v;
+    });
+  }, [controller]);
 
   // Live Join-in-Progress & Kick/Leave Roster Sync on Host
   useEffect(() => {
@@ -344,13 +359,14 @@ export default function SubwayDash3D({
     scene.add(sun);
 
     // Ground gravel corridor (extends well beyond playable finish)
+    const finishZ = raceDistance;
     const groundMat = new THREE.MeshStandardMaterial({ color: 0x3f4756, roughness: 0.92 });
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(36, TRACK_FINISH_Z + 220),
+      new THREE.PlaneGeometry(36, finishZ + 220),
       groundMat
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.position.set(0, 0, -(TRACK_FINISH_Z / 2 - 40));
+    ground.position.set(0, 0, -(finishZ / 2 - 40));
     ground.receiveShadow = true;
     scene.add(ground);
 
@@ -364,24 +380,24 @@ export default function SubwayDash3D({
     for (const lane of [-1, 0, 1]) {
       const lx = lane * LANE_SPACING;
       const bed = new THREE.Mesh(
-        new THREE.BoxGeometry(2.7, 0.06, TRACK_FINISH_Z + 160),
+        new THREE.BoxGeometry(2.7, 0.06, finishZ + 160),
         bedMat
       );
-      bed.position.set(lx, 0.03, -(TRACK_FINISH_Z / 2 - 40));
+      bed.position.set(lx, 0.03, -(finishZ / 2 - 40));
       scene.add(bed);
 
       for (const offset of [-0.75, 0.75]) {
         const rail = new THREE.Mesh(
-          new THREE.BoxGeometry(0.11, 0.14, TRACK_FINISH_Z + 160),
+          new THREE.BoxGeometry(0.11, 0.14, finishZ + 160),
           railMat
         );
-        rail.position.set(lx + offset, 0.11, -(TRACK_FINISH_Z / 2 - 40));
+        rail.position.set(lx + offset, 0.11, -(finishZ / 2 - 40));
         scene.add(rail);
       }
     }
 
     // Wooden railway sleepers (InstancedMesh for crisp 60fps performance)
-    const sleeperCount = 460;
+    const sleeperCount = Math.min(960, Math.ceil((finishZ + 100) / 3.3));
     const sleeperGeo = new THREE.BoxGeometry(2.2, 0.08, 0.34);
     const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 });
     const sleeperInst = new THREE.InstancedMesh(sleeperGeo, sleeperMat, sleeperCount * 3);
@@ -400,7 +416,7 @@ export default function SubwayDash3D({
     scene.add(sleeperInst);
 
     // Low-poly side city skyline + railway corridor walls (InstancedMesh)
-    const sideBuildingCount = 150;
+    const sideBuildingCount = Math.min(310, Math.ceil((finishZ + 120) / 10.5));
     const bGeo = new THREE.BoxGeometry(1, 1, 1);
     const bMat = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.1 });
     const buildings = new THREE.InstancedMesh(bGeo, bMat, sideBuildingCount * 2);
@@ -426,7 +442,7 @@ export default function SubwayDash3D({
     buildings.frustumCulled = false;
     scene.add(buildings);
 
-    // Overhead signal gantries every 90m (lean draw calls)
+    // Overhead signal gantries every 95m (lean draw calls)
     const gantryMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
       roughness: 0.5,
@@ -434,7 +450,7 @@ export default function SubwayDash3D({
     });
     const postGeo = new THREE.BoxGeometry(0.45, 7.2, 0.45);
     const beamGeo = new THREE.BoxGeometry(12.8, 0.5, 0.5);
-    for (let z = 40; z < TRACK_FINISH_Z; z += 95) {
+    for (let z = 40; z < finishZ; z += 95) {
       const g = new THREE.Group();
       const postL = new THREE.Mesh(postGeo, gantryMat);
       postL.position.set(-6.2, 3.6, 0);
@@ -461,7 +477,7 @@ export default function SubwayDash3D({
     const banner = new THREE.Mesh(new THREE.BoxGeometry(13.4, 1.4, 0.9), archMat);
     banner.position.set(0, 8.2, 0);
     finishGroup.add(pillarL, pillarR, banner);
-    finishGroup.position.z = -TRACK_FINISH_Z;
+    finishGroup.position.z = -finishZ;
     scene.add(finishGroup);
 
     // Build all Track Obstacles (3D Trains, Boarding Ramps, Barriers, Gold Coins)
@@ -538,15 +554,18 @@ export default function SubwayDash3D({
       }
     }
 
-    // Build Runner Avatars for all 1-10 players (applying custom CharacterProfile)
+    // Build Runner Avatars for all 1-10 players (NEVER show own player name above own head)
     const runnerRigs = new Map<string, RunnerRig>();
+    const stridePhases = new Map<string, number>();
     const ensureRig = (r: SubwayRunnerState) => {
       let rig = runnerRigs.get(r.id);
       if (!rig) {
         const rp = roomPlayersRef.current.find((pl) => pl.id === r.id);
-        rig = createRunnerAvatar(r.color, `P${r.slot} ${r.name}`, rp?.avatar);
+        const showLabel = r.id !== localPlayerId && showNamesRef.current;
+        rig = createRunnerAvatar(r.color, `P${r.slot} ${r.name}`, rp?.avatar, showLabel);
         scene.add(rig.root);
         runnerRigs.set(r.id, rig);
+        stridePhases.set(r.id, r.slot * 0.8);
       }
       return rig;
     };
@@ -612,7 +631,8 @@ export default function SubwayDash3D({
               simElapsedSec,
               obstacles,
               pendingLocal,
-              dt
+              dt,
+              raceDistance
             );
             const predZ = target.phase === 'RACING' ? tr.z + tr.speed * snapAge : tr.z;
             const zErr = Math.abs(predZ - stepped.z);
@@ -661,36 +681,69 @@ export default function SubwayDash3D({
         }
       });
 
-      // Animate all 1-10 runner rigs on the 3 tracks!
-      const strideClock = now * 0.015;
+      // Smooth 60fps delta-driven running & low crouch-slide animations
+      const damp = Math.min(1, dt * 16);
       for (const r of world.runners) {
         const rig = ensureRig(r);
         rig.root.position.set(r.laneX, r.y, -r.z);
+        rig.labelSprite.visible = r.id !== localPlayerId && showNamesRef.current;
 
         const isRolling = r.rollTimer > 0;
         const isDashing = r.dashTimer > 0;
-        const isRunning = world.phase === 'RACING' && !r.finished && r.y <= 0.15;
+        const onSurface = r.y <= 0.28 || Math.abs(r.y - TRAIN_ROOF_Y) <= 0.4;
+        const isRunning = world.phase === 'RACING' && !r.finished && onSurface && !isRolling;
 
         rig.hoverboard.visible = isDashing;
-        rig.bodyGroup.scale.y = isRolling ? 0.52 : 1.0;
-        rig.bodyGroup.position.y = isDashing ? 0.2 : 0;
 
-        if (isRunning && !isDashing) {
-          const swing = Math.sin(strideClock + r.slot) * 0.85;
+        if (isRolling) {
+          // Low flat baseball/parkour crouch-slide underneath high barriers
+          rig.bodyGroup.scale.y += (0.58 - rig.bodyGroup.scale.y) * damp;
+          rig.bodyGroup.position.y += (-0.34 - rig.bodyGroup.position.y) * damp;
+          rig.bodyGroup.rotation.x += (-0.82 - rig.bodyGroup.rotation.x) * damp;
+          rig.leftLeg.rotation.x += (1.15 - rig.leftLeg.rotation.x) * damp;
+          rig.rightLeg.rotation.x += (-0.42 - rig.rightLeg.rotation.x) * damp;
+          rig.leftArm.rotation.x += (-0.95 - rig.leftArm.rotation.x) * damp;
+          rig.rightArm.rotation.x += (0.75 - rig.rightArm.rotation.x) * damp;
+        } else if (isDashing) {
+          rig.bodyGroup.scale.y += (1.0 - rig.bodyGroup.scale.y) * damp;
+          rig.bodyGroup.position.y += (0.22 - rig.bodyGroup.position.y) * damp;
+          rig.bodyGroup.rotation.x += (0.12 - rig.bodyGroup.rotation.x) * damp;
+          rig.leftLeg.rotation.x += (0.2 - rig.leftLeg.rotation.x) * damp;
+          rig.rightLeg.rotation.x += (-0.2 - rig.rightLeg.rotation.x) * damp;
+          rig.leftArm.rotation.x += (-0.45 - rig.leftArm.rotation.x) * damp;
+          rig.rightArm.rotation.x += (-0.45 - rig.rightArm.rotation.x) * damp;
+        } else if (isRunning) {
+          const prevPhase = stridePhases.get(r.id) ?? 0;
+          const nextPhase = prevPhase + dt * Math.max(9.5, r.speed * 0.46);
+          stridePhases.set(r.id, nextPhase);
+          const swing = Math.sin(nextPhase) * 0.92;
+          const bob = Math.abs(Math.cos(nextPhase)) * 0.08;
+
+          rig.bodyGroup.scale.y += (1.0 - rig.bodyGroup.scale.y) * damp;
+          rig.bodyGroup.position.y += (bob - rig.bodyGroup.position.y) * damp;
+          rig.bodyGroup.rotation.x += (0.14 - rig.bodyGroup.rotation.x) * damp;
           rig.leftLeg.rotation.x = swing;
           rig.rightLeg.rotation.x = -swing;
-          rig.leftArm.rotation.x = -swing * 0.85;
-          rig.rightArm.rotation.x = swing * 0.85;
-        } else if (isDashing) {
-          rig.leftLeg.rotation.x = 0.18;
-          rig.rightLeg.rotation.x = -0.18;
-          rig.leftArm.rotation.x = -0.5;
-          rig.rightArm.rotation.x = -0.5;
+          rig.leftArm.rotation.x = -swing * 0.88;
+          rig.rightArm.rotation.x = swing * 0.88;
+        } else if (world.phase === 'RACING' && !r.finished) {
+          // Airborne jump pose
+          rig.bodyGroup.scale.y += (1.0 - rig.bodyGroup.scale.y) * damp;
+          rig.bodyGroup.position.y += (0 - rig.bodyGroup.position.y) * damp;
+          rig.bodyGroup.rotation.x += (0.06 - rig.bodyGroup.rotation.x) * damp;
+          rig.leftLeg.rotation.x += (0.48 - rig.leftLeg.rotation.x) * damp;
+          rig.rightLeg.rotation.x += (-0.38 - rig.rightLeg.rotation.x) * damp;
+          rig.leftArm.rotation.x += (-0.85 - rig.leftArm.rotation.x) * damp;
+          rig.rightArm.rotation.x += (-0.55 - rig.rightArm.rotation.x) * damp;
         } else {
-          rig.leftLeg.rotation.x = 0.25;
-          rig.rightLeg.rotation.x = -0.25;
-          rig.leftArm.rotation.x = -0.6;
-          rig.rightArm.rotation.x = -0.6;
+          // Idle / Ready stance
+          rig.bodyGroup.scale.y += (1.0 - rig.bodyGroup.scale.y) * damp;
+          rig.bodyGroup.position.y += (0 - rig.bodyGroup.position.y) * damp;
+          rig.bodyGroup.rotation.x += (0 - rig.bodyGroup.rotation.x) * damp;
+          rig.leftLeg.rotation.x += (0 - rig.leftLeg.rotation.x) * damp;
+          rig.rightLeg.rotation.x += (0 - rig.rightLeg.rotation.x) * damp;
+          rig.leftArm.rotation.x += (0 - rig.leftArm.rotation.x) * damp;
+          rig.rightArm.rotation.x += (0 - rig.rightArm.rotation.x) * damp;
         }
 
         rig.shadow.position.y = Math.max(0.03, -r.y + 0.03);
@@ -724,7 +777,7 @@ export default function SubwayDash3D({
       window.removeEventListener('resize', onResize);
       studio.dispose();
     };
-  }, [isHost, localPlayerId, obstacles]);
+  }, [isHost, localPlayerId, obstacles, raceDistance]);
 
   const localRunner =
     snapshot.runners.find((r) => r.id === localPlayerId) || snapshot.runners[0];
@@ -770,33 +823,32 @@ export default function SubwayDash3D({
         className="h-full w-full touch-none select-none"
       />
 
-      {/* Minimal Top HUD Bar (Solid dark surface — no backdrop-filter over WebGL) */}
+      {/* Minimal Top HUD Bar (Icon-only Back Button) */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/15 bg-[#0B1120]/90 px-3.5 py-2">
+        <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-white/15 bg-[#0B1120]/90 px-2.5 py-1.5">
           <button
             type="button"
             tabIndex={-1}
+            aria-label="Back to Lobby"
             onClick={handleExit}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-amber-400 transition-colors whitespace-nowrap"
+            className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:text-amber-400 transition-colors"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Lobby
+            <ArrowLeft className="h-4 w-4" />
           </button>
-          <span className="text-slate-600">|</span>
-          <span className="font-display text-base font-bold text-white whitespace-nowrap">
+          <span className="font-display text-sm sm:text-base font-bold text-white whitespace-nowrap">
             Subway Dash 3D
           </span>
           <span className="text-xs text-slate-400 tabular-nums whitespace-nowrap">
-            {snapshot.runners.length} {snapshot.runners.length === 1 ? 'Player' : 'Players'}
+            {snapshot.runners.length}P
           </span>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-4 rounded-xl border border-white/15 bg-[#0B1120]/90 px-4 py-2 text-xs">
+        <div className="pointer-events-auto flex items-center gap-3.5 rounded-xl border border-white/15 bg-[#0B1120]/90 px-3.5 py-2 text-xs">
           <span className="font-mono font-bold text-amber-400 tabular-nums">
             #{localRunner?.rank ?? 1}/{snapshot.runners.length}
           </span>
           <span className="font-mono text-white tabular-nums">
-            {Math.max(0, Math.round(localRunner?.z ?? 0))}m / {TRACK_FINISH_Z}m
+            {Math.max(0, Math.round(localRunner?.z ?? 0))}m / {raceDistance}m
           </span>
           <span className="font-mono text-amber-300 tabular-nums">
             {localRunner?.coins ?? 0} Coins
@@ -827,16 +879,21 @@ export default function SubwayDash3D({
         </div>
       )}
 
-      {/* Finished Podium Modal */}
+      {/* Finished Podium Modal — Ranked by Average of Finish Speed & Collected Coins */}
       {snapshot.phase === 'FINISHED' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/85 p-4">
           <div className="w-full max-w-md rounded-xl border border-white/15 bg-[#131C31] p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <div className="flex items-center gap-2">
-                <Trophy className="h-5 w-5 text-amber-400" />
-                <h3 className="font-display text-2xl font-bold text-white">
-                  Finish Standings
-                </h3>
+              <div>
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-5 w-5 text-amber-400" />
+                  <h3 className="font-display text-2xl font-bold text-white">
+                    Race Podium ({raceDistance}m)
+                  </h3>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Ranked by Average of Finish Time &amp; Collected Coins
+                </p>
               </div>
               <span className="text-xs text-slate-400 tabular-nums">
                 {snapshot.runners.length} Racers
@@ -846,31 +903,35 @@ export default function SubwayDash3D({
             <div className="my-4 max-h-60 space-y-1.5 overflow-y-auto pr-1">
               {[...snapshot.runners]
                 .sort((a, b) => a.rank - b.rank)
-                .map((r) => (
-                  <div
-                    key={r.id}
-                    className={`flex items-center justify-between rounded-lg px-3 py-2 text-xs ${
-                      r.id === localPlayerId
-                        ? 'bg-amber-500/20 border border-amber-500/40 text-white'
-                        : 'bg-[#0B1120] text-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-5 font-mono font-bold text-amber-400">#{r.rank}</span>
-                      <span
-                        className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-950"
-                        style={{ backgroundColor: r.color }}
-                      >
-                        P{r.slot}
+                .map((r) => {
+                  const medal =
+                    r.rank === 1 ? '1st' : r.rank === 2 ? '2nd' : r.rank === 3 ? '3rd' : `#${r.rank}`;
+                  return (
+                    <div
+                      key={r.id}
+                      className={`flex items-center justify-between rounded-lg px-3 py-2 text-xs ${
+                        r.id === localPlayerId
+                          ? 'bg-amber-500/20 border border-amber-500/40 text-white'
+                          : 'bg-[#0B1120] text-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="w-7 font-mono font-bold text-amber-400">{medal}</span>
+                        <span
+                          className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-950"
+                          style={{ backgroundColor: r.color }}
+                        >
+                          P{r.slot}
+                        </span>
+                        <span className="font-medium truncate max-w-[115px]">{r.name}</span>
+                      </div>
+                      <span className="font-mono text-slate-300 tabular-nums">
+                        {r.coins}c · {r.finishTimeMs !== null ? `${(r.finishTimeMs / 1000).toFixed(1)}s` : '—'} ·{' '}
+                        <strong className="text-emerald-300">{r.avgScore ?? 0}</strong>
                       </span>
-                      <span className="font-medium truncate max-w-[140px]">{r.name}</span>
                     </div>
-                    <span className="font-mono text-slate-300 tabular-nums">
-                      {r.coins} coins ·{' '}
-                      {r.finishTimeMs !== null ? `${(r.finishTimeMs / 1000).toFixed(1)}s` : '—'}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
             </div>
 
             <div className="flex justify-end gap-3 pt-2">
@@ -879,9 +940,9 @@ export default function SubwayDash3D({
                 onClick={handleExit}
                 className="rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
               >
-                Back to Lobby
+                Exit
               </button>
-              {isHost && (
+              {isHost ? (
                 <button
                   type="button"
                   onClick={handlePlayAgain}
@@ -890,7 +951,20 @@ export default function SubwayDash3D({
                   <RotateCcw className="h-3.5 w-3.5" />
                   Play Again
                 </button>
-              )}
+              ) : room.roomMode === 'democratic' ? (
+                <button
+                  type="button"
+                  disabled={reqSent}
+                  onClick={() => {
+                    controller.sendDemocraticRequest('play_again', 'Play Again (Subway Dash)');
+                    setReqSent(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {reqSent ? 'Requested ✓' : 'Request Play Again'}
+                </button>
+              ) : null}
             </div>
           </div>
         </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bot,
   Camera,
@@ -12,10 +12,15 @@ import {
   Copy,
   Crown,
   ExternalLink,
+  Globe,
   HelpCircle,
+  Lock,
   LogOut,
   Play,
+  Plus,
   QrCode,
+  Ruler,
+  Scale,
   Trash2,
   UserCog,
   UserPlus,
@@ -27,6 +32,12 @@ import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { MAX_PLAYERS, RoomState } from '@/lib/p2p/types';
 import { inspectSdpCandidates } from '@/lib/p2p/sdpCodec';
 import { GAME_REGISTRY, GameDefinition, getGameById } from '@/games/registry';
+import {
+  createNewWorld,
+  deleteSavedWorld,
+  listSavedWorlds,
+  SavedOpenWorld,
+} from '@/lib/storage/worldDb';
 import { QrCodeDisplay, QrScannerModal } from './QrPairWidgets';
 import { GameSquircleIcon } from './GameRoomGate';
 import { withBasePath } from '@/lib/basePath';
@@ -66,6 +77,10 @@ export default function HostLobbyPanel({
   const [pairSuccess, setPairSuccess] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [infoGame, setInfoGame] = useState<GameDefinition | null>(null);
+  const [savedWorlds, setSavedWorlds] = useState<SavedOpenWorld[]>([]);
+  const [newWorldName, setNewWorldName] = useState('');
+  const [newWorldTheme, setNewWorldTheme] = useState<'day' | 'sunset' | 'night'>('day');
+  const [requestToast, setRequestToast] = useState<string | null>(null);
 
   const selectedGame = getGameById(room.gameId);
   const playableGames = GAME_REGISTRY.filter((g) => g.status === 'playable');
@@ -75,6 +90,56 @@ export default function HostLobbyPanel({
   const readyGuestsCount = humanGuests.filter((p) => p.ready).length;
   const allGuestsReady = humanGuests.every((p) => p.ready);
   const myReady = Boolean(localPlayer?.ready);
+  const roomMode = room.roomMode || 'democratic';
+  const raceDistance = room.settings?.subwayRaceDistance || 1500;
+  const pendingRequests = room.pendingRequests || [];
+  const startProposal = room.startProposal || null;
+
+  useEffect(() => {
+    if (room.gameId !== 'open-world') return;
+    let active = true;
+    void listSavedWorlds().then((list) => {
+      if (!active) return;
+      setSavedWorlds(list);
+      if (isHost && list.length > 0 && !room.settings?.openWorldId) {
+        controller.updateRoomSettings({
+          openWorldId: list[0].id,
+          openWorldName: list[0].name,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [room.gameId, isHost, room.settings?.openWorldId, controller]);
+
+  const handleCreateWorld = async () => {
+    const created = await createNewWorld(
+      newWorldName.trim() || `Dhaka World ${savedWorlds.length + 1}`,
+      newWorldTheme
+    );
+    setNewWorldName('');
+    const list = await listSavedWorlds();
+    setSavedWorlds(list);
+    if (isHost) {
+      controller.updateRoomSettings({
+        openWorldId: created.id,
+        openWorldName: created.name,
+      });
+    }
+  };
+
+  const handleDeleteWorld = async (id: string) => {
+    await deleteSavedWorld(id);
+    const list = await listSavedWorlds();
+    setSavedWorlds(list);
+    if (isHost && room.settings?.openWorldId === id) {
+      controller.updateRoomSettings({
+        openWorldId: list[0]?.id,
+        openWorldName: list[0]?.name,
+      });
+    }
+  };
 
   const copyRoomCode = async () => {
     try {
@@ -175,6 +240,56 @@ export default function HostLobbyPanel({
               )}
               {copiedCode ? 'Copied' : 'Copy Code'}
             </button>
+
+            {/* Room Mode Switcher / Indicator (Democratic vs Self) */}
+            {isHost ? (
+              <div className="inline-flex items-center rounded-lg border border-white/15 bg-[#0B1120] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => controller.setRoomMode('democratic')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-colors ${
+                    roomMode === 'democratic'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Scale className="h-3 w-3" />
+                  Democratic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => controller.setRoomMode('self')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-colors ${
+                    roomMode === 'self'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Lock className="h-3 w-3" />
+                  Self
+                </button>
+              </div>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                  roomMode === 'democratic'
+                    ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                    : 'border-amber-400/35 bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                {roomMode === 'democratic' ? (
+                  <>
+                    <Scale className="h-3 w-3" />
+                    Democratic
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-3 w-3" />
+                    Self (Host Only)
+                  </>
+                )}
+              </span>
+            )}
           </div>
         </div>
 
@@ -223,13 +338,13 @@ export default function HostLobbyPanel({
             <button
               type="button"
               onClick={onStartGame}
-              disabled={!allGuestsReady}
+              disabled={roomMode === 'self' ? false : !allGuestsReady && humanGuests.length > 0 && false}
               className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-300 transition-colors whitespace-nowrap shrink-0"
             >
               <Play className="h-3.5 w-3.5" />
-              {allGuestsReady
-                ? 'Start Game'
-                : `Waiting Ready (${readyGuestsCount}/${humanGuests.length})`}
+              {roomMode === 'democratic' && humanGuests.length > 0
+                ? 'Propose Start'
+                : 'Start Game'}
             </button>
           ) : (
             <button
@@ -247,6 +362,49 @@ export default function HostLobbyPanel({
           )}
         </div>
       </div>
+
+      {/* Host Pending Democratic Requests Queue */}
+      {isHost && roomMode === 'democratic' && pendingRequests.length > 0 && (
+        <div className="rounded-2xl border border-sky-400/35 bg-sky-500/10 p-3.5 space-y-2">
+          <p className="text-xs font-bold text-sky-300">
+            Player Requests ({pendingRequests.length})
+          </p>
+          <div className="space-y-1.5">
+            {pendingRequests.map((req) => (
+              <div
+                key={req.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0B1120]/90 px-3 py-2 text-xs"
+              >
+                <span className="text-slate-200">
+                  <strong className="text-white">{req.fromName}</strong>: {req.label}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => controller.resolveDemocraticRequest(req.id, true)}
+                    className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => controller.resolveDemocraticRequest(req.id, false)}
+                    className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-rose-500/20 hover:text-rose-200"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {requestToast && (
+        <div className="rounded-xl border border-sky-400/35 bg-sky-500/15 px-3.5 py-2 text-xs text-sky-200">
+          {requestToast}
+        </div>
+      )}
 
       {/* Step 2 Inside Room: Compact App-Icon Game Picker with Corner ? Details Modal */}
       <section className="rounded-2xl border border-white/10 bg-[#131C31] p-4 sm:p-5 space-y-4">
@@ -293,15 +451,23 @@ export default function HostLobbyPanel({
                   <HelpCircle className="h-3.5 w-3.5" />
                 </button>
 
-                {/* Selectable Tile Body (Host selects; Guest sees highlight) */}
+                {/* Selectable Tile Body (Host selects; Guest can request in Democratic mode) */}
                 <button
                   type="button"
-                  disabled={!isHost}
+                  disabled={!isHost && roomMode !== 'democratic'}
                   onClick={() => {
-                    if (isHost) controller.selectGame(g.id);
+                    if (isHost) {
+                      controller.selectGame(g.id);
+                    } else if (roomMode === 'democratic' && room.gameId !== g.id) {
+                      controller.sendDemocraticRequest('game_select', `Switch to ${g.title}`, {
+                        gameId: g.id,
+                      });
+                      setRequestToast(`Requested ${g.title} from Host`);
+                      window.setTimeout(() => setRequestToast(null), 2400);
+                    }
                   }}
                   className={`flex w-full flex-col items-center gap-2.5 pt-1 focus:outline-none ${
-                    isHost ? 'cursor-pointer' : 'cursor-default'
+                    isHost || roomMode === 'democratic' ? 'cursor-pointer' : 'cursor-default'
                   }`}
                 >
                   <GameSquircleIcon game={g} size="md" />
@@ -312,6 +478,8 @@ export default function HostLobbyPanel({
                     <p className="text-[11px] text-slate-400">
                       {isSelected ? (
                         <span className="font-semibold text-amber-400">Selected</span>
+                      ) : !isHost && roomMode === 'democratic' ? (
+                        <span className="text-sky-300">Tap to Request</span>
                       ) : (
                         g.category
                       )}
@@ -322,6 +490,143 @@ export default function HostLobbyPanel({
             );
           })}
         </div>
+
+        {/* Subway Dash Race Distance Selector */}
+        {room.gameId === 'subway-dash' && (
+          <div className="rounded-xl border border-amber-400/25 bg-[#0B1120] p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300">
+                <Ruler className="h-3.5 w-3.5" />
+                Race Mode Distance
+              </span>
+              <span className="font-mono text-xs font-bold text-white tabular-nums">
+                {raceDistance}m
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[500, 1000, 1500, 2000, 3000].map((dist) => (
+                <button
+                  key={dist}
+                  type="button"
+                  disabled={!isHost && roomMode !== 'democratic'}
+                  onClick={() => {
+                    if (isHost) {
+                      controller.updateRoomSettings({ subwayRaceDistance: dist });
+                    } else if (roomMode === 'democratic') {
+                      controller.sendDemocraticRequest('settings', `Race Distance ${dist}m`, {
+                        settings: { subwayRaceDistance: dist },
+                      });
+                      setRequestToast(`Requested ${dist}m race distance`);
+                      window.setTimeout(() => setRequestToast(null), 2400);
+                    }
+                  }}
+                  className={`rounded-lg px-3 py-1.5 font-mono text-xs font-bold transition-colors ${
+                    raceDistance === dist
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'border border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  {dist}m
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-slate-400">
+              1st, 2nd &amp; 3rd place are ranked by the average of finish speed and collected coins.
+            </p>
+          </div>
+        )}
+
+        {/* Bangladesh Bikes Driving 3D — Individual IndexedDB World Creator & Selector */}
+        {room.gameId === 'open-world' && (
+          <div className="rounded-xl border border-emerald-400/25 bg-[#0B1120] p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                <Globe className="h-3.5 w-3.5" />
+                Saved Worlds (IndexedDB)
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {room.settings?.openWorldName || 'Default Dhaka City'}
+              </span>
+            </div>
+
+            {isHost && (
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  maxLength={28}
+                  value={newWorldName}
+                  onChange={(e) => setNewWorldName(e.target.value)}
+                  placeholder="New World name (e.g. Gulshan Stunt)"
+                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#131C31] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
+                <select
+                  value={newWorldTheme}
+                  onChange={(e) =>
+                    setNewWorldTheme(e.target.value as 'day' | 'sunset' | 'night')
+                  }
+                  className="rounded-lg border border-white/15 bg-[#131C31] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value="day">Day</option>
+                  <option value="sunset">Sunset</option>
+                  <option value="night">Night</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateWorld()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Create World
+                </button>
+              </div>
+            )}
+
+            {savedWorlds.length > 0 && (
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {savedWorlds.map((w) => {
+                  const active = room.settings?.openWorldId === w.id;
+                  return (
+                    <div
+                      key={w.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs ${
+                        active
+                          ? 'border-emerald-400 bg-emerald-500/15 text-white'
+                          : 'border-white/10 bg-[#131C31]/70 text-slate-300'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        disabled={!isHost}
+                        onClick={() =>
+                          controller.updateRoomSettings({
+                            openWorldId: w.id,
+                            openWorldName: w.name,
+                          })
+                        }
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate font-semibold">{w.name}</p>
+                        <p className="text-[10px] text-slate-400 capitalize">
+                          {w.timeMode} · {w.props.length + w.dynamicRamps.length} props
+                        </p>
+                      </button>
+                      {isHost && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteWorld(w.id)}
+                          aria-label={`Delete ${w.name}`}
+                          className="rounded p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Guest Ready Action Strip */}
         {!isHost && (
@@ -675,6 +980,86 @@ export default function HostLobbyPanel({
             </div>
           )}
         </section>
+      )}
+
+      {/* Democratic Start Confirmation Popup (Guests vote Accept / Decline; Host sees live status) */}
+      {startProposal && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/80 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-emerald-400/40 bg-[#131C31] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5">
+              <Scale className="h-5 w-5 text-emerald-400" />
+              <h3 className="font-display text-lg font-bold text-white">
+                {isHost ? 'Waiting for Confirmation' : 'Start Game Confirmation'}
+              </h3>
+            </div>
+            <p className="text-xs text-slate-300">
+              {isHost
+                ? `Democratic mode: waiting for guests to accept starting ${getGameById(startProposal.gameId).title}.`
+                : `Host ${room.hostName} wants to start ${getGameById(startProposal.gameId).title}. Do you accept?`}
+            </p>
+            <div className="space-y-1.5">
+              {room.players
+                .filter((p) => p.kind !== 'bot')
+                .map((p) => {
+                  const v = startProposal.votes[p.id] || 'pending';
+                  return (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0B1120] px-3 py-1.5 text-xs"
+                    >
+                      <span className="text-white font-medium">{p.name}</span>
+                      <span
+                        className={`font-bold ${
+                          v === 'accepted'
+                            ? 'text-emerald-400'
+                            : v === 'declined'
+                            ? 'text-rose-400'
+                            : 'text-amber-300'
+                        }`}
+                      >
+                        {v === 'accepted' ? 'Accepted' : v === 'declined' ? 'Declined' : 'Waiting...'}
+                      </span>
+                    </div>
+                  );
+                })}
+            </div>
+            {isHost ? (
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => controller.cancelStartProposal()}
+                  className="rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs text-slate-300 hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => controller.startGame(startProposal.seed)}
+                  className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                >
+                  Start Now
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => controller.voteStartProposal(startProposal.proposalId, false)}
+                  className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-4 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25"
+                >
+                  Decline
+                </button>
+                <button
+                  type="button"
+                  onClick={() => controller.voteStartProposal(startProposal.proposalId, true)}
+                  className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  Accept
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {scannerOpen && (

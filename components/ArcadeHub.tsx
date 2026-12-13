@@ -8,9 +8,11 @@ import {
   ChevronDown,
   ChevronUp,
   Link2,
+  Lock,
   Play,
   QrCode,
   Radio,
+  Scale,
   UserCog,
   Users,
   Wifi,
@@ -22,8 +24,8 @@ import OpenWorld3D from '@/games/open-world/OpenWorld3D';
 import BumperRing3D from '@/games/bumper-ring/BumperRing3D';
 import BaperRasta3D from '@/games/baper-rasta/BaperRasta3D';
 import TurboCircuit3D from '@/games/turbo-circuit/TurboCircuit3D';
-import VaultBluffGame from '@/games/vault-bluff/VaultBluffGame';
 import { useLocalRoomDiscovery, useMultiplayerRoom } from '@/lib/p2p/useMultiplayerRoom';
+import type { RoomMode } from '@/lib/p2p/types';
 import {
   CharacterProfile,
   DEFAULT_CHARACTER_PROFILE,
@@ -60,13 +62,17 @@ export default function ArcadeHub({
     setGameHandlers,
   } = useMultiplayerRoom();
   const [activeView, setActiveView] = useState<'home' | 'lobby' | 'playing'>('home');
-  const { rooms: discoveredRooms, scanning: scanningRooms } = useLocalRoomDiscovery(
-    !room && activeView === 'home'
-  );
+  const {
+    rooms: discoveredRooms,
+    scanning: scanningRooms,
+    hasScanned,
+    scanNow,
+  } = useLocalRoomDiscovery(!room && activeView === 'home');
 
   const [playerName, setPlayerName] = useState(() =>
     initialRoomCode ? 'Player 2' : 'Player 1'
   );
+  const [createRoomMode, setCreateRoomMode] = useState<RoomMode>('democratic');
   const [activeGamePreset, setActiveGamePreset] = useState(initialGameId);
   const [characterProfile, setCharacterProfile] = useState<CharacterProfile>(
     DEFAULT_CHARACTER_PROFILE
@@ -179,6 +185,7 @@ export default function ArcadeHub({
       preferredGameId || (activeGamePreset ? getGameById(activeGamePreset).id : 'open-world');
     controller.createHostRoom(playerName || 'Host', startGameId, undefined, {
       avatar: characterProfile,
+      roomMode: createRoomMode,
     });
     setActiveView('lobby');
   };
@@ -252,8 +259,10 @@ export default function ArcadeHub({
   const handleHostStartGame = () => {
     const nextSeed = Math.floor(1000 + Math.random() * 900_000);
     setActiveSeed(nextSeed);
-    controller.startGame(nextSeed);
-    setActiveView('playing');
+    const startedImmediately = controller.proposeStartGame(nextSeed);
+    if (startedImmediately) {
+      setActiveView('playing');
+    }
   };
 
   const handleLeaveRoom = () => {
@@ -305,7 +314,13 @@ export default function ArcadeHub({
               </button>
             </nav>
 
-            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <GameChatInbox
+                controller={controller}
+                room={room}
+                localPlayerId={localPlayerId}
+                variant="inline-header"
+              />
               <PWAInstallButton />
               <button
                 type="button"
@@ -379,15 +394,6 @@ export default function ArcadeHub({
                   isHost={isHost}
                   onExitToLobby={() => setActiveView('lobby')}
                 />
-              ) : room.gameId === 'vault-bluff' ? (
-                <VaultBluffGame
-                  key={activeSeed}
-                  controller={controller}
-                  room={room}
-                  localPlayerId={localPlayerId}
-                  isHost={isHost}
-                  onExitToLobby={() => setActiveView('lobby')}
-                />
               ) : room.gameId === 'bumper-ring' ? (
                 <BumperRing3D
                   key={activeSeed}
@@ -409,11 +415,13 @@ export default function ArcadeHub({
                 />
               )}
               <GameActivityLog controller={controller} />
-              <GameChatInbox
-                controller={controller}
-                room={room}
-                localPlayerId={localPlayerId}
-              />
+              {room.gameId !== 'open-world' && (
+                <GameChatInbox
+                  controller={controller}
+                  room={room}
+                  localPlayerId={localPlayerId}
+                />
+              )}
             </motion.div>
           ) : showDiagnostics ? (
             <motion.div
@@ -523,10 +531,44 @@ export default function ArcadeHub({
                     <p className="text-xs sm:text-sm leading-relaxed text-slate-300">
                       Open a room for up to 10 friends on the same WiFi or mobile hotspot. Your room appears automatically in nearby players&apos; Join list — and friends can drop in even after the match has started.
                     </p>
-                    <div className="space-y-1.5 border-t border-white/10 pt-3.5 text-xs text-slate-400">
-                      <p>1. Customize your 3D Character &amp; create a Room</p>
-                      <p>2. Friends tap your room in Nearby Rooms or enter the 4-digit code</p>
-                      <p>3. Pick any game and play with zero lag</p>
+                    <div className="space-y-2 border-t border-white/10 pt-3.5">
+                      <p className="text-[11px] font-semibold text-slate-300">Room Control Mode</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCreateRoomMode('democratic')}
+                          className={`flex flex-col items-start gap-0.5 rounded-xl border p-2.5 text-left transition-colors ${
+                            createRoomMode === 'democratic'
+                              ? 'border-emerald-400 bg-emerald-500/15 text-white'
+                              : 'border-white/10 bg-[#0B1120] text-slate-400 hover:border-white/20'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1 text-xs font-bold">
+                            <Scale className="h-3.5 w-3.5 text-emerald-400" />
+                            Democratic
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            Players confirm Start &amp; send requests
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCreateRoomMode('self')}
+                          className={`flex flex-col items-start gap-0.5 rounded-xl border p-2.5 text-left transition-colors ${
+                            createRoomMode === 'self'
+                              ? 'border-amber-400 bg-amber-500/15 text-white'
+                              : 'border-white/10 bg-[#0B1120] text-slate-400 hover:border-white/20'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1 text-xs font-bold">
+                            <Lock className="h-3.5 w-3.5 text-amber-400" />
+                            Self
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            Host decides &amp; starts instantly
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -536,7 +578,7 @@ export default function ArcadeHub({
                     className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-amber-400 transition-colors"
                   >
                     <Play className="h-4 w-4" />
-                    Create Room
+                    Create Room ({createRoomMode === 'democratic' ? 'Democratic' : 'Self'})
                   </button>
                 </div>
 
@@ -583,28 +625,39 @@ export default function ArcadeHub({
                       </div>
                     </form>
 
-                    {/* Automatic Nearby LAN / WiFi Rooms Discovery */}
+                    {/* Manual Scan Button for Nearby WiFi / LAN Rooms */}
                     <div
                       data-testid="nearby-lan-rooms"
                       className="space-y-2 border-t border-white/10 pt-3"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-300">
                         <span className="inline-flex items-center gap-1.5">
-                          <Radio className="h-3.5 w-3.5 text-amber-400 animate-pulse" />
+                          <Radio
+                            className={`h-3.5 w-3.5 text-amber-400 ${
+                              scanningRooms ? 'animate-pulse' : ''
+                            }`}
+                          />
                           Nearby WiFi / LAN Rooms
                         </span>
-                        <span className="text-[10px] text-slate-400 tabular-nums">
-                          {discoveredRooms.length > 0
-                            ? `${discoveredRooms.length} live`
-                            : scanningRooms
-                            ? 'Scanning...'
-                            : 'Idle'}
-                        </span>
+                        <button
+                          type="button"
+                          data-testid="scan-lan-rooms-btn"
+                          onClick={scanNow}
+                          disabled={scanningRooms}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/25 disabled:opacity-60 transition-colors"
+                        >
+                          <Wifi className="h-3 w-3" />
+                          {scanningRooms ? 'Scanning...' : 'Scan'}
+                        </button>
                       </div>
 
                       {discoveredRooms.length === 0 ? (
                         <div className="rounded-xl border border-dashed border-white/10 bg-[#0B1120]/60 px-3 py-2.5 text-[11px] text-slate-400">
-                          Same-browser rooms show here automatically. To join from another phone over WiFi or Hotspot, enter the Host&apos;s 4-digit Room Code above or use Offline Hotspot QR below.
+                          {scanningRooms
+                            ? 'Scanning local network for active rooms...'
+                            : hasScanned
+                            ? 'No nearby rooms found. Tap Scan again, enter a 4-digit Room Code, or use Offline Hotspot QR.'
+                            : 'Tap Scan to search for active WiFi / LAN rooms nearby, or enter a 4-digit Room Code above.'}
                         </div>
                       ) : (
                         <div className="space-y-2">

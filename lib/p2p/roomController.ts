@@ -12,13 +12,18 @@ import {
   ChatMessage,
   ChatVoiceChunkPayload,
   DiscoveredLocalRoom,
+  HornEventPayload,
   IntegrityLevel,
   MAX_PLAYERS,
   P2PMessage,
   PLAYER_PALETTE,
+  PendingRoomRequest,
   PlayerInfo,
   PlayerIntegrityStatus,
+  RoomMode,
+  RoomSettings,
   RoomState,
+  StartProposalState,
 } from './types';
 import {
   PendingHostInvite,
@@ -108,6 +113,20 @@ function peerIdForRoom(roomCode: string): string {
   const clean = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   return `lanplay-rm-${clean}`;
 }
+
+function deterministicLotteryIndex(seedText: string, count: number): number {
+  if (count <= 1) return 0;
+  let hash = 2166136261;
+  for (let i = 0; i < seedText.length; i++) {
+    hash ^= seedText.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash) % count;
+}
+
+const DEFAULT_ROOM_SETTINGS: RoomSettings = {
+  subwayRaceDistance: 1500,
+};
 
 function parseIncomingPayload(raw: unknown): P2PMessage | null {
   if (!raw) return null;
@@ -249,6 +268,12 @@ export class LocalMultiplayerController {
   private telemetry = new Map<string, PlayerTelemetry>();
   private antiCheatListeners = new Set<(report: AntiCheatReport) => void>();
 
+  // Multiplayer Horn Events & Shared 3D Player Name Visibility
+  private hornListeners = new Set<(horn: HornEventPayload) => void>();
+  private showPlayerNames = true;
+  private showNamesListeners = new Set<(visible: boolean) => void>();
+  private migrating = false;
+
   private cleanupUnload: (() => void) | null = null;
 
   constructor(callbacks: ControllerCallbacks = {}) {
@@ -281,6 +306,7 @@ export class LocalMultiplayerController {
           // Ignore unload send failure
         }
       } else if (this.role === 'host' && this.room) {
+        this.triggerHostMigrationBeforeLeave();
         this.unregisterLanRoom(this.room.roomCode);
       }
     };
@@ -466,13 +492,421 @@ export class LocalMultiplayerController {
     }
   }
 
+  // ---------------- PLAYER NAMES VISIBILITY & MULTIPLAYER HORN ----------------
+
+  public getShowPlayerNames(): boolean {
+    return this.showPlayerNames;
+  }
+
+  public setShowPlayerNames(visible: boolean) {
+    if (this.showPlayerNames === visible) return;
+    this.showPlayerNames = visible;
+    for (const cb of this.showNamesListeners) {
+      try {
+        cb(visible);
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  public subscribeShowPlayerNames(listener: (visible: boolean) => void): () => void {
+    this.showNamesListeners.add(listener);
+    return () => {
+      this.showNamesListeners.delete(listener);
+    };
+  }
+
+  public subscribeHorn(listener: (horn: HornEventPayload) => void): () => void {
+    this.hornListeners.add(listener);
+    return () => {
+      this.hornListeners.delete(listener);
+    };
+  }
+
+  private emitHorn(horn: HornEventPayload) {
+    for (const cb of this.hornListeners) {
+      try {
+        cb(horn);
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  public broadcastHorn(
+    x: number,
+    z: number,
+    style: HornEventPayload['style'] = 'car'
+  ) {
+    if (!this.room) return;
+    const horn: HornEventPayload = {
+      playerId: this.localId,
+      x: Math.round(x * 10) / 10,
+      z: Math.round(z * 10) / 10,
+      style,
+      ts: Date.now(),
+    };
+    if (this.role === 'host') {
+      this.broadcastFromHost({ type: 'HORN_EVENT', horn }, true);
+    } else if (this.role === 'guest') {
+      this.sendFromGuest({ type: 'HORN_EVENT', horn }, false);
+    }
+  }
+
+  // ---------------- ROOM MODE, SETTINGS & DEMOCRATIC FLOW ----------------
+
+  public setRoomMode(roomMode: RoomMode) {
+    if (this.role !== 'host' || !this.room) return;
+    this.room.roomMode = roomMode;
+    if (roomMode === 'self') {
+      this.room.pendingRequests = [];
+      this.room.startProposal = null;
+    }
+    this.broadcastFromHost({ type: 'ROOM_MODE_UPDATE', roomMode }, true);
+    this.syncLobby();
+  }
+
+  public updateRoomSettings(patch: Partial<RoomSettings>) {
+    if (this.role !== 'host' || !this.room) return;
+    this.room.settings = {
+      ...DEFAULT_ROOM_SETTINGS,
+      ...(this.room.settings || {}),
+      ...patch,
+    };
+    this.broadcastFromHost({ type: 'ROOM_SETTINGS_UPDATE', settings: patch }, true);
+    this.syncLobby();
+  }
+
+  public sendDemocraticRequest(
+    kind: PendingRoomRequest['kind'],
+    label: string,
+    extra?: { gameId?: string; settings?: Partial<RoomSettings> }
+  ): boolean {
+    if (!this.room || this.room.roomMode !== 'democratic' || this.role !== 'guest') return false;
+    const me = this.room.players.find((p) => p.id === this.localId);
+    if (!me) return false;
+    const request: PendingRoomRequest = {
+      id: makeId('req'),
+      fromId: me.id,
+      fromName: me.name,
+      kind,
+      label: label.slice(0, 64),
+      gameId: extra?.gameId,
+      settings: extra?.settings,
+      createdAt: Date.now(),
+    };
+    this.sendFromGuest({ type: 'DEMOCRATIC_REQUEST', request }, false);
+    return true;
+  }
+
+  public resolveDemocraticRequest(requestId: string, accept: boolean) {
+    if (this.role !== 'host' || !this.room) return;
+    const list = this.room.pendingRequests || [];
+    const req = list.find((r) => r.id === requestId);
+    this.room.pendingRequests = list.filter((r) => r.id !== requestId);
+    if (req && accept) {
+      if (req.kind === 'game_select' && req.gameId) {
+        this.room.gameId = req.gameId;
+        this.broadcastFromHost({ type: 'GAME_SELECT', gameId: req.gameId });
+      } else if (req.kind === 'settings' && req.settings) {
+        this.room.settings = { ...this.room.settings, ...req.settings };
+      } else if (req.kind === 'play_again') {
+        const nextSeed = Math.floor(1000 + Math.random() * 900_000);
+        this.startGame(nextSeed);
+        return;
+      }
+      this.pushActivityLog(`Host accepted ${req.fromName}'s request`, '#34D399', true);
+    }
+    this.syncLobby();
+  }
+
+  public proposeStartGame(seed = Math.floor(Math.random() * 1_000_000)): boolean {
+    if (this.role !== 'host' || !this.room) return false;
+    const humanGuests = this.room.players.filter(
+      (p) => p.id !== this.localId && p.kind !== 'bot'
+    );
+    if (this.room.roomMode === 'self' || humanGuests.length === 0) {
+      this.room.startProposal = null;
+      this.startGame(seed);
+      return true;
+    }
+    const votes: Record<string, 'pending' | 'accepted' | 'declined'> = {
+      [this.localId]: 'accepted',
+    };
+    for (const g of humanGuests) {
+      votes[g.id] = 'pending';
+    }
+    const proposal: StartProposalState = {
+      proposalId: makeId('prop'),
+      gameId: this.room.gameId,
+      seed,
+      votes,
+      createdAt: Date.now(),
+    };
+    this.room.startProposal = proposal;
+    this.broadcastFromHost({ type: 'START_PROPOSAL', proposal }, true);
+    this.syncLobby();
+    return false;
+  }
+
+  public cancelStartProposal() {
+    if (this.role !== 'host' || !this.room) return;
+    this.room.startProposal = null;
+    this.broadcastFromHost({ type: 'START_PROPOSAL', proposal: null }, true);
+    this.syncLobby();
+  }
+
+  public voteStartProposal(proposalId: string, accepted: boolean) {
+    if (!this.room) return;
+    if (this.role === 'guest') {
+      this.sendFromGuest(
+        {
+          type: 'START_VOTE',
+          proposalId,
+          playerId: this.localId,
+          accepted,
+        },
+        false
+      );
+      if (this.room.startProposal && this.room.startProposal.proposalId === proposalId) {
+        this.room.startProposal = {
+          ...this.room.startProposal,
+          votes: {
+            ...this.room.startProposal.votes,
+            [this.localId]: accepted ? 'accepted' : 'declined',
+          },
+        };
+        this.emitRoom();
+      }
+    }
+  }
+
+  // ---------------- AUTOMATIC HOST MIGRATION (LOTTERY IN MS) ----------------
+
+  private buildMigratedRoom(leavingHostId: string, baseRoom: RoomState): {
+    winner: PlayerInfo;
+    migratedRoom: RoomState;
+  } | null {
+    const candidates = baseRoom.players
+      .filter((p) => p.id !== leavingHostId && p.kind !== 'bot')
+      .sort((a, b) => a.slot - b.slot);
+    if (candidates.length === 0) return null;
+
+    const winnerIdx = deterministicLotteryIndex(
+      `${baseRoom.roomCode}:${leavingHostId}:${baseRoom.seed}`,
+      candidates.length
+    );
+    const winner = candidates[winnerIdx];
+    const remainingPlayers: PlayerInfo[] = baseRoom.players
+      .filter((p) => p.id !== leavingHostId)
+      .map((p) =>
+        p.id === winner.id
+          ? { ...p, kind: 'host', ready: true, connected: true, pingMs: 0 }
+          : { ...p }
+      );
+
+    const migratedRoom: RoomState = {
+      ...baseRoom,
+      hostId: winner.id,
+      hostName: winner.name,
+      players: remainingPlayers,
+      startProposal: null,
+    };
+    return { winner, migratedRoom };
+  }
+
+  private triggerHostMigrationBeforeLeave(): boolean {
+    if (this.role !== 'host' || !this.room) return false;
+    const plan = this.buildMigratedRoom(this.localId, this.room);
+    if (!plan) return false;
+    try {
+      this.broadcastFromHost(
+        {
+          type: 'HOST_MIGRATE',
+          newHostId: plan.winner.id,
+          room: plan.migratedRoom,
+        },
+        true
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private handleAutomaticHostMigration(
+    migratedRoomOverride?: RoomState,
+    explicitWinnerId?: string
+  ): boolean {
+    if (this.migrating || this.role !== 'guest' || !this.room) return false;
+    const currentRoom = this.room;
+    const plan = migratedRoomOverride
+      ? {
+          winner:
+            migratedRoomOverride.players.find(
+              (p) => p.id === (explicitWinnerId || migratedRoomOverride.hostId)
+            ) || migratedRoomOverride.players[0],
+          migratedRoom: migratedRoomOverride,
+        }
+      : this.buildMigratedRoom(currentRoom.hostId, currentRoom);
+
+    if (!plan || !plan.winner) return false;
+
+    this.migrating = true;
+    const { winner, migratedRoom } = plan;
+
+    // Tear down stale guest sockets without clearing room/chat/game state
+    try {
+      this.guestFastPeerConn?.close();
+      this.guestPeerConn?.close();
+      this.guestPeer?.destroy();
+      this.guestFastDataChannel?.close();
+      this.guestDataChannel?.close();
+      this.guestPc?.close();
+    } catch {
+      // Ignore
+    }
+    this.guestFastPeerConn = null;
+    this.guestPeerConn = null;
+    this.guestPeer = null;
+    this.guestFastDataChannel = null;
+    this.guestDataChannel = null;
+    this.guestPc = null;
+    this.guestWebRtcSession = null;
+
+    if (winner.id === this.localId) {
+      // Instant millisecond promotion to Host! Game stays live without interruption.
+      const nonce = ++this.sessionNonce;
+      this.role = 'host';
+      this.room = {
+        ...migratedRoom,
+        hostId: this.localId,
+        hostName: winner.name,
+        wifiStatus: 'connecting',
+      };
+      this.closeBroadcastChannelsOnly();
+      this.openHostBroadcastChannels(migratedRoom.roomCode);
+      if (this.pingTimer) clearInterval(this.pingTimer);
+      this.startHostHeartbeat();
+      this.publishLanRoom();
+      this.emitRoom();
+      this.pushActivityLog(
+        `Host left — ${winner.name} elected new Host!`,
+        '#F59E0B',
+        true
+      );
+
+      // Re-open PeerJS under same room code after brief release delay so peers reconnect seamlessly
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => {
+          if (this.sessionNonce === nonce && this.role === 'host' && this.room) {
+            void this.openHostPeerJs(this.room.roomCode, nonce, false, 0);
+          }
+        }, 280);
+      }
+      this.migrating = false;
+      return true;
+    }
+
+    // Another human player won the lottery — stay in the match & silently reconnect to new Host!
+    this.room = { ...migratedRoom };
+    this.emitRoom();
+    this.pushActivityLog(
+      `Host migrated to ${winner.name} — reconnecting...`,
+      '#38BDF8',
+      false
+    );
+    const code = migratedRoom.roomCode;
+    const myName =
+      migratedRoom.players.find((p) => p.id === this.localId)?.name || 'Player';
+    const nonce = ++this.sessionNonce;
+
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        if (this.sessionNonce !== nonce) return;
+        void this.reconnectGuestAfterMigration(code, myName, nonce);
+      }, 450);
+    }
+    this.migrating = false;
+    return true;
+  }
+
+  private async reconnectGuestAfterMigration(
+    roomCode: string,
+    playerName: string,
+    nonce: number
+  ) {
+    if (this.sessionNonce !== nonce || this.role !== 'guest') return;
+    // Try BroadcastChannel first (same browser/tabs)
+    if (typeof BroadcastChannel !== 'undefined' && this.roomChannel) {
+      try {
+        this.roomChannel.postMessage({
+          type: 'JOIN_REQUEST',
+          playerId: this.localId,
+          name: playerName,
+          transport: 'broadcast',
+          avatar: this.localAvatar,
+        });
+      } catch {
+        // Ignore
+      }
+    }
+    // Also reconnect PeerJS to new host claiming the roomCode
+    try {
+      const { default: PeerCtor } = await import('peerjs');
+      if (this.sessionNonce !== nonce || this.role !== 'guest') return;
+      const peer = new PeerCtor({ debug: 0, config: PEER_ICE_CONFIG });
+      this.guestPeer = peer;
+      const targetPeerId = peerIdForRoom(roomCode);
+      peer.on('open', () => {
+        if (this.sessionNonce !== nonce || this.role !== 'guest') return;
+        const conn = peer.connect(targetPeerId, { reliable: true, serialization: 'json' });
+        this.guestPeerConn = conn;
+        conn.on('open', () => {
+          conn.send({
+            type: 'JOIN_REQUEST',
+            playerId: this.localId,
+            name: playerName,
+            transport: 'webrtc',
+            avatar: this.localAvatar,
+          });
+        });
+        conn.on('data', (raw) => {
+          const msg = parseIncomingPayload(raw);
+          if (!msg) return;
+          if (msg.type === 'JOIN_ACCEPT') {
+            this.room = { ...msg.room, wifiStatus: 'ready' };
+            this.emitRoom();
+            return;
+          }
+          this.handleGuestIncomingMessage(msg);
+        });
+        conn.on('close', () => {
+          if (this.sessionNonce !== nonce || this.role !== 'guest') return;
+          if (!this.handleAutomaticHostMigration()) {
+            this.callbacks.onError?.('Disconnected from Host.');
+            this.disconnect();
+          }
+        });
+      });
+    } catch {
+      // Keep local session alive if offline
+    }
+  }
+
   // ---------------- HOST FLOW ----------------
 
   public createHostRoom(
     hostName: string,
     gameId = 'open-world',
     customCode?: string,
-    options?: { skipPeerJs?: boolean; avatar?: CharacterProfile }
+    options?: {
+      skipPeerJs?: boolean;
+      avatar?: CharacterProfile;
+      roomMode?: RoomMode;
+      settings?: Partial<RoomSettings>;
+    }
   ): RoomState {
     this.disconnect();
 
@@ -508,6 +942,13 @@ export class LocalMultiplayerController {
       players: [hostPlayer],
       seed: Math.floor(Math.random() * 1_000_000),
       wifiStatus: options?.skipPeerJs ? 'offline' : 'connecting',
+      roomMode: options?.roomMode || 'democratic',
+      settings: {
+        ...DEFAULT_ROOM_SETTINGS,
+        ...(options?.settings || {}),
+      },
+      pendingRequests: [],
+      startProposal: null,
     };
 
     this.bindUnloadLeave();
@@ -777,20 +1218,46 @@ export class LocalMultiplayerController {
       };
       this.discoveryChannel?.postMessage(summary);
     };
+    this.discoveryChannel.onmessage = (ev: MessageEvent<{ type?: string }>) => {
+      if (ev.data?.type === 'DISCOVERY_PROBE') {
+        announce();
+      }
+    };
 
     announce();
-    this.discoveryTimer = setInterval(announce, 1500);
+    this.discoveryTimer = setInterval(announce, 1800);
   }
 
   private startHostHeartbeat() {
     this.pingTimer = setInterval(() => {
       if (this.role !== 'host' || !this.room) return;
+      const now = Date.now();
+      // Instant cleanup of disconnected / unresponsive peers (no ghost players left behind)
+      const staleIds: string[] = [];
+      for (const [pid, link] of this.peers.entries()) {
+        const dcDead = link.dc && link.dc.readyState !== 'open';
+        const peerDead = link.peerConn && !link.peerConn.open;
+        const pcDead =
+          link.pc &&
+          (link.pc.iceConnectionState === 'failed' ||
+            link.pc.iceConnectionState === 'closed' ||
+            link.pc.connectionState === 'failed' ||
+            link.pc.connectionState === 'closed');
+        const timedOut = now - link.lastPongAt > 5200;
+        if (dcDead || peerDead || pcDead || timedOut) {
+          staleIds.push(pid);
+        }
+      }
+      for (const pid of staleIds) {
+        this.removePlayer(pid, false);
+      }
+
       this.broadcastFromHost({
         type: 'PING',
-        ts: Date.now(),
+        ts: now,
         senderId: this.localId,
       });
-    }, 2000);
+    }, 1500);
   }
 
   public async createWebRtcInvite(options?: WebRtcGatherOptions): Promise<{
@@ -1761,8 +2228,65 @@ export class LocalMultiplayerController {
         });
         break;
       }
+      case 'DEMOCRATIC_REQUEST': {
+        if (this.room.roomMode !== 'democratic' || !msg.request) break;
+        const current = this.room.pendingRequests || [];
+        const deduped = current.filter(
+          (r) => !(r.fromId === msg.request.fromId && r.kind === msg.request.kind)
+        );
+        this.room.pendingRequests = [...deduped.slice(-5), msg.request];
+        this.pushActivityLog(
+          `${msg.request.fromName} requested: ${msg.request.label}`,
+          '#38BDF8',
+          true
+        );
+        this.syncLobby();
+        break;
+      }
+      case 'START_VOTE': {
+        const prop = this.room.startProposal;
+        if (!prop || prop.proposalId !== msg.proposalId) break;
+        prop.votes = {
+          ...prop.votes,
+          [msg.playerId]: msg.accepted ? 'accepted' : 'declined',
+        };
+        const humanGuests = this.room.players.filter(
+          (p) => p.id !== this.localId && p.kind !== 'bot'
+        );
+        const anyDeclined = humanGuests.some((g) => prop.votes[g.id] === 'declined');
+        const allAccepted = humanGuests.every((g) => prop.votes[g.id] === 'accepted');
+        if (anyDeclined) {
+          const decliner = this.room.players.find((p) => p.id === msg.playerId);
+          this.room.startProposal = null;
+          this.broadcastFromHost({ type: 'START_PROPOSAL', proposal: null }, true);
+          this.pushActivityLog(
+            `${decliner?.name || 'A player'} declined start`,
+            '#F87171',
+            true
+          );
+          this.syncLobby();
+        } else if (allAccepted) {
+          const launchSeed = prop.seed;
+          this.room.startProposal = null;
+          this.broadcastFromHost({ type: 'START_PROPOSAL', proposal: null }, true);
+          this.startGame(launchSeed);
+        } else {
+          this.broadcastFromHost({ type: 'START_PROPOSAL', proposal: prop }, true);
+          this.syncLobby();
+        }
+        break;
+      }
+      case 'HORN_EVENT': {
+        if (msg.horn) {
+          this.emitHorn(msg.horn);
+          this.broadcastFromHost({ type: 'HORN_EVENT', horn: msg.horn }, true, msg.horn.playerId);
+        }
+        break;
+      }
       case 'PONG': {
         const rtt = Math.max(1, Date.now() - msg.ts);
+        const link = this.peers.get(msg.senderId);
+        if (link) link.lastPongAt = Date.now();
         const player = this.room.players.find((p) => p.id === msg.senderId);
         if (player) {
           player.pingMs = rtt;
@@ -2008,8 +2532,10 @@ export class LocalMultiplayerController {
           if (!settled) {
             fail(`Connection to Room ${roomCode} closed.`);
           } else if (this.role === 'guest') {
-            this.callbacks.onError?.('Disconnected from Host.');
-            this.disconnect();
+            if (!this.handleAutomaticHostMigration()) {
+              this.callbacks.onError?.('Disconnected from Host.');
+              this.disconnect();
+            }
           }
         });
 
@@ -2117,8 +2643,10 @@ export class LocalMultiplayerController {
 
         dc.onclose = () => {
           if (this.role === 'guest') {
-            this.callbacks.onError?.('Disconnected from Host.');
-            this.disconnect();
+            if (!this.handleAutomaticHostMigration()) {
+              this.callbacks.onError?.('Disconnected from Host.');
+              this.disconnect();
+            }
           }
         };
 
@@ -2244,6 +2772,41 @@ export class LocalMultiplayerController {
         }
         break;
       }
+      case 'HOST_MIGRATE': {
+        this.handleAutomaticHostMigration(msg.room, msg.newHostId);
+        break;
+      }
+      case 'ROOM_MODE_UPDATE': {
+        if (this.room) {
+          this.room.roomMode = msg.roomMode;
+          this.emitRoom();
+        }
+        break;
+      }
+      case 'ROOM_SETTINGS_UPDATE': {
+        if (this.room) {
+          this.room.settings = {
+            ...DEFAULT_ROOM_SETTINGS,
+            ...(this.room.settings || {}),
+            ...msg.settings,
+          };
+          this.emitRoom();
+        }
+        break;
+      }
+      case 'START_PROPOSAL': {
+        if (this.room) {
+          this.room.startProposal = msg.proposal;
+          this.emitRoom();
+        }
+        break;
+      }
+      case 'HORN_EVENT': {
+        if (msg.horn && msg.horn.playerId !== this.localId) {
+          this.emitHorn(msg.horn);
+        }
+        break;
+      }
       case 'PING': {
         this.sendFromGuest({
           type: 'PONG',
@@ -2329,11 +2892,13 @@ export class LocalMultiplayerController {
     this.sessionNonce++;
     const wasGuest = this.role === 'guest';
     const wasHostCode = this.role === 'host' ? this.room?.roomCode : undefined;
+    let hostMigrated = false;
 
     if (wasGuest) {
       this.sendLeaveSignal();
     }
     if (wasHostCode) {
+      hostMigrated = this.triggerHostMigrationBeforeLeave();
       this.unregisterLanRoom(wasHostCode);
     }
 
@@ -2441,7 +3006,7 @@ export class LocalMultiplayerController {
       }
     };
 
-    if (wasGuest && typeof window !== 'undefined') {
+    if ((wasGuest || hostMigrated) && typeof window !== 'undefined') {
       window.setTimeout(finalizeClose, 90);
     } else {
       finalizeClose();

@@ -8,31 +8,43 @@ import {
   ArrowRight,
   ArrowUp,
   Bike,
+  Bomb,
   Camera,
   Car,
   ChevronsUp,
   Crosshair,
   Flame,
+  Hand,
   Heart,
   LogOut,
   Megaphone,
   Phone,
   Plane,
   Rocket,
+  RotateCw,
+  Shield,
   ShieldAlert,
+  ShoppingBag,
   Star,
   Target,
   TrendingUp,
   Users,
-  Volume2,
-  VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
 import { soundFx } from '@/lib/audio/soundFx';
 import { GameActionButton, JoystickVector, VirtualJoystick } from '@/components/VirtualGamepad';
+import GameChatInbox from '@/components/GameChatInbox';
 import LandscapeGameShell from '@/components/LandscapeGameShell';
+import {
+  getSavedWorld,
+  SavedOpenWorld,
+  SavedWorldProp,
+  saveWorldRecord,
+  WorldPropKind,
+} from '@/lib/storage/worldDb';
 import {
   createContactShadow,
   createLabelSprite,
@@ -58,8 +70,9 @@ import {
   stepLocalOpenWorldMovement,
   stepOpenWorld,
   syncOpenWorldRoomPlayers,
+  WEAPON_STORE_POS,
 } from './engine';
-import { WEAPON_CATALOG } from './cheats';
+import { STORE_ITEMS, WEAPON_CATALOG } from './cheats';
 import {
   OpenWorldCommand,
   OpenWorldFastDelta,
@@ -77,12 +90,15 @@ import {
   createAirportJetliner,
   createCityHospital,
   createConstructionCrane,
+  createGlooWallMesh,
   createIndianExpressTrain,
   createIndianSafehouse,
   createJetpackAttachment,
   createJurassicDinoParkGate,
+  createLootChestMesh,
   createPoliceStation,
   createVehicleShowroom,
+  createWeaponStoreMesh,
   VehicleAssetPool,
   VehicleMeshHandle,
 } from './vehicleModels';
@@ -126,16 +142,19 @@ export default function OpenWorld3D({
   onExitToLobby,
 }: OpenWorld3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const [muted, setMuted] = useState(false);
   const [phoneOpen, setPhoneOpen] = useState(false);
+  const [storeOpen, setStoreOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<0 | 1 | 2>(0); // 0 Chase, 1 Close, 2 Wide
   const [aimActive, setAimActive] = useState(false);
   const [hitMarkerActive, setHitMarkerActive] = useState(false);
   const [recoilBloom, setRecoilBloom] = useState(false);
+  const [nitroPct, setNitroPct] = useState(100);
 
   const cameraModeRef = useRef<0 | 1 | 2>(0);
   const phoneOpenRef = useRef(false);
   const aimActiveRef = useRef(false);
+  const showNamesRef = useRef(controller.getShowPlayerNames());
+  const nitroPctRef = useRef(100);
   const lastSeenHitIdRef = useRef(0);
   const lastRemoteSnapAtRef = useRef(0);
   const recoilKickRef = useRef(0);
@@ -164,6 +183,9 @@ export default function OpenWorld3D({
   const localCmdSeqRef = useRef(0);
   const pendingCommandRef = useRef<OpenWorldCommand | null>(null);
   const lastSeenToastIdRef = useRef(0);
+  const savedWorldRef = useRef<SavedOpenWorld | null>(null);
+  const worldHydratedRef = useRef(false);
+  const lastSavedWorldSigRef = useRef('');
 
   // Unity/Unreal Spring-Arm Orbit Camera state (right-half touch drag or mouse drag!)
   const camYawRef = useRef<number>(Math.PI);
@@ -182,6 +204,7 @@ export default function OpenWorld3D({
   const nitroBurstUntilRef = useRef(0);
   const smoothSteerRef = useRef(0);
   const joystickRef = useRef<JoystickVector>({ x: 0, y: 0 });
+  const turretJoystickRef = useRef<JoystickVector>({ x: 0, y: 0 });
   const localInputRef = useRef({
     up: false,
     down: false,
@@ -194,6 +217,9 @@ export default function OpenWorld3D({
     aimHold: false,
     jumpQueued: false,
     localJumpQueued: false,
+    punchQueued: false,
+    throwGrenadeQueued: false,
+    deployGlooQueued: false,
     toggleVehicleQueued: false,
   });
 
@@ -233,6 +259,7 @@ export default function OpenWorld3D({
   useEffect(() => {
     inVehicleRef.current = inVehicle;
     joystickRef.current = { x: 0, y: 0 };
+    turretJoystickRef.current = { x: 0, y: 0 };
     smoothSteerRef.current = 0;
     localInputRef.current.up = false;
     localInputRef.current.down = false;
@@ -246,14 +273,10 @@ export default function OpenWorld3D({
     if (p) camYawRef.current = p.rotY;
   }, [inVehicle, localPlayerId]);
 
-  const toggleMute = () => {
-    soundFx.muted = !muted;
-    setMuted(!muted);
-  };
-
   const triggerToggleVehicle = useCallback(() => {
     // Also immediately clear joystick before vehicle mount happens on the next physics frame!
     joystickRef.current = { x: 0, y: 0 };
+    turretJoystickRef.current = { x: 0, y: 0 };
     localInputRef.current.down = false;
     localInputRef.current.left = false;
     localInputRef.current.right = false;
@@ -268,9 +291,33 @@ export default function OpenWorld3D({
     soundFx.playJump();
   }, []);
 
+  const triggerPunch = useCallback(() => {
+    localInputRef.current.punchQueued = true;
+    soundFx.playDash();
+  }, []);
+
+  const triggerThrowGrenade = useCallback(() => {
+    localInputRef.current.throwGrenadeQueued = true;
+    soundFx.playDash();
+  }, []);
+
+  const triggerDeployGloo = useCallback(() => {
+    localInputRef.current.deployGlooQueued = true;
+    soundFx.playOrb();
+  }, []);
+
   const triggerHorn = useCallback(() => {
     soundFx.playHorn();
-  }, []);
+    const p = worldRef.current.players.find((pl) => pl.id === localPlayerId);
+    const veh = p?.vehicleId ? worldRef.current.vehicles.find((v) => v.id === p.vehicleId) : null;
+    const style =
+      veh?.category === 'tank' || veh?.category === 'truck'
+        ? 'truck'
+        : veh && (veh.category === 'superbike' || veh.category === 'cruiser' || veh.category === 'scooter')
+        ? 'bike'
+        : 'car';
+    controller.broadcastHorn(p?.x ?? 0, p?.z ?? 0, style);
+  }, [controller, localPlayerId]);
 
   const queueCommand = useCallback((kind: OpenWorldCommand['kind'], value: string) => {
     localCmdSeqRef.current += 1;
@@ -279,8 +326,103 @@ export default function OpenWorld3D({
       value,
       seq: localCmdSeqRef.current,
     };
-    if (kind !== 'weapon') soundFx.playCheatSuccess();
+    if (kind !== 'weapon' && kind !== 'hydrate_world') soundFx.playCheatSuccess();
   }, []);
+
+  // Subscribe to Room-Wide Player Name Visibility & Multiplayer Horn Audio
+  useEffect(() => {
+    const unsubNames = controller.subscribeShowPlayerNames((vis) => {
+      showNamesRef.current = vis;
+    });
+    const unsubHorn = controller.subscribeHorn((horn) => {
+      if (horn.playerId !== localPlayerId) {
+        soundFx.playHorn();
+      }
+    });
+    return () => {
+      unsubNames();
+      unsubHorn();
+    };
+  }, [controller, localPlayerId]);
+
+  // IndexedDB World Hydration & Live Persistence for Named Open-World Saves
+  useEffect(() => {
+    const worldId = room.settings?.openWorldId;
+    if (!isHost || !worldId) return;
+    let active = true;
+    getSavedWorld(worldId).then((rec) => {
+      if (!active) return;
+      if (rec) {
+        savedWorldRef.current = rec;
+        const rampSig = rec.dynamicRamps.map((r) => `${r.x.toFixed(1)},${r.z.toFixed(1)},${r.yaw.toFixed(2)}`).join(';');
+        const propSig = rec.props.map((pr) => `${pr.kind}:${pr.x.toFixed(1)},${pr.z.toFixed(1)},${pr.yaw.toFixed(2)}`).join(';');
+        lastSavedWorldSigRef.current = `${rec.timeMode === 'night' ? 1 : 0}|${rampSig}|${propSig}`;
+        queueCommand(
+          'hydrate_world',
+          JSON.stringify({
+            timeMode: rec.timeMode,
+            ramps: rec.dynamicRamps,
+            props: rec.props,
+          })
+        );
+      }
+      worldHydratedRef.current = true;
+    });
+    return () => {
+      active = false;
+    };
+  }, [isHost, room.settings?.openWorldId, queueCommand]);
+
+  useEffect(() => {
+    const worldId = room.settings?.openWorldId;
+    if (!isHost || !worldId || !worldHydratedRef.current) return;
+    const rampSig = snapshot.dynamicRamps
+      .map((r) => `${r.x.toFixed(1)},${r.z.toFixed(1)},${r.rotY.toFixed(2)}`)
+      .join(';');
+    const propSig = snapshot.rgsProps
+      .map((pr) => `${pr.kind === 'boostpad' ? 'boost_pad' : pr.kind}:${pr.x.toFixed(1)},${pr.z.toFixed(1)},${pr.rotY.toFixed(2)}`)
+      .join(';');
+    const sig = `${snapshot.modifiers.nightMode ? 1 : 0}|${rampSig}|${propSig}`;
+    if (sig === lastSavedWorldSigRef.current) return;
+    lastSavedWorldSigRef.current = sig;
+
+    const timer = window.setTimeout(() => {
+      const base = savedWorldRef.current;
+      const savedProps: SavedWorldProp[] = snapshot.rgsProps.map((pr) => ({
+        id: `prop_${pr.id}`,
+        kind: (pr.kind === 'boostpad' ? 'boost_pad' : pr.kind) as WorldPropKind,
+        x: pr.x,
+        z: pr.z,
+        yaw: pr.rotY,
+      }));
+      const record: SavedOpenWorld = {
+        id: worldId,
+        name: base?.name || room.settings?.openWorldName || 'Dhaka World',
+        seed: base?.seed ?? seed,
+        timeMode: snapshot.modifiers.nightMode ? 'night' : 'day',
+        createdAt: base?.createdAt ?? Date.now(),
+        updatedAt: Date.now(),
+        dynamicRamps: snapshot.dynamicRamps.map((r) => ({
+          id: `ramp_${r.id}`,
+          x: r.x,
+          z: r.z,
+          yaw: r.rotY,
+        })),
+        props: savedProps,
+      };
+      savedWorldRef.current = record;
+      void saveWorldRecord(record);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    isHost,
+    room.settings?.openWorldId,
+    room.settings?.openWorldName,
+    seed,
+    snapshot.dynamicRamps,
+    snapshot.rgsProps,
+    snapshot.modifiers.nightMode,
+  ]);
 
   // Route Hospital Discharge, Cheat & World Toasts straight to left-side borderless plain-text activity log!
   useEffect(() => {
@@ -442,6 +584,7 @@ export default function OpenWorld3D({
         inputsMapRef.current.set(playerId, {
           forward: inc.forward,
           turn: inc.turn,
+          turretTurn: inc.turretTurn,
           cameraYaw: inc.cameraYaw,
           cameraPitch: inc.cameraPitch,
           aiming: inc.aiming,
@@ -450,6 +593,9 @@ export default function OpenWorld3D({
           wheelie: inc.wheelie,
           fire: inc.fire,
           jump: Boolean(prev?.jump || inc.jump),
+          punch: Boolean(prev?.punch || inc.punch),
+          throwGrenade: Boolean(prev?.throwGrenade || inc.throwGrenade),
+          deployGloo: Boolean(prev?.deployGloo || inc.deployGloo),
           toggleVehicle: Boolean(prev?.toggleVehicle || inc.toggleVehicle),
           command: inc.command ?? prev?.command,
           clientPose: inc.clientPose ?? prev?.clientPose,
@@ -496,10 +642,12 @@ export default function OpenWorld3D({
     }
 
     const burstActive = !isFlyingAirRef.current && performance.now() < nitroBurstUntilRef.current;
-    const boostActive = li.boost || burstActive;
+    const nitroAvailable = nitroPctRef.current > 0.5;
+    const boostActive = (li.boost || burstActive) && (isFlyingAirRef.current || nitroAvailable);
     // 1-Tap Nitro in a land vehicle auto-propels forward super fast unless player hits brake!
     const rawForward = Math.max(-1, Math.min(1, keyForward + joy.y));
-    const forward = driving && burstActive && !li.down ? Math.max(1, rawForward) : rawForward;
+    const forward =
+      driving && burstActive && nitroAvailable && !li.down ? Math.max(1, rawForward) : rawForward;
     const turn = driving
       ? Math.max(-1, Math.min(1, smoothSteerRef.current))
       : Math.max(-1, Math.min(1, keyTurn + joy.x));
@@ -510,6 +658,7 @@ export default function OpenWorld3D({
     return {
       forward,
       turn,
+      turretTurn: turretJoystickRef.current.x,
       cameraYaw: camYawRef.current,
       cameraPitch: camPitchRef.current,
       aiming: aimActiveRef.current || li.aimHold,
@@ -546,6 +695,7 @@ export default function OpenWorld3D({
             pitch: drivenVeh.pitch,
             roll: drivenVeh.roll,
             steerAngle: drivenVeh.steerAngle,
+            turretYaw: drivenVeh.turretYaw,
             vehicleId: drivenVeh.id,
           };
         } else if (!localP.vehicleId) {
@@ -565,11 +715,17 @@ export default function OpenWorld3D({
     const payload: OpenWorldInput = {
       ...base,
       jump: li.jumpQueued,
+      punch: li.punchQueued,
+      throwGrenade: li.throwGrenadeQueued,
+      deployGloo: li.deployGlooQueued,
       toggleVehicle: li.toggleVehicleQueued,
       command: pendingCommandRef.current ?? undefined,
       clientPose,
     };
     li.jumpQueued = false;
+    li.punchQueued = false;
+    li.throwGrenadeQueued = false;
+    li.deployGlooQueued = false;
     li.toggleVehicleQueued = false;
     pendingCommandRef.current = null;
     return payload;
@@ -834,7 +990,11 @@ export default function OpenWorld3D({
     scene.add(dinoParkGate);
 
     for (const b of layout.buildings) {
-      if (b.isShowroom) {
+      if (b.isStore) {
+        const st = createWeaponStoreMesh();
+        st.position.set(b.x, 0, b.z);
+        scene.add(st);
+      } else if (b.isShowroom) {
         const sr = createVehicleShowroom();
         sr.position.set(b.x, 0, b.z);
         scene.add(sr);
@@ -853,10 +1013,12 @@ export default function OpenWorld3D({
       }
     }
 
-    // 5. FAST GPU-INSTANCED CITY TOWERS, TREES & STREETLIGHTS (Zero HTTP/GLB lag spikes!)
+    // 5. FAST GPU-INSTANCED CITY TOWERS, TREES & STREETLIGHTS (Exact 1:1 collider dimensions — Zero invisible walls!)
     const cityBuildings = layout.buildings.filter(
       (b) =>
+        !b.skipRender &&
         !b.isMansion &&
+        !b.isStore &&
         !b.isShowroom &&
         !b.isHospital &&
         !b.isPoliceStation &&
@@ -878,13 +1040,13 @@ export default function OpenWorld3D({
       cityBuildingById.set(b.id, b);
       dummy.position.set(b.x, b.h / 2, b.z);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(b.w * 0.94, b.h, b.d * 0.94);
+      dummy.scale.set(b.w, b.h, b.d);
       dummy.updateMatrix();
       bldgInst.setMatrixAt(idx, dummy.matrix);
       bldgInst.setColorAt(idx, tmpColor.setHex(b.color));
 
       dummy.position.set(b.x, b.h + 0.35, b.z);
-      dummy.scale.set(b.w * 0.98, 0.7, b.d * 0.98);
+      dummy.scale.set(b.w + 0.3, 0.7, b.d + 0.3);
       dummy.updateMatrix();
       bldgRoofInst.setMatrixAt(idx, dummy.matrix);
       bldgRoofInst.setColorAt(idx, tmpColor.setHex(b.roofAccent));
@@ -1015,6 +1177,36 @@ export default function OpenWorld3D({
     }
     const dynamicRampMeshes = new Map<number, THREE.Group>();
     const rgsPropMeshes = new Map<number, THREE.Group>();
+    const glooWallMeshes = new Map<number, THREE.Group>();
+    const lootChestMeshes = new Map<number, THREE.Group>();
+
+    // Shared 3D Floating Health Bar Rig for NPCs, Police Cars, and Vehicles
+    const hbBackGeo = trackGeo(new THREE.PlaneGeometry(1.2, 0.16));
+    const hbFillGeo = trackGeo(new THREE.PlaneGeometry(1.12, 0.1));
+    const hbBackMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x090d16, side: THREE.DoubleSide }));
+    interface HealthBarRig {
+      group: THREE.Group;
+      fill: THREE.Mesh;
+      mat: THREE.MeshBasicMaterial;
+    }
+    const createHealthBarRig = (yOffset: number, scale = 1): HealthBarRig => {
+      const group = new THREE.Group();
+      group.position.set(0, yOffset, 0);
+      group.scale.setScalar(scale);
+      const back = new THREE.Mesh(hbBackGeo, hbBackMat);
+      const mat = new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide });
+      const fill = new THREE.Mesh(hbFillGeo, mat);
+      fill.position.z = 0.01;
+      group.add(back, fill);
+      return { group, fill, mat };
+    };
+    const updateHealthBarRig = (rig: HealthBarRig, hp: number, maxHp: number) => {
+      const ratio = Math.max(0, Math.min(1, maxHp > 0 ? hp / maxHp : 1));
+      rig.fill.scale.x = Math.max(0.001, ratio);
+      rig.fill.position.x = -(1 - ratio) * 0.56;
+      rig.mat.color.setHex(ratio > 0.55 ? 0x22c55e : ratio > 0.25 ? 0xf59e0b : 0xef4444);
+      rig.group.quaternion.copy(camera.quaternion);
+    };
 
     // 7. Collectible Stunt Stars
     const starMeshes = new Map<number, THREE.Mesh>();
@@ -1035,10 +1227,16 @@ export default function OpenWorld3D({
       starMeshes.set(s.id, m);
     }
 
-    // 8. Pooled Vehicles (With Turning Front Wheels & Cockpit Steering Wheel!) + Police Chase Units
+    // 8. Pooled Vehicles (With Turning Front Wheels, Tank Turret Pivot & Health Bars!) + Police Chase Units
     const vehiclePool = new VehicleAssetPool();
-    const vehicleHandles = new Map<string, { handle: VehicleMeshHandle; lastColor: string }>();
-    const policeHandles = new Map<string, VehicleMeshHandle>();
+    const vehicleHandles = new Map<
+      string,
+      { handle: VehicleMeshHandle; lastColor: string; hbRoot: THREE.Group; hb: HealthBarRig }
+    >();
+    const policeHandles = new Map<
+      string,
+      { handle: VehicleMeshHandle; hbRoot: THREE.Group; hb: HealthBarRig }
+    >();
 
     const syncVehicleMeshes = (vehicles: OpenWorldVehicle[], dt: number) => {
       const activeIds = new Set<string>();
@@ -1053,8 +1251,17 @@ export default function OpenWorld3D({
             v.fx,
             Boolean(v.canDropMissiles)
           );
-          scene.add(handle.root);
-          entry = { handle, lastColor: v.color };
+          const hbRoot = new THREE.Group();
+          const hbY =
+            v.category === 'tank' || v.category === 'truck' || v.category === 'monster'
+              ? 3.4
+              : v.category === 'helicopter' || v.category === 'plane'
+              ? 4.0
+              : 2.55;
+          const hb = createHealthBarRig(hbY, 1.35);
+          hbRoot.add(hb.group);
+          scene.add(handle.root, hbRoot);
+          entry = { handle, lastColor: v.color, hbRoot, hb };
           vehicleHandles.set(v.id, entry);
         }
         if (entry.lastColor !== v.color) {
@@ -1065,6 +1272,10 @@ export default function OpenWorld3D({
         entry.handle.root.rotation.y = v.rotY;
         entry.handle.bodyPivot.rotation.x = v.pitch;
         entry.handle.bodyPivot.rotation.z = v.roll;
+
+        if (entry.handle.turretPivot) {
+          entry.handle.turretPivot.rotation.y = (v.turretYaw ?? v.rotY) - v.rotY;
+        }
 
         const steer = v.steerAngle ?? 0;
         for (const fp of entry.handle.frontWheelPivots) {
@@ -1083,10 +1294,19 @@ export default function OpenWorld3D({
             if (entry.handle.rotors[1]) entry.handle.rotors[1].rotation.x += rotorSpin * 1.4 * dt;
           }
         }
+
+        const camDist = camera.position.distanceTo(entry.handle.root.position);
+        const showVehHb = v.hp < v.maxHp || camDist < 26;
+        entry.hbRoot.visible = showVehHb;
+        if (showVehHb) {
+          entry.hbRoot.position.set(v.x, v.y, v.z);
+          updateHealthBarRig(entry.hb, v.hp, v.maxHp);
+        }
       }
       for (const [id, entry] of vehicleHandles.entries()) {
         if (!activeIds.has(id)) {
-          scene.remove(entry.handle.root);
+          scene.remove(entry.handle.root, entry.hbRoot);
+          entry.hb.mat.dispose();
           entry.handle.dispose();
           vehicleHandles.delete(id);
         }
@@ -1160,10 +1380,11 @@ export default function OpenWorld3D({
         container: THREE.Group;
         glb: AnimatedGlbHandle | null;
         npcChar?: ProceduralCharacterHandle;
+        hb: HealthBarRig;
       }
     >();
 
-    // 11. Realistic 3D Tracer Bullets, RPG Rockets, Military Missiles, Muzzle Flash & Explosions
+    // 11. Realistic 3D Tracer Bullets, RPG Rockets, Military Missiles, Grenades, Muzzle Flash & Explosions
     const bulletGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.1, 1.35));
     const bulletMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
     const rpgGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 1.05, 8));
@@ -1172,6 +1393,8 @@ export default function OpenWorld3D({
     const missileGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 1.45, 8));
     missileGeo.rotateX(Math.PI / 2);
     const missileMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    const grenadeGeo = trackGeo(new THREE.SphereGeometry(0.2, 8, 6));
+    const grenadeMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x3f6212 }));
     const expGeo = trackGeo(new THREE.SphereGeometry(1, 12, 10));
     const muzzleFlashMesh = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.32, 8, 6)),
@@ -1215,8 +1438,10 @@ export default function OpenWorld3D({
 
     const getStructSig = (w: OpenWorldSnapshot) =>
       `${w.vehicles.length}|${w.dynamicRamps.length}|${w.rgsProps.length}|${
-        w.destroyedBuildingIds?.length ?? 0
-      }|${w.creatures.length}|${w.stars.filter((s) => s.active).length}|${
+        w.glooWalls?.length ?? 0
+      }|${w.lootChests?.length ?? 0}|${w.destroyedBuildingIds?.length ?? 0}|${
+        w.creatures.length
+      }|${w.stars.filter((s) => s.active).length}|${
         w.modifiers.nightMode ? 1 : 0
       }${w.modifiers.slowMotion ? 1 : 0}${w.modifiers.superJumpLevel}`;
 
@@ -1240,6 +1465,9 @@ export default function OpenWorld3D({
         );
         inputsMapRef.current.forEach((v) => {
           v.jump = false;
+          v.punch = false;
+          v.throwGrenade = false;
+          v.deployGloo = false;
           v.toggleVehicle = false;
         });
         worldRef.current = next;
@@ -1335,6 +1563,7 @@ export default function OpenWorld3D({
                 roll: cv.roll,
                 speed: cv.speed,
                 steerAngle: cv.steerAngle,
+                turretYaw: cv.turretYaw,
                 brakeHoldSec: cv.brakeHoldSec,
               };
             }
@@ -1348,6 +1577,10 @@ export default function OpenWorld3D({
             y: cv.y + (predY - cv.y) * alpha,
             z: cv.z + (predZ - cv.z) * alpha,
             rotY: lerpAngle(cv.rotY, tv.rotY, alpha),
+            turretYaw:
+              tv.turretYaw !== undefined
+                ? lerpAngle(cv.turretYaw ?? cv.rotY, tv.turretYaw, alpha)
+                : cv.turretYaw,
             pitch: cv.pitch + (tv.pitch - cv.pitch) * alpha,
             roll: cv.roll + (tv.roll - cv.roll) * alpha,
           };
@@ -1504,7 +1737,7 @@ export default function OpenWorld3D({
         }
       }
 
-      // Sync RGS Sandbox Props (Houses, Trees, Crates, Barriers, Boost Pads!)
+      // Sync RGS Sandbox Props (Houses, Trees, Square Prop, Triangle Prop Ramp, Crates, Barriers, Boost Pads!)
       const activePropIds = new Set<number>();
       for (const pr of world.rgsProps) {
         activePropIds.add(pr.id);
@@ -1524,6 +1757,29 @@ export default function OpenWorld3D({
                 if (!disposed) grp.add(g);
               })
               .catch(() => {});
+          } else if (pr.kind === 'square_prop') {
+            const cube = new THREE.Mesh(
+              new THREE.BoxGeometry(3.2, 3.2, 3.2),
+              new THREE.MeshLambertMaterial({ color: 0x94a3b8 })
+            );
+            cube.position.y = 1.6;
+            const trim = new THREE.Mesh(
+              new THREE.BoxGeometry(3.28, 0.25, 3.28),
+              new THREE.MeshLambertMaterial({ color: 0xf59e0b })
+            );
+            trim.position.y = 3.12;
+            grp.add(cube, trim);
+          } else if (pr.kind === 'triangle_prop') {
+            const tri = makeRampMesh({
+              x: 0,
+              z: 0,
+              w: 5.5,
+              l: 7.5,
+              h: 3.2,
+              rotY: 0,
+              color: 0x10b981,
+            });
+            grp.add(tri);
           } else if (pr.kind === 'boostpad') {
             const pad = new THREE.Mesh(
               new THREE.BoxGeometry(5.5, 0.14, 7.5),
@@ -1557,6 +1813,46 @@ export default function OpenWorld3D({
         }
       }
 
+      // Sync Protective Gloo Walls
+      const activeGlooIds = new Set<number>();
+      for (const gw of world.glooWalls ?? []) {
+        activeGlooIds.add(gw.id);
+        let mesh = glooWallMeshes.get(gw.id);
+        if (!mesh) {
+          mesh = createGlooWallMesh();
+          scene.add(mesh);
+          glooWallMeshes.set(gw.id, mesh);
+        }
+        mesh.position.set(gw.x, gw.y, gw.z);
+        mesh.rotation.y = gw.rotY;
+      }
+      for (const [gid, mesh] of glooWallMeshes.entries()) {
+        if (!activeGlooIds.has(gid)) {
+          scene.remove(mesh);
+          glooWallMeshes.delete(gid);
+        }
+      }
+
+      // Sync Golden-Cyan Loot Chests (Spin & Bob every frame)
+      const activeChestIds = new Set<number>();
+      for (const lc of world.lootChests ?? []) {
+        activeChestIds.add(lc.id);
+        let mesh = lootChestMeshes.get(lc.id);
+        if (!mesh) {
+          mesh = createLootChestMesh();
+          scene.add(mesh);
+          lootChestMeshes.set(lc.id, mesh);
+        }
+        mesh.position.set(lc.x, lc.y + Math.sin(now * 0.004 + lc.id) * 0.14, lc.z);
+        mesh.rotation.y += dt * 1.6;
+      }
+      for (const [cid, mesh] of lootChestMeshes.entries()) {
+        if (!activeChestIds.has(cid)) {
+          scene.remove(mesh);
+          lootChestMeshes.delete(cid);
+        }
+      }
+
       // Sync Express Train & Collectible Stars
       trainGroup.position.set(world.train.x, 0, world.train.z);
       trainGroup.rotation.y = world.train.rotY;
@@ -1573,29 +1869,36 @@ export default function OpenWorld3D({
       // Sync Vehicles & Police Chase SUVs
       syncVehicleMeshes(world.vehicles, dt);
 
-      // Sync Police Chase SUVs (with turning front wheels!)
+      // Sync Police Chase SUVs (with turning front wheels & health bars!)
       const activeCopIds = new Set<string>();
       for (const cop of world.policeUnits) {
         activeCopIds.add(cop.id);
-        let h = policeHandles.get(cop.id);
-        if (!h) {
-          h = vehiclePool.createVehicleMesh('police', '#F8FAFC', '#1D4ED8', 'none');
-          scene.add(h.root);
-          policeHandles.set(cop.id, h);
+        let entry = policeHandles.get(cop.id);
+        if (!entry) {
+          const h = vehiclePool.createVehicleMesh('police', '#F8FAFC', '#1D4ED8', 'none');
+          const hbRoot = new THREE.Group();
+          const hb = createHealthBarRig(2.65, 1.35);
+          hbRoot.add(hb.group);
+          scene.add(h.root, hbRoot);
+          entry = { handle: h, hbRoot, hb };
+          policeHandles.set(cop.id, entry);
         }
-        h.root.position.set(cop.x, 0, cop.z);
-        h.root.rotation.y = cop.rotY;
-        for (const w of h.wheels) w.rotation.x -= cop.speed * dt * 1.6;
+        entry.handle.root.position.set(cop.x, 0, cop.z);
+        entry.handle.root.rotation.y = cop.rotY;
+        for (const w of entry.handle.wheels) w.rotation.x -= cop.speed * dt * 1.6;
+        entry.hbRoot.position.set(cop.x, 0, cop.z);
+        updateHealthBarRig(entry.hb, cop.hp, cop.maxHp);
       }
-      for (const [cid, h] of policeHandles.entries()) {
+      for (const [cid, entry] of policeHandles.entries()) {
         if (!activeCopIds.has(cid)) {
-          scene.remove(h.root);
-          h.dispose();
+          scene.remove(entry.handle.root, entry.hbRoot);
+          entry.hb.mat.dispose();
+          entry.handle.dispose();
           policeHandles.delete(cid);
         }
       }
 
-      // Sync Procedural City NPCs + Animated Dinosaurs & Animals
+      // Sync Procedural City NPCs + Animated Dinosaurs & Animals (with floating Health Bars!)
       const activeCreatureIds = new Set<string>();
       const phaseBase = now * 0.01;
       for (const c of world.creatures) {
@@ -1604,6 +1907,8 @@ export default function OpenWorld3D({
         if (!entry) {
           const grp = new THREE.Group();
           grp.add(createContactShadow(c.kind === 'trex' ? 2.4 : 0.72));
+          const hb = createHealthBarRig(c.kind === 'trex' ? 6.8 : 2.35, c.kind === 'trex' ? 1.8 : 0.9);
+          grp.add(hb.group);
           scene.add(grp);
           if (c.kind === 'npc') {
             const npcOutfits: OutfitId[] = ['casual', 'suit', 'swat', 'punk'];
@@ -1612,9 +1917,9 @@ export default function OpenWorld3D({
               true
             );
             grp.add(npcChar.root);
-            entry = { container: grp, glb: null, npcChar };
+            entry = { container: grp, glb: null, npcChar, hb };
           } else {
-            entry = { container: grp, glb: null };
+            entry = { container: grp, glb: null, hb };
             const url =
               c.kind === 'trex'
                 ? '/models/trex.glb'
@@ -1646,6 +1951,12 @@ export default function OpenWorld3D({
         }
         entry.container.position.set(c.x, c.y, c.z);
         entry.container.rotation.y = c.rotY;
+        const cDist = camera.position.distanceTo(entry.container.position);
+        const showCreatureHb = c.hp < c.maxHp || cDist < 34;
+        entry.hb.group.visible = showCreatureHb;
+        if (showCreatureHb) {
+          updateHealthBarRig(entry.hb, c.hp, c.maxHp);
+        }
         if (entry.npcChar) {
           const spdNorm = c.state === 'idle' ? 0 : c.state === 'run' ? 0.9 : 0.45;
           entry.npcChar.update(dt, spdNorm, phaseBase + c.variant);
@@ -1658,22 +1969,35 @@ export default function OpenWorld3D({
       for (const [cid, entry] of creatureRigs.entries()) {
         if (!activeCreatureIds.has(cid)) {
           scene.remove(entry.container);
+          entry.hb.mat.dispose();
           entry.glb?.dispose();
           entry.npcChar?.dispose();
           creatureRigs.delete(cid);
         }
       }
 
-      // Sync Tracer Bullets, RPG Rockets, Military Missiles, Gunfeel Audio/Recoil & Explosions
+      // Sync Tracer Bullets, RPG Rockets, Military Missiles, Grenades, Gunfeel Audio/Recoil & Explosions
       const activeProjIds = new Set<number>();
       for (const pr of world.projectiles) {
         activeProjIds.add(pr.id);
         let mesh = projMeshes.get(pr.id);
         if (!mesh) {
           const geo =
-            pr.kind === 'missile' ? missileGeo : pr.kind === 'rpg' ? rpgGeo : bulletGeo;
+            pr.kind === 'missile'
+              ? missileGeo
+              : pr.kind === 'rpg'
+              ? rpgGeo
+              : pr.kind === 'grenade'
+              ? grenadeGeo
+              : bulletGeo;
           const mat =
-            pr.kind === 'missile' ? missileMat : pr.kind === 'rpg' ? rpgMat : bulletMat;
+            pr.kind === 'missile'
+              ? missileMat
+              : pr.kind === 'rpg'
+              ? rpgMat
+              : pr.kind === 'grenade'
+              ? grenadeMat
+              : bulletMat;
           mesh = new THREE.Mesh(geo, mat);
           scene.add(mesh);
           projMeshes.set(pr.id, mesh);
@@ -1686,7 +2010,7 @@ export default function OpenWorld3D({
             }
             const shooter = world.players.find((pl) => pl.id === pr.ownerId);
             const isMine = pr.ownerId === localPlayerId;
-            if (isMine) {
+            if (isMine && pr.kind !== 'grenade') {
               const sfxKind =
                 pr.kind === 'missile'
                   ? 'missile'
@@ -1790,6 +2114,8 @@ export default function OpenWorld3D({
       }
       for (const p of world.players) {
         const rig = ensurePlayerRig(p);
+        // Hide own name tag ALWAYS; toggle remote names by showNamesRef.current
+        rig.label.visible = p.id !== localPlayerId && showNamesRef.current;
         if (p.wastedTimer && p.wastedTimer > 0) {
           rig.container.visible = false;
           continue;
@@ -1842,13 +2168,14 @@ export default function OpenWorld3D({
           rig.char.update(dt, spdNorm, stride + p.slot, {
             airborne: p.y > 0.35,
             aiming: p.weapon !== 'fists' && isAimingNow,
+            punching: (p.punchTimer ?? 0) > 0,
             rgbMode: p.outfitId === 'rgb',
             elapsedSec,
           });
         }
       }
 
-      // UNITY / UNREAL SPRING-ARM ORBIT + OVER-THE-SHOULDER AIM CAMERA
+      // DEAD-CENTER THIRD-PERSON ORBIT CAMERA (Zero shoulder offset; 15s full-recharge Nitro bar tracking)
       const localP = world.players.find((p) => p.id === localPlayerId) || world.players[0];
       if (localP) {
         const myVeh = localP.vehicleId
@@ -1863,6 +2190,20 @@ export default function OpenWorld3D({
         const isAir = myVeh && (myVeh.category === 'helicopter' || myVeh.category === 'plane');
         const isAimingOnFoot = !myVeh && aimActiveRef.current;
 
+        const isLandBoosting =
+          !isAir &&
+          !localP.hasJetpack &&
+          (localInputRef.current.boost || now < nitroBurstUntilRef.current) &&
+          nitroPctRef.current > 0.5;
+        if (isLandBoosting) {
+          nitroPctRef.current = Math.max(0, nitroPctRef.current - dt * 26);
+          if (nitroPctRef.current <= 0) {
+            nitroBurstUntilRef.current = 0;
+          }
+        } else {
+          nitroPctRef.current = Math.min(100, nitroPctRef.current + (100 / 15) * dt);
+        }
+
         const recentlyDragged =
           camDraggingRef.current.active || now - camDraggingRef.current.lastDragTime < 1200;
         if (myVeh && !recentlyDragged && Math.abs(myVeh.speed) > 1.2) {
@@ -1872,13 +2213,12 @@ export default function OpenWorld3D({
         let armDist = 6.2;
         let lookY = 1.65;
         let targetFov = 62;
-        let shoulderSide = 0;
+        const shoulderSide = 0;
 
         if (isAimingOnFoot) {
-          armDist = 3.35;
-          lookY = 1.52;
-          targetFov = 48;
-          shoulderSide = 0.68;
+          armDist = 4.1;
+          lookY = 1.55;
+          targetFov = 50;
         } else if (isAir) {
           armDist = mode === 1 ? 12.5 : mode === 2 ? 22 : 16.5;
           lookY = 2.2;
@@ -1902,7 +2242,6 @@ export default function OpenWorld3D({
           camera.updateProjectionMatrix();
         }
 
-        // Decay recoil kick smoothly and kick camera pitch gently on shots
         if (recoilKickRef.current > 0.0005) {
           recoilKickRef.current *= Math.exp(-16 * dt);
         } else {
@@ -1940,6 +2279,7 @@ export default function OpenWorld3D({
 
       if (now - lastUiSync > 100) {
         lastUiSync = now;
+        setNitroPct(Math.round(nitroPctRef.current));
         setSnapshot(world);
       }
 
@@ -1955,18 +2295,30 @@ export default function OpenWorld3D({
       if (hitMarkerTimerRef.current) window.clearTimeout(hitMarkerTimerRef.current);
       if (recoilBloomTimerRef.current) window.clearTimeout(recoilBloomTimerRef.current);
       window.removeEventListener('resize', onResize);
-      vehicleHandles.forEach((e) => e.handle.dispose());
+      vehicleHandles.forEach((e) => {
+        scene.remove(e.hbRoot);
+        e.hb.mat.dispose();
+        e.handle.dispose();
+      });
       vehicleHandles.clear();
-      policeHandles.forEach((h) => h.dispose());
+      policeHandles.forEach((e) => {
+        scene.remove(e.hbRoot);
+        e.hb.mat.dispose();
+        e.handle.dispose();
+      });
       policeHandles.clear();
       vehiclePool.dispose();
       playerRigs.forEach((r) => r.char.dispose());
       playerRigs.clear();
       creatureRigs.forEach((c) => {
+        c.hb.mat.dispose();
         c.glb?.dispose();
         c.npcChar?.dispose();
       });
       creatureRigs.clear();
+      glooWallMeshes.clear();
+      lootChestMeshes.clear();
+      rgsPropMeshes.clear();
       dynamicRampMeshes.clear();
       destroyedRubbleMeshes.clear();
       expMeshes.forEach((e) => e.mat.dispose());
@@ -1992,9 +2344,15 @@ export default function OpenWorld3D({
     }
   }
   const nearVehicle = !inVehicle && nearestVehDist < 11.5;
+  const nearStore = Boolean(
+    me && Math.hypot(me.x - WEAPON_STORE_POS.x, me.z - (WEAPON_STORE_POS.z + 8)) < 17.5
+  );
   const speedKmh = Math.round(Math.abs(me?.speed ?? 0) * 3.8);
   const altitudeM = Math.max(0, Math.round(me?.y ?? 0));
   const hpVal = me?.infinityHealth ? 100 : Math.max(0, Math.round(me?.health ?? 100));
+  const armorVal = Math.max(0, Math.round(me?.armor ?? 0));
+  const unlockedWeapons = me?.unlockedWeapons ?? ['fists', 'pistol', 'grenade'];
+  const glooCd = Math.max(0, Math.ceil(me?.glooCooldown ?? 0));
   const isWasted = Boolean(me?.wastedTimer && me.wastedTimer > 0);
   const otherPlayersWithDist = useMemo(() => {
     if (!me) return [];
@@ -2134,130 +2492,196 @@ export default function OpenWorld3D({
 
         {/* COMPACT PLAY-STORE TOP HUD */}
         <div className="pointer-events-none absolute top-2 left-2 right-2 z-10 flex items-start justify-between gap-2">
-          {/* Top-Left: Lobby + Numeric Health System + Wanted Stars + Weapon Selector */}
-          <div className="pointer-events-auto flex flex-col gap-1.5">
-            <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/92 px-2.5 py-1.5">
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={handleExit}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-200 hover:text-amber-400 whitespace-nowrap"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                Lobby
-              </button>
-              <span className="text-slate-600">|</span>
-              {/* Complete Health Bar + Numeric HP */}
-              <div className="flex items-center gap-1.5">
-                <Heart
-                  className={`h-3.5 w-3.5 shrink-0 ${
-                    hpVal <= 30 ? 'text-rose-500 animate-pulse' : 'text-rose-400'
-                  }`}
-                />
-                <div className="h-2.5 w-16 sm:w-20 overflow-hidden rounded-full bg-white/15">
-                  <div
-                    className={`h-full transition-all ${
-                      me?.infinityHealth
-                        ? 'bg-amber-400'
-                        : hpVal <= 30
-                        ? 'bg-rose-500'
-                        : 'bg-emerald-400'
+          {/* Top-Left: Icon Back + Health/Armor/Cash + Flush Chat/Menu + Weapons */}
+          <div className="pointer-events-auto flex flex-col items-start gap-1.5">
+            <div className="flex items-center">
+              <div className="flex items-center gap-2 rounded-l-xl border border-r-0 border-white/15 bg-[#070D19]/92 px-2 py-1.5">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={handleExit}
+                  aria-label="Back to Lobby"
+                  title="Back to Lobby"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/5 text-slate-200 hover:text-amber-400"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+                {/* Health Bar + Numeric HP + Armor + Cash */}
+                <div className="flex items-center gap-1.5">
+                  <Heart
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      hpVal <= 30 ? 'text-rose-500 animate-pulse' : 'text-rose-400'
                     }`}
-                    style={{ width: `${hpVal}%` }}
                   />
+                  <div className="h-2.5 w-14 sm:w-20 overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className={`h-full transition-all ${
+                        me?.infinityHealth
+                          ? 'bg-amber-400'
+                          : hpVal <= 30
+                          ? 'bg-rose-500'
+                          : 'bg-emerald-400'
+                      }`}
+                      style={{ width: `${hpVal}%` }}
+                    />
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-slate-200 tabular-nums">
+                    {me?.infinityHealth ? '∞' : hpVal}
+                  </span>
                 </div>
-                <span className="font-mono text-[10px] font-bold text-slate-200 tabular-nums">
-                  {me?.infinityHealth ? '∞' : hpVal}
+                {armorVal > 0 && (
+                  <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-300 tabular-nums">
+                    <Shield className="h-3 w-3" />
+                    {armorVal}
+                  </span>
+                )}
+                <span className="font-mono text-[10px] font-bold text-emerald-300 tabular-nums whitespace-nowrap">
+                  ৳{me?.cash ?? 0}
                 </span>
+                {/* Wanted Stars (1–5) */}
+                {(me?.wantedStars ?? 0) > 0 && (
+                  <div className="flex items-center gap-0.5 text-amber-400 animate-pulse">
+                    <ShieldAlert className="h-3.5 w-3.5 text-rose-400 mr-0.5" />
+                    {Array.from({ length: me?.wantedStars ?? 0 }).map((_, idx) => (
+                      <Star key={idx} className="h-3 w-3 fill-amber-400" />
+                    ))}
+                  </div>
+                )}
               </div>
-              {/* Wanted Stars (1–5) */}
-              {(me?.wantedStars ?? 0) > 0 && (
-                <div className="flex items-center gap-0.5 text-amber-400 animate-pulse">
-                  <ShieldAlert className="h-3.5 w-3.5 text-rose-400 mr-0.5" />
-                  {Array.from({ length: me?.wantedStars ?? 0 }).map((_, idx) => (
-                    <Star key={idx} className="h-3 w-3 fill-amber-400" />
-                  ))}
-                </div>
-              )}
-              <span className="hidden md:inline font-mono text-[11px] font-bold text-amber-300 tabular-nums whitespace-nowrap">
-                ★ {me?.stars ?? 0} · {me?.stuntScore ?? 0} pts
-              </span>
+              <div className="flex items-center rounded-r-xl border border-l-0 border-white/15 bg-[#070D19]/92 pr-1 py-1">
+                <GameChatInbox
+                  controller={controller}
+                  room={room}
+                  localPlayerId={localPlayerId}
+                  variant="inline-hud"
+                />
+              </div>
             </div>
 
-            {/* Compact Weapon Selector Bar (On Foot OR Vehicle Gunner) */}
-            {(!inVehicle || canFireFromVehicle) && (
-              <div className="flex items-center gap-1 rounded-xl border border-white/15 bg-[#070D19]/92 p-1">
-                {WEAPON_CATALOG.map((w) => (
+            {/* Weapon Selector Bar — ALWAYS Visible (On Foot + In Vehicles) */}
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/15 bg-[#070D19]/92 p-1">
+              {WEAPON_CATALOG.map((w) => {
+                const isUnlocked = unlockedWeapons.includes(w.id);
+                const isActive = me?.weapon === w.id;
+                return (
                   <button
                     key={w.id}
                     type="button"
                     tabIndex={-1}
                     onClick={() => queueCommand('weapon', w.id)}
                     className={`rounded-lg px-2 py-1 text-[10px] font-bold transition-colors whitespace-nowrap ${
-                      me?.weapon === w.id
+                      isActive
                         ? 'bg-amber-500 text-slate-950'
-                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                        : isUnlocked
+                        ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                        : 'text-slate-500 hover:bg-white/5'
                     }`}
                   >
                     {w.label}
+                    {w.id === 'grenade' ? ` (${me?.grenades ?? 0})` : !isUnlocked ? ' 🔒' : ''}
                   </button>
-                ))}
+                );
+              })}
+              {nearStore && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setStoreOpen((s) => !s)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/60 bg-emerald-500 px-2 py-1 text-[10px] font-black text-slate-950 shadow hover:bg-emerald-400"
+                >
+                  <ShoppingBag className="h-3 w-3" />
+                  Store
+                </button>
+              )}
+            </div>
+
+            {storeOpen && (
+              <div className="w-64 rounded-2xl border border-emerald-400/40 bg-[#070D19]/96 p-2.5 shadow-2xl">
+                <div className="mb-2 flex items-center justify-between border-b border-white/10 pb-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                    <ShoppingBag className="h-3.5 w-3.5" />
+                    Arsenal Store (৳{me?.cash ?? 0})
+                  </span>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => setStoreOpen(false)}
+                    className="rounded-md p-0.5 text-slate-400 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {STORE_ITEMS.map((item) => {
+                    const alreadyOwned =
+                      (item.id === 'ak47' && unlockedWeapons.includes('ak47')) ||
+                      (item.id === 'rpg' && unlockedWeapons.includes('rpg'));
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        tabIndex={-1}
+                        disabled={alreadyOwned || (me?.cash ?? 0) < item.price}
+                        onClick={() => queueCommand('buy_item', item.id)}
+                        className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-left text-[11px] hover:border-emerald-400/50 hover:bg-emerald-500/15 disabled:opacity-45"
+                      >
+                        <div>
+                          <p className="font-bold text-white">{item.label}</p>
+                          <p className="text-[10px] text-slate-400">{item.desc}</p>
+                        </div>
+                        <span className="font-mono font-bold text-amber-300">
+                          {alreadyOwned ? 'OWNED' : `৳${item.price}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
 
-          {/* Top-Right: Speedometer + Seat Occupancy + Cam/Audio + Always-Visible Color-Coded Map Minimap */}
-          <div className="pointer-events-auto flex items-start gap-2">
-            <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/92 px-2.5 py-1.5 text-xs">
-              <span className="font-mono text-[11px] font-bold text-emerald-300 whitespace-nowrap tabular-nums">
-                {currentVehicle
-                  ? `${currentVehicle.name} · ${speedKmh} km/h`
-                  : isJetpackMode
-                  ? `Jetpack · ${altitudeM}m`
-                  : 'On Foot'}
-              </span>
-              {currentVehicle && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 whitespace-nowrap">
-                  <Users className="h-3 w-3" />
-                  {isDriver ? (occCount > 1 ? 'Pilot/Driver' : 'Solo') : 'Gunner'} {occCount}/
-                  {currentVehicle.maxSeats ?? 2}
-                </span>
-              )}
-              {isFlyingAir && (
-                <span className="font-mono text-[11px] text-sky-300 tabular-nums">
-                  ALT {altitudeM}m
-                </span>
-              )}
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={() => setCameraMode((m) => ((m + 1) % 3) as 0 | 1 | 2)}
-                title="Switch Camera (C)"
-                className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:text-white"
-              >
-                <Camera className="h-3 w-3" />
-                {cameraMode === 0 ? 'Chase' : cameraMode === 1 ? 'Close' : 'Wide'}
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={toggleMute}
-                aria-label={muted ? 'Unmute' : 'Mute'}
-                className="text-slate-300 hover:text-white"
-              >
-                {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-              </button>
-            </div>
+          {/* Top-Right: Icon-Only Seat Occupancy & Camera Toggle + Radar Minimap + Speed Below Minimap */}
+          <div className="pointer-events-auto flex flex-col items-end gap-1">
+            <div className="flex items-start gap-1.5">
+              <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#070D19]/92 px-2 py-1.5 text-xs">
+                {currentVehicle && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-amber-300">
+                    <Users className="h-3 w-3" />
+                    <span className="flex items-center gap-0.5">
+                      {Array.from({ length: currentVehicle.maxSeats ?? 2 }).map((_, i) => (
+                        <span
+                          key={i}
+                          className={`h-2 w-2 rounded-full ${
+                            i < occCount ? 'bg-amber-400' : 'bg-white/20'
+                          }`}
+                        />
+                      ))}
+                    </span>
+                  </span>
+                )}
+                {isFlyingAir && (
+                  <span className="font-mono text-[10px] font-bold text-sky-300 tabular-nums">
+                    {altitudeM}m
+                  </span>
+                )}
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setCameraMode((m) => ((m + 1) % 3) as 0 | 1 | 2)}
+                  aria-label="Switch Camera"
+                  title="Switch Camera (C)"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/10 bg-white/5 text-slate-200 hover:text-amber-300"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                </button>
+              </div>
 
-            {/* Always-Visible Color-Coded Map-Style GPS Radar + Live Player Distance Tracker */}
-            <div className="flex flex-col items-end gap-1">
+              {/* Always-Visible Color-Coded Map-Style GPS Radar */}
               <div
                 data-testid="openworld-minimap"
                 className="relative h-24 w-24 sm:h-28 sm:w-28 overflow-hidden rounded-xl border-2 border-amber-400/45 bg-[#1b3326] shadow-xl"
               >
-                {/* Border fence indicator */}
                 <div className="pointer-events-none absolute inset-1 rounded-lg border border-dashed border-amber-400/50" />
-                {/* Road Grid Lines */}
                 <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 bg-slate-700/90" />
                 <div className="pointer-events-none absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 bg-slate-700/90" />
                 <div className="pointer-events-none absolute inset-x-0 top-[30%] h-0.5 bg-slate-700/75" />
@@ -2285,6 +2709,24 @@ export default function OpenWorld3D({
                   style={{ left: `${toMiniPct(-42)}%`, top: `${toMiniPct(-42)}%` }}
                   className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-rose-400"
                 />
+                {/* Arsenal Weapon Store Marker */}
+                <span
+                  title="Arsenal Store"
+                  style={{
+                    left: `${toMiniPct(WEAPON_STORE_POS.x)}%`,
+                    top: `${toMiniPct(WEAPON_STORE_POS.z)}%`,
+                  }}
+                  className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-emerald-400 ring-1 ring-amber-300"
+                />
+                {/* Active Loot Chests */}
+                {(snapshot.lootChests ?? []).map((lc) => (
+                  <span
+                    key={lc.id}
+                    title="Loot Chest"
+                    style={{ left: `${toMiniPct(lc.x)}%`, top: `${toMiniPct(lc.z)}%` }}
+                    className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-amber-300 ring-1 ring-cyan-300"
+                  />
+                ))}
                 {/* Police Units */}
                 {snapshot.policeUnits.map((cop) => (
                   <span
@@ -2315,27 +2757,32 @@ export default function OpenWorld3D({
                   );
                 })}
               </div>
-
-              {/* Live Friend Color & Distance Tracker */}
-              {otherPlayersWithDist.length > 0 && (
-                <div className="flex flex-col gap-0.5 rounded-lg border border-white/15 bg-[#070D19]/92 px-2 py-1 text-[10px]">
-                  {otherPlayersWithDist.slice(0, 3).map((op) => (
-                    <div key={op.id} className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1 truncate max-w-[72px] text-slate-200 font-semibold">
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full border border-white/60"
-                          style={{ backgroundColor: op.color }}
-                        />
-                        {op.name}
-                      </span>
-                      <span className="font-mono font-bold text-amber-300 tabular-nums">
-                        {op.dist}m
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
+
+            {/* Speedometer Directly Below Minimap (Speed Only — No Vehicle Name!) */}
+            <div className="rounded-lg border border-white/15 bg-[#070D19]/92 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-300 tabular-nums">
+              {isJetpackMode ? `${altitudeM}m · ${speedKmh} km/h` : `${speedKmh} km/h`}
+            </div>
+
+            {/* Live Friend Color & Distance Tracker */}
+            {otherPlayersWithDist.length > 0 && (
+              <div className="flex flex-col gap-0.5 rounded-lg border border-white/15 bg-[#070D19]/92 px-2 py-1 text-[10px]">
+                {otherPlayersWithDist.slice(0, 3).map((op) => (
+                  <div key={op.id} className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1 truncate max-w-[72px] text-slate-200 font-semibold">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full border border-white/60"
+                        style={{ backgroundColor: op.color }}
+                      />
+                      {op.name}
+                    </span>
+                    <span className="font-mono font-bold text-amber-300 tabular-nums">
+                      {op.dist}m
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -2422,36 +2869,84 @@ export default function OpenWorld3D({
           </div>
         </div>
 
-        {/* BOTTOM-RIGHT: ICON-ONLY ACTION CONTROLS + 1-TAP NITRO/SPRINT BURST */}
+        {/* BOTTOM-RIGHT: COMPACT ACTION CONTROLS BESIDE STEERING + FIST PUNCH + GLOO + GRENADE + 15s VERTICAL NITRO BAR */}
         <div className="pointer-events-auto absolute bottom-3 right-3 z-20 flex items-end gap-2">
           {!inVehicle ? (
             <>
-              <div className="flex flex-col items-center gap-1.5">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={() => setAimActive((a) => !a)}
-                  aria-label="Toggle Aim"
-                  title="Toggle Aim"
-                  className={`flex h-11 w-11 items-center justify-center rounded-xl border-2 transition-colors active:scale-95 select-none ${
-                    aimActive
-                      ? 'border-amber-300 bg-amber-500 text-slate-950'
-                      : 'border-white/20 bg-[#070D19]/92 text-slate-200 hover:bg-white/10'
-                  }`}
-                >
-                  <Target className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-testid="foot-fire-btn"
-                  aria-label={me?.weapon === 'fists' ? 'Punch' : 'Fire Weapon'}
-                  title={me?.weapon === 'fists' ? 'Punch' : 'Fire Weapon'}
-                  {...holdKey('fire')}
-                  className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-rose-400/80 bg-rose-600/90 text-white shadow-lg active:scale-95 select-none touch-none"
-                >
-                  <Crosshair className="h-6 w-6" />
-                </button>
+              {/* Quick Combat Cluster: Gloo Wall (5s recharge), Grenade Throw, Fist Punch, Aim, Fire */}
+              <div className="flex items-end gap-1.5">
+                <div className="flex flex-col items-center gap-1.5">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={triggerDeployGloo}
+                    disabled={glooCd > 0}
+                    aria-label="Deploy Gloo Wall"
+                    title="Gloo Wall (5s recharge)"
+                    className="relative flex h-11 w-11 items-center justify-center rounded-xl border-2 border-cyan-300/80 bg-cyan-500/25 text-cyan-200 shadow-lg active:scale-95 disabled:opacity-50 select-none"
+                  >
+                    <Shield className="h-5 w-5" />
+                    {glooCd > 0 && (
+                      <span className="absolute -bottom-1 rounded bg-slate-950/90 px-1 font-mono text-[9px] font-black text-cyan-300">
+                        {glooCd}s
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={triggerThrowGrenade}
+                    disabled={(me?.grenades ?? 0) <= 0}
+                    aria-label="Throw Grenade"
+                    title="Throw Grenade"
+                    className="relative flex h-11 w-11 items-center justify-center rounded-xl border-2 border-amber-400/75 bg-amber-500/20 text-amber-300 shadow-lg active:scale-95 disabled:opacity-40 select-none"
+                  >
+                    <Bomb className="h-5 w-5" />
+                    <span className="absolute -top-1 -right-1 rounded-full bg-slate-950 px-1 font-mono text-[9px] font-bold text-amber-300">
+                      {me?.grenades ?? 0}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex flex-col items-center gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => setAimActive((a) => !a)}
+                      aria-label="Toggle Aim"
+                      title="Toggle Aim"
+                      className={`flex h-11 w-11 items-center justify-center rounded-xl border-2 transition-colors active:scale-95 select-none ${
+                        aimActive
+                          ? 'border-amber-300 bg-amber-500 text-slate-950'
+                          : 'border-white/20 bg-[#070D19]/92 text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <Target className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={triggerPunch}
+                      aria-label="Fist Punch"
+                      title="Fist Punch"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border-2 border-orange-300/80 bg-orange-500/85 text-slate-950 shadow-lg active:scale-95 select-none"
+                    >
+                      <Hand className="h-5 w-5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="foot-fire-btn"
+                    aria-label={me?.weapon === 'fists' ? 'Punch' : 'Fire Weapon'}
+                    title={me?.weapon === 'fists' ? 'Punch' : 'Fire Weapon'}
+                    {...holdKey('fire')}
+                    className="flex h-14 w-full items-center justify-center rounded-2xl border-2 border-rose-400/80 bg-rose-600/90 text-white shadow-lg active:scale-95 select-none touch-none"
+                  >
+                    <Crosshair className="h-6 w-6" />
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-col items-end gap-1.5">
@@ -2463,7 +2958,7 @@ export default function OpenWorld3D({
                     onClick={triggerToggleVehicle}
                     aria-label={nearestVeh.driverId ? 'Sit in Vehicle' : 'Ride Vehicle'}
                     title={`${nearestVeh.name} (E)`}
-                    className="flex h-12 min-w-[48px] items-center justify-center gap-1 rounded-xl border-2 border-emerald-300 bg-emerald-500 px-3 text-xs font-black text-slate-950 shadow-xl active:scale-95 select-none"
+                    className="flex h-11 min-w-[48px] items-center justify-center gap-1 rounded-xl border-2 border-emerald-300 bg-emerald-500 px-2.5 text-xs font-black text-slate-950 shadow-xl active:scale-95 select-none"
                   >
                     {nearestVeh.category === 'helicopter' || nearestVeh.category === 'plane' ? (
                       <Plane className="h-5 w-5" />
@@ -2481,14 +2976,25 @@ export default function OpenWorld3D({
                     )}
                   </button>
                 )}
-                <div className="flex items-center gap-2">
+                <div className="flex items-end gap-1.5">
+                  {!isJetpackMode && (
+                    <div
+                      aria-label="Nitro Gauge"
+                      className="flex h-14 w-2 items-start overflow-hidden rounded-full border border-white/20 bg-slate-900/90"
+                    >
+                      <div
+                        className="w-full bg-gradient-to-b from-amber-300 to-orange-500 transition-[height] duration-75"
+                        style={{ height: `${nitroPct}%` }}
+                      />
+                    </div>
+                  )}
                   <GameActionButton
                     label={isJetpackMode ? 'Fly Up' : 'Sprint Boost'}
                     iconOnly
                     variant="primary"
                     icon={isJetpackMode ? <Flame className="h-6 w-6" /> : <Zap className="h-6 w-6" />}
                     onPress={() => {
-                      if (!isJetpackMode) {
+                      if (!isJetpackMode && nitroPctRef.current > 2) {
                         nitroBurstUntilRef.current = performance.now() + 1800;
                         soundFx.playDash();
                       }
@@ -2509,8 +3015,25 @@ export default function OpenWorld3D({
               </div>
             </>
           ) : (
-            <>
-              {/* Vehicle Utility Column — Icon-Only EXIT, Weapon, Wheelie, Descend */}
+            <div className="flex items-end gap-2">
+              {isDrivingTank && (
+                <div className="relative flex flex-col items-center">
+                  <span className="mb-0.5 inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-300">
+                    <RotateCw className="h-2.5 w-2.5" />
+                    Turret
+                  </span>
+                  <div className="origin-bottom scale-[0.72]">
+                    <VirtualJoystick
+                      label="Turret 360"
+                      onChange={(vec) => {
+                        turretJoystickRef.current = vec;
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Compact Bottom-Aligned Driving & Weapon Controls Row */}
               <div className="flex flex-col items-end gap-1.5">
                 <div className="flex items-center gap-1.5">
                   <button
@@ -2520,9 +3043,9 @@ export default function OpenWorld3D({
                     aria-label="Exit Vehicle"
                     title="Exit Vehicle (E)"
                     onClick={triggerToggleVehicle}
-                    className="flex h-11 w-11 items-center justify-center rounded-xl border-2 border-amber-300/80 bg-[#0F172A] text-amber-300 shadow-lg active:scale-95 select-none"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-amber-300/80 bg-[#0F172A] text-amber-300 shadow-lg active:scale-95 select-none"
                   >
-                    <LogOut className="h-5 w-5" />
+                    <LogOut className="h-4 w-4" />
                   </button>
                   {canFireFromVehicle && (
                     <button
@@ -2532,12 +3055,12 @@ export default function OpenWorld3D({
                       aria-label={canDropAirMissiles ? 'Drop Missile' : isDrivingTank ? 'Fire Cannon' : 'Fire'}
                       title={canDropAirMissiles ? 'Drop Missile' : isDrivingTank ? 'Fire Cannon' : 'Fire'}
                       {...holdKey('fire')}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl border-2 border-rose-300 bg-rose-600 text-white shadow-lg active:scale-95 select-none touch-none"
+                      className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-rose-300 bg-rose-600 text-white shadow-lg active:scale-95 select-none touch-none"
                     >
                       {canDropAirMissiles || isDrivingTank ? (
-                        <Rocket className="h-5 w-5" />
+                        <Rocket className="h-4 w-4" />
                       ) : (
-                        <Crosshair className="h-5 w-5" />
+                        <Crosshair className="h-4 w-4" />
                       )}
                     </button>
                   )}
@@ -2546,28 +3069,28 @@ export default function OpenWorld3D({
                       label="Wheelie"
                       iconOnly
                       variant="primary"
-                      icon={<TrendingUp className="h-5 w-5" />}
+                      icon={<TrendingUp className="h-4 w-4" />}
                       onHoldChange={(held) => {
                         localInputRef.current.wheelie = held;
                       }}
-                      className="h-11 w-11"
+                      className="h-10 w-10"
                     />
                   )}
                   {isDriver && isFlyingAir && (
                     <GameActionButton
                       label="Descend"
                       iconOnly
-                      icon={<ArrowDown className="h-5 w-5" />}
+                      icon={<ArrowDown className="h-4 w-4" />}
                       onHoldChange={(held) => {
                         localInputRef.current.descend = held;
                       }}
-                      className="h-11 w-11"
+                      className="h-10 w-10"
                     />
                   )}
                 </div>
 
                 {isDriver && (
-                  <div className="flex items-end gap-2">
+                  <div className="flex items-end gap-1.5">
                     <button
                       type="button"
                       tabIndex={-1}
@@ -2578,6 +3101,17 @@ export default function OpenWorld3D({
                     >
                       <ArrowDown className="h-6 w-6" />
                     </button>
+                    {!isFlyingAir && (
+                      <div
+                        aria-label="Nitro Gauge"
+                        className="flex h-14 w-2 items-start overflow-hidden rounded-full border border-white/20 bg-slate-900/90"
+                      >
+                        <div
+                          className="w-full bg-gradient-to-b from-amber-300 to-orange-500 transition-[height] duration-75"
+                          style={{ height: `${nitroPct}%` }}
+                        />
+                      </div>
+                    )}
                     <button
                       type="button"
                       tabIndex={-1}
@@ -2593,7 +3127,7 @@ export default function OpenWorld3D({
                           // Ignore
                         }
                         localInputRef.current.boost = true;
-                        if (!isFlyingAir) {
+                        if (!isFlyingAir && nitroPctRef.current > 2) {
                           nitroBurstUntilRef.current = performance.now() + 1800;
                           soundFx.playDash();
                         }
@@ -2612,24 +3146,21 @@ export default function OpenWorld3D({
                     >
                       {isFlyingAir ? <ArrowUp className="h-6 w-6" /> : <Flame className="h-6 w-6" />}
                     </button>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      data-testid="gas-btn"
+                      aria-label="Accelerate"
+                      title="Accelerate"
+                      {...holdKey('up')}
+                      className="flex h-16 w-14 sm:w-16 items-center justify-center rounded-2xl border-2 border-emerald-300 bg-emerald-500 text-slate-950 shadow-xl active:scale-95 select-none touch-none"
+                    >
+                      <ChevronsUp className="h-8 w-8" />
+                    </button>
                   </div>
                 )}
               </div>
-
-              {isDriver && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-testid="gas-btn"
-                  aria-label="Accelerate"
-                  title="Accelerate"
-                  {...holdKey('up')}
-                  className="flex h-24 w-14 sm:w-16 items-center justify-center rounded-2xl border-2 border-emerald-300 bg-emerald-500 text-slate-950 shadow-xl active:scale-95 select-none touch-none"
-                >
-                  <ChevronsUp className="h-8 w-8" />
-                </button>
-              )}
-            </>
+            </div>
           )}
         </div>
       </div>

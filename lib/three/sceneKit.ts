@@ -45,7 +45,7 @@ export function createStudioRenderer(
   const renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl && !isTouchMobile,
     powerPreference: 'high-performance',
-    preserveDrawingBuffer: isSoftwareGl,
+    preserveDrawingBuffer: true,
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -207,6 +207,7 @@ export interface RunnerRig {
   rightLeg: THREE.Group;
   hoverboard: THREE.Group;
   shadow: THREE.Mesh;
+  labelSprite: THREE.Sprite;
 }
 
 /**
@@ -216,7 +217,8 @@ export interface RunnerRig {
 export function createRunnerAvatar(
   colorHex: string,
   label: string,
-  avatar?: CharacterProfile
+  avatar?: CharacterProfile,
+  showLabel = true
 ): RunnerRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -416,6 +418,7 @@ export function createRunnerAvatar(
   // Floating player tag
   const sprite = createLabelSprite(label, colorHex);
   sprite.position.set(0, 2.38, 0);
+  sprite.visible = showLabel;
   root.add(sprite);
 
   // Contact shadow
@@ -431,6 +434,7 @@ export function createRunnerAvatar(
     rightLeg,
     hoverboard,
     shadow,
+    labelSprite: sprite,
   };
 }
 

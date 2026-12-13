@@ -459,19 +459,36 @@ export const OUTFIT_CATALOG: Array<{ id: OutfitId; label: string; glbUrl: string
 ];
 
 export const WEAPON_CATALOG: Array<{ id: WeaponId; label: string; cooldown: number }> = [
-  { id: 'fists', label: 'Fists', cooldown: 0.38 },
-  { id: 'pistol', label: 'Pistol', cooldown: 0.42 },
+  { id: 'fists', label: 'Fists', cooldown: 0.35 },
+  { id: 'pistol', label: 'Pistol', cooldown: 0.38 },
   { id: 'ak47', label: 'AK-47', cooldown: 0.11 },
-  { id: 'rpg', label: 'RPG', cooldown: 1.15 },
+  { id: 'rpg', label: 'RPG', cooldown: 1.1 },
+  { id: 'grenade', label: 'Grenade', cooldown: 0.65 },
+];
+
+export interface StoreItemSpec {
+  id: string;
+  label: string;
+  price: number;
+  desc: string;
+}
+
+export const STORE_ITEMS: StoreItemSpec[] = [
+  { id: 'ak47', label: 'AK-47 Rifle', price: 250, desc: 'Rapid fire rifle' },
+  { id: 'rpg', label: 'RPG Launcher', price: 450, desc: 'Heavy explosive launcher' },
+  { id: 'grenades', label: '+4 Grenades', price: 150, desc: 'Thrown blast grenades' },
+  { id: 'armor', label: 'Tactical Armor +50', price: 180, desc: 'Absorbs bullet & blast hits' },
+  { id: 'medkit', label: 'Medkit (+60 HP)', price: 120, desc: 'Instant health recovery' },
 ];
 
 export const RGS_PROP_CATALOG: Array<{ kind: RgsPropKind; label: string }> = [
-  { kind: 'ramp', label: 'Mega Stunt Ramp' },
-  { kind: 'house', label: '3D Modern House' },
-  { kind: 'tree', label: '3D Park Tree' },
-  { kind: 'boostpad', label: 'Nitro Boost Pad' },
-  { kind: 'crate', label: 'Stunt Crate Stack' },
-  { kind: 'barrier', label: 'Road Barrier' },
+  { kind: 'ramp', label: 'Stunt Ramp' },
+  { kind: 'house', label: '3D House' },
+  { kind: 'tree', label: '3D Tree' },
+  { kind: 'square_prop', label: 'Square Prop' },
+  { kind: 'triangle_prop', label: 'Triangle Prop' },
+  { kind: 'boostpad', label: 'Boost Pad' },
+  { kind: 'barrier', label: 'Barrier' },
 ];
 
 export interface MapTeleportSpot {
@@ -483,11 +500,12 @@ export interface MapTeleportSpot {
 }
 
 export const MAP_TELEPORTS: MapTeleportSpot[] = [
-  { id: 'house', label: 'Safehouse Mansion', x: 0, z: 16, rotY: Math.PI },
-  { id: 'dino', label: 'Jurassic Dino Park', x: -124, z: -92, rotY: Math.PI },
-  { id: 'showroom', label: 'Car & Bike Showroom', x: 24, z: 42, rotY: -Math.PI / 2 },
+  { id: 'house', label: 'Own House', x: 1.5, z: 12, rotY: Math.PI },
+  { id: 'store', label: 'Weapon Store', x: -30, z: 54, rotY: Math.PI },
+  { id: 'dino', label: 'Jurassic Park', x: -124, z: -92, rotY: Math.PI },
+  { id: 'showroom', label: 'Vehicle Showroom', x: 24, z: 42, rotY: -Math.PI / 2 },
   { id: 'airport', label: 'Airport Runway', x: 142, z: 58, rotY: 0 },
-  { id: 'stunt', label: 'Mega Ramp Park', x: -124, z: 42, rotY: 0 },
+  { id: 'stunt', label: 'Mega Stunt Park', x: -124, z: 42, rotY: 0 },
   { id: 'hospital', label: 'City Hospital', x: -24, z: -42, rotY: Math.PI / 2 },
   { id: 'police', label: 'Police Station', x: 24, z: -84, rotY: -Math.PI / 2 },
   { id: 'station', label: 'Railway Station', x: 0, z: -170, rotY: Math.PI / 2 },

@@ -24,13 +24,17 @@ function mulberry32(seed: number) {
 
 const LANES: TrackLane[] = [-1, 0, 1];
 
-export function generateSubwayTrack(seed: number): SubwayObstacle[] {
+export function generateSubwayTrack(
+  seed: number,
+  raceDistance = TRACK_FINISH_Z
+): SubwayObstacle[] {
   const rng = mulberry32(seed);
   const items: SubwayObstacle[] = [];
   let id = 1;
   let cursor = 55;
+  const finishZ = Math.max(400, raceDistance);
 
-  while (cursor < TRACK_FINISH_Z - 65) {
+  while (cursor < finishZ - 65) {
     const pattern = rng();
 
     if (pattern < 0.44) {
@@ -138,14 +142,15 @@ export function generateSubwayTrack(seed: number): SubwayObstacle[] {
  */
 export function createInitialSubwayWorld(
   players: PlayerInfo[],
-  seed: number
+  seed: number,
+  raceDistance = TRACK_FINISH_Z
 ): SubwayWorldSnapshot {
   const sorted = [...players].sort((a, b) => a.slot - b.slot);
   const laneOrder: TrackLane[] = [0, -1, 1];
+  const finishZ = Math.max(400, raceDistance);
 
   const runners: SubwayRunnerState[] = sorted.map((p, idx) => {
     const lane = laneOrder[idx % 3];
-    // Stagger each player slightly back by 2.2m so bodies stay visibly distinct on the 3 tracks
     const startZ = -idx * 2.2;
     return {
       id: p.id,
@@ -167,6 +172,7 @@ export function createInitialSubwayWorld(
       finished: false,
       finishTimeMs: null,
       rank: idx + 1,
+      avgScore: 0,
       collectedCoins: [],
       hitObstacles: [],
     };
@@ -177,6 +183,7 @@ export function createInitialSubwayWorld(
     countdownSec: 1.5,
     elapsedMs: 0,
     seed,
+    raceDistance: finishZ,
     runners,
   };
 }
@@ -449,8 +456,9 @@ export function stepSubwayWorld(
       r.vy = 0;
     }
 
-    if (r.z >= TRACK_FINISH_Z) {
-      r.z = TRACK_FINISH_Z;
+    const finishZ = Math.max(400, world.raceDistance || TRACK_FINISH_Z);
+    if (r.z >= finishZ) {
+      r.z = finishZ;
       r.finished = true;
       r.finishTimeMs = Math.round(nextElapsedMs);
       events.push({ type: 'finish', playerId: r.id });
@@ -477,17 +485,6 @@ export function stepSubwayWorld(
     }
   }
 
-  // Ranking
-  const ranking = [...nextRunners].sort((a, b) => {
-    if (a.finished && b.finished) return (a.finishTimeMs ?? 0) - (b.finishTimeMs ?? 0);
-    if (a.finished) return -1;
-    if (b.finished) return 1;
-    return b.z - a.z;
-  });
-  ranking.forEach((r, idx) => {
-    r.rank = idx + 1;
-  });
-
   const finishedCount = nextRunners.filter((r) => r.finished).length;
   const firstFinish = nextRunners.reduce(
     (min, r) => (r.finishTimeMs !== null && r.finishTimeMs < min ? r.finishTimeMs : min),
@@ -505,6 +502,39 @@ export function stepSubwayWorld(
       }
     }
   }
+
+  // Compute Average Score (speed/finish score + collected coins score averaged) for 1st, 2nd, 3rd ranking
+  const finishZ = Math.max(400, world.raceDistance || TRACK_FINISH_Z);
+  const maxCoins = Math.max(1, ...nextRunners.map((r) => r.coins));
+  const fastestMs = Math.max(
+    1,
+    nextRunners.reduce(
+      (min, r) => (r.finishTimeMs !== null && r.finishTimeMs < min ? r.finishTimeMs : min),
+      Infinity
+    )
+  );
+  for (const r of nextRunners) {
+    const progressPct = Math.min(1, Math.max(0, r.z / finishZ));
+    const speedScore =
+      r.finishTimeMs !== null && Number.isFinite(fastestMs)
+        ? Math.min(100, (fastestMs / Math.max(1, r.finishTimeMs)) * 100)
+        : progressPct * 100;
+    const coinScore = (r.coins / maxCoins) * 100;
+    r.avgScore = Math.round(((speedScore + coinScore) / 2) * 10) / 10;
+  }
+
+  const ranking = [...nextRunners].sort((a, b) => {
+    if (phase === 'FINISHED') {
+      return (b.avgScore ?? 0) - (a.avgScore ?? 0);
+    }
+    if (a.finished && b.finished) return (b.avgScore ?? 0) - (a.avgScore ?? 0);
+    if (a.finished) return -1;
+    if (b.finished) return 1;
+    return b.z - a.z;
+  });
+  ranking.forEach((r, idx) => {
+    r.rank = idx + 1;
+  });
 
   return {
     next: {
@@ -527,7 +557,8 @@ export function stepLocalSubwayRunner(
   elapsedSec: number,
   obstacles: SubwayObstacle[],
   action: SubwayInputAction,
-  dtSec: number
+  dtSec: number,
+  raceDistance = TRACK_FINISH_Z
 ): SubwayRunnerState {
   const dt = Math.min(0.05, Math.max(0.001, dtSec));
   if (runner.finished || phase === 'FINISHED') return runner;
@@ -579,7 +610,8 @@ export function stepLocalSubwayRunner(
   else if (r.y >= TRAIN_ROOF_Y - 0.1) targetSpeed = baseSpeed * 1.08;
 
   r.speed += (targetSpeed - r.speed) * Math.min(1, dt * 8);
-  r.z = Math.min(TRACK_FINISH_Z, r.z + r.speed * dt);
+  const finishZ = Math.max(400, raceDistance);
+  r.z = Math.min(finishZ, r.z + r.speed * dt);
 
   let supportY = 0;
   for (const obs of obstacles) {

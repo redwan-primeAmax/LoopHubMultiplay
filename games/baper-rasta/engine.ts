@@ -16,7 +16,7 @@ import {
 } from './types';
 
 export const BAPER_LOOP_LEN = 1680; // Full 7-Hub Dhaka Corridor (Shahbagh -> Jatrabari)
-export const BAPER_ROUND_SECONDS = 90;
+export const BAPER_ROUND_SECONDS = 120;
 export const ROAD_HALF_WIDTH = 15.6;
 export const DIVIDER_HALF_WIDTH = 1.05;
 
@@ -72,7 +72,7 @@ export function createInitialBaperWorld(
   const rand = mulberry32(seed + 771);
 
   const baperPlayers: BaperPlayer[] = players.map((p, idx) => {
-    const laneChoices = [3.8, 7.0, 9.8, 5.2, 8.4];
+    const laneChoices = [4.0, 7.2, 10.0, 5.4, 8.6];
     const startX = laneChoices[idx % laneChoices.length];
     const startZ = wrapZ(1640 - idx * 6.5);
     return {
@@ -98,11 +98,16 @@ export function createInitialBaperWorld(
       nationalLoss: 0,
       comboMult: 1,
       comboTimer: 0,
-      mobAnger: 8,
+      mobAnger: 5,
       mobDistance: 16,
+      publicChaseMeters: 0,
+      publicHitCount: 0,
+      carsBikesSmashed: 0,
+      wrecked: false,
+      wreckReason: null,
       wrongSideActive: false,
       sergeantStop: false,
-      sergeantCooldown: 5,
+      sergeantCooldown: 6,
       stunTimer: 0,
       speechText: '',
       speechTimer: 0,
@@ -118,21 +123,26 @@ export function createInitialBaperWorld(
     };
   });
 
-  // Generate lively Dhaka traffic across 1,680m corridor
+  // Lively Dhaka traffic: Cars & Bikes (smashable for National Loss) + Buses & Trucks (Instant Game Over!)
   const traffic: TrafficVehicle[] = [];
   const busColors = ['#DC2626', '#16A34A', '#EA580C', '#0284C7', '#B91C1C'];
   const truckColors = ['#D97706', '#7C3AED', '#0D9488', '#E11D48'];
-  const carColors = ['#E2E8F0', '#38BDF8', '#94A3B8', '#F59E0B'];
+  const carColors = ['#E2E8F0', '#38BDF8', '#94A3B8', '#F59E0B', '#F43F5E'];
+  const bikeColors = ['#22C55E', '#EF4444', '#38BDF8', '#FACC15', '#A855F7'];
 
-  for (let i = 0; i < 36; i++) {
+  for (let i = 0; i < 42; i++) {
     const onWrongSide = i % 2 === 0;
-    const z = wrapZ((i * 46 + rand() * 14) % BAPER_LOOP_LEN);
+    const z = wrapZ((i * 40 + rand() * 14) % BAPER_LOOP_LEN);
+    // Keep starting stretch clear of buses/trucks right in front of spawn
+    const nearSpawn = Math.abs(wrappedDeltaZ(z, 1640)) < 55;
     const roll = rand();
-    let kind: TrafficVehicle['kind'] = 'bus';
-    if (onWrongSide) {
-      kind = roll < 0.44 ? 'bus' : roll < 0.78 ? 'truck' : 'car';
+    let kind: TrafficVehicle['kind'] = 'car';
+    if (nearSpawn) {
+      kind = roll < 0.5 ? 'car' : 'bike';
+    } else if (onWrongSide) {
+      kind = roll < 0.24 ? 'bus' : roll < 0.44 ? 'truck' : roll < 0.74 ? 'car' : 'bike';
     } else {
-      kind = roll < 0.24 ? 'bus' : roll < 0.56 ? 'rickshaw' : 'car';
+      kind = roll < 0.16 ? 'bus' : roll < 0.28 ? 'truck' : roll < 0.58 ? 'car' : roll < 0.85 ? 'bike' : 'rickshaw';
     }
 
     const lanes = onWrongSide ? [-3.9, -7.2, -10.2] : [3.9, 7.2, 10.4];
@@ -142,29 +152,36 @@ export function createInitialBaperWorld(
         ? {
             w: 2.55,
             l: 8.6,
-            speed: onWrongSide ? 17 + rand() * 6 : 13 + rand() * 4,
+            speed: onWrongSide ? 16 + rand() * 5 : 13 + rand() * 4,
             color: busColors[i % busColors.length],
           }
         : kind === 'truck'
           ? {
               w: 2.5,
               l: 7.4,
-              speed: onWrongSide ? 15 + rand() * 5 : 12 + rand() * 4,
+              speed: onWrongSide ? 15 + rand() * 4 : 12 + rand() * 4,
               color: truckColors[i % truckColors.length],
             }
-          : kind === 'rickshaw'
+          : kind === 'bike'
             ? {
-                w: 1.35,
-                l: 2.5,
-                speed: 7 + rand() * 3,
-                color: '#10B981',
+                w: 0.95,
+                l: 2.2,
+                speed: onWrongSide ? 17 + rand() * 5 : 14 + rand() * 5,
+                color: bikeColors[i % bikeColors.length],
               }
-            : {
-                w: 1.9,
-                l: 4.2,
-                speed: onWrongSide ? 19 + rand() * 6 : 15 + rand() * 5,
-                color: carColors[i % carColors.length],
-              };
+            : kind === 'rickshaw'
+              ? {
+                  w: 1.35,
+                  l: 2.5,
+                  speed: 7 + rand() * 3,
+                  color: '#10B981',
+                }
+              : {
+                  w: 1.9,
+                  l: 4.2,
+                  speed: onWrongSide ? 18 + rand() * 5 : 14 + rand() * 5,
+                  color: carColors[i % carColors.length],
+                };
 
     traffic.push({
       id: `tf_${i}`,
@@ -176,19 +193,20 @@ export function createInitialBaperWorld(
       color: spec.color,
       width: spec.w,
       length: spec.l,
+      smashedTimer: 0,
     });
   }
 
-  // Roadside Dhaka Props: Yellow Hook-Charging Poles, Green Passenger Pickup Bays, Pink Bribe Bays, Tong Shops, Cones, Signals
+  // Roadside Dhaka Props: Charging Points (pole), Pink "সান্ডে মানডে ক্লোজ" Bribe Strips, Tong Shops, Pedestrians (পাবলিক), Cones, Signals
   const props: RoadProp[] = [];
   let pId = 0;
 
-  // Yellow Line Illegal Charging Bays beside Electric Poles
-  for (let z = 45; z < BAPER_LOOP_LEN; z += 95) {
+  // Dedicated Yellow Charging Points every 110m
+  for (let z = 45; z < BAPER_LOOP_LEN; z += 110) {
     props.push({
       id: `pole_${pId++}`,
       kind: 'pole',
-      x: 13.6,
+      x: 13.5,
       z,
       smashed: false,
       respawnTimer: 0,
@@ -196,15 +214,15 @@ export function createInitialBaperWorld(
     props.push({
       id: `pole_${pId++}`,
       kind: 'pole',
-      x: -13.6,
-      z: wrapZ(z + 45),
+      x: -13.5,
+      z: wrapZ(z + 55),
       smashed: false,
       respawnTimer: 0,
     });
   }
 
-  // Green Bay Passenger Pickup Stops every 160m
-  for (let z = 105; z < BAPER_LOOP_LEN; z += 160) {
+  // Green Bay Passenger Pickup Stops every 190m
+  for (let z = 105; z < BAPER_LOOP_LEN; z += 190) {
     props.push({
       id: `pax_${pId++}`,
       kind: 'passenger_bay',
@@ -215,33 +233,48 @@ export function createInitialBaperWorld(
     });
   }
 
-  // Pink Bay Traffic Police "Mama" Bribe Clearance Zones every 280m
-  for (let z = 185; z < BAPER_LOOP_LEN; z += 280) {
+  // Pink Strip "সান্ডে মানডে ক্লোজ" Bribe Zones every 210m
+  for (let z = 165; z < BAPER_LOOP_LEN; z += 210) {
     props.push({
       id: `bribe_${pId++}`,
       kind: 'bribe_bay',
-      x: 12.2,
+      x: 11.4,
       z,
       smashed: false,
       respawnTimer: 0,
     });
   }
 
-  // Roadside Tong Tea Shops every 90m
-  for (let z = 62; z < BAPER_LOOP_LEN; z += 90) {
+  // Roadside Tong Tea Shops every 85m
+  for (let z = 62; z < BAPER_LOOP_LEN; z += 85) {
     const rightSide = pId % 2 === 0;
     props.push({
       id: `tong_${pId++}`,
       kind: 'tong',
-      x: rightSide ? 13.2 : -13.2,
+      x: rightSide ? 13.0 : -13.0,
       z,
       smashed: false,
       respawnTimer: 0,
     });
   }
 
+  // Pedestrians (পাবলিক) walking along road edges every 64m!
+  const pedColors = ['#38BDF8', '#F97316', '#E11D48', '#A855F7', '#10B981', '#FACC15'];
+  for (let z = 30; z < BAPER_LOOP_LEN; z += 64) {
+    const rightSide = pId % 2 === 0;
+    props.push({
+      id: `ped_${pId++}`,
+      kind: 'pedestrian',
+      x: rightSide ? 11.6 : -11.6,
+      z,
+      smashed: false,
+      respawnTimer: 0,
+      color: pedColors[pId % pedColors.length],
+    });
+  }
+
   // Traffic Cones
-  for (let z = 22; z < BAPER_LOOP_LEN; z += 56) {
+  for (let z = 24; z < BAPER_LOOP_LEN; z += 56) {
     const side = (pId % 3) - 1;
     const x = side === 0 ? (rand() > 0.5 ? 2.1 : -2.1) : side > 0 ? 11.9 : -11.9;
     props.push({
@@ -287,7 +320,7 @@ export function createInitialBaperWorld(
     feed: [
       {
         id: 1,
-        text: 'Dhaka LIVE! Yellow Bay = Hook Charge · Green Bay = Passenger Fare · Pink Bay = Clear Mob!',
+        text: 'গাড়ি-বাইক-দোকান ভেঙে জাতীয় ক্ষতি বাড়ান! বাস/ট্রাক থেকে সাবধান!',
         tone: 'chaos',
       },
     ],
@@ -302,6 +335,7 @@ export interface BaperSeqTracker {
   weatherSeq: Map<string, number>;
   haggle: Map<string, number>;
   bribe: Map<string, number>;
+  bribeNow: Map<string, number>;
   feedCounter: number;
 }
 
@@ -314,6 +348,7 @@ export function createBaperSeqTracker(): BaperSeqTracker {
     weatherSeq: new Map(),
     haggle: new Map(),
     bribe: new Map(),
+    bribeNow: new Map(),
     feedCounter: 10,
   };
 }
@@ -348,6 +383,7 @@ export function stepBaperWorld(
   const traffic = world.traffic.map((t) => ({
     ...t,
     z: wrapZ(t.z + t.dir * t.speed * clampedDt),
+    smashedTimer: Math.max(0, t.smashedTimer - clampedDt),
   }));
 
   const props = world.props.map((pr) => {
@@ -359,6 +395,12 @@ export function stepBaperWorld(
 
   const players = world.players.map((p) => {
     const next = { ...p };
+    if (next.wrecked) {
+      next.speed = 0;
+      next.isCharging = false;
+      return next;
+    }
+
     next.hornPulse = Math.max(0, next.hornPulse - clampedDt * 2.5);
     next.sergeantCooldown = Math.max(0, next.sergeantCooldown - clampedDt);
     if (next.speechTimer > 0) {
@@ -372,18 +414,17 @@ export function stepBaperWorld(
 
     let inp: BaperInput = inputs.get(p.id) || { forward: 0, turn: 0 };
 
-    // Weather Cycle Toggle from any player
     if (inp.weatherSeq && inp.weatherSeq > (tracker.weatherSeq.get(next.id) || 0)) {
       tracker.weatherSeq.set(next.id, inp.weatherSeq);
       const wIdx = WEATHER_ORDER.indexOf(nextWeather);
       nextWeather = WEATHER_ORDER[(wIdx + 1) % WEATHER_ORDER.length];
-      pushFeed(`Dhaka Weather shifted to ${nextWeather.toUpperCase()}!`, 'chaos');
+      pushFeed(`ঢাকার আবহাওয়া বদলে গেছে!`, 'chaos');
     }
 
     // Smart traffic-aware AI Bot logic
     if (next.kind === 'bot') {
       const candidateLanes =
-        next.battery < 28
+        next.battery < 25
           ? [12.4, 9.6, 6.8]
           : next.x < -DIVIDER_HALF_WIDTH && !isDividerBreak(next.z)
             ? [-4.2, -7.2, -10.2]
@@ -397,15 +438,18 @@ export function stepBaperWorld(
         let score = -Math.abs(laneX - next.x) * 0.35;
         let minClearAhead = 60;
         for (const tv of traffic) {
-          const dzAhead = -wrappedDeltaZ(tv.z, next.z); // positive when traffic is ahead
+          if (tv.smashedTimer > 0) continue;
+          const dzAhead = -wrappedDeltaZ(tv.z, next.z);
           if (dzAhead < -4 || dzAhead > 44) continue;
           const latDist = Math.abs(tv.x - laneX);
-          if (latDist < tv.width * 0.5 + 1.45) {
+          if (latDist < tv.width * 0.5 + 1.55) {
             if (dzAhead > 0 && dzAhead < minClearAhead) minClearAhead = dzAhead;
-            score -= (48 - Math.max(0, dzAhead)) * (tv.kind === 'bus' || tv.kind === 'truck' ? 4.2 : 2.5);
+            score -=
+              (48 - Math.max(0, dzAhead)) *
+              (tv.kind === 'bus' || tv.kind === 'truck' ? 8.5 : 2.0);
           }
         }
-        if (Math.abs(laneX - next.x) < 1.8 && minClearAhead < 14) {
+        if (Math.abs(laneX - next.x) < 1.8 && minClearAhead < 16) {
           blockedAhead = true;
         }
         if (score > bestScore) {
@@ -414,26 +458,26 @@ export function stepBaperWorld(
         }
       }
 
-      const needCharge = next.battery < 28;
+      const needCharge = next.battery < 24;
       const turnDir = bestLane - next.x;
-      const steer = Math.abs(turnDir) > 0.45 ? Math.max(-1, Math.min(1, turnDir * 0.65)) : 0;
-      const shouldSlow = (blockedAhead && bestScore < -40) || (needCharge && Math.abs(next.x - 12.4) < 2.2);
+      const steer = Math.abs(turnDir) > 0.45 ? Math.max(-1, Math.min(1, turnDir * 0.7)) : 0;
+      const shouldSlow = blockedAhead || (needCharge && Math.abs(next.x - 12.4) < 2.2);
 
       inp = {
-        forward: shouldSlow ? -0.4 : 1,
+        forward: shouldSlow ? -0.35 : 1,
         turn: steer,
         boost: !blockedAhead && next.battery > 55 && Math.abs(steer) < 0.25,
-        hookCharge: next.battery < 35,
+        hookCharge: needCharge,
       };
       if (next.sergeantStop) {
         next.sergeantStop = false;
         next.bribesPaid += 1;
-        next.nationalLoss += 500;
+        next.mobAnger = Math.max(0, next.mobAnger - 35);
         next.sergeantCooldown = 12;
       }
     }
 
-    // Traffic Sergeant "Cha-Pani" Bribe Choice
+    // Traffic Sergeant "Cha-Pani" Bribe Modal Choice
     if (next.sergeantStop && inp.bribeChoice) {
       const prevSeq = tracker.bribe.get(next.id) || 0;
       if (inp.bribeChoice.seq > prevSeq) {
@@ -442,34 +486,32 @@ export function stepBaperWorld(
         next.sergeantCooldown = 12;
         if (inp.bribeChoice.choice === 'pay') {
           next.bribesPaid += 1;
-          next.pocketCash = Math.max(0, next.pocketCash - 200);
-          next.nationalLoss += 500;
-          next.mobAnger = Math.max(0, next.mobAnger - 18);
+          next.pocketCash = Math.max(0, next.pocketCash - 150);
+          next.nationalLoss += 5000;
+          next.mobAnger = Math.max(0, next.mobAnger - 40);
           next.speechText = 'চা-পানি দিলাম মামা, ছাড়েন!';
-          next.speechTimer = 2.6;
-          pushFeed(`${next.name} paid ৳500 Cha-Pani to Traffic Mama!`, 'sergeant');
+          next.speechTimer = 2.5;
+          pushFeed(`${next.name} পুলিশকে চা-পানি দিয়েছে! প্রশাসনের ক্ষিপ্ততা কমেছে।`, 'sergeant');
           localEvents.push(`bribe:${next.id}`);
         } else {
-          next.mobAnger = Math.min(100, next.mobAnger + 35);
+          next.mobAnger = Math.min(100, next.mobAnger + 25);
           next.speed = Math.max(next.speed, 26);
-          next.nationalLoss += 1200;
+          next.nationalLoss += 12000;
           next.speechText = 'ধরতে পারলে ধরেন মামা!';
-          next.speechTimer = 2.6;
-          pushFeed(`${next.name} FLED Traffic Mama! (+৳1,200 Chaos!)`, 'mob');
+          next.speechTimer = 2.5;
+          pushFeed(`${next.name} সার্জেন্টের হাত থেকে পালিয়েছে! (+৳১২,০০০ ক্ষতি)`, 'mob');
           localEvents.push(`flee:${next.id}`);
         }
       }
     }
 
-    // Interactive Green Bay Passenger Fare Haggling!
+    // Passenger Offer handling
     if (next.activeOffer) {
       next.activeOffer = {
         ...next.activeOffer,
         patienceSec: Math.max(0, next.activeOffer.patienceSec - clampedDt),
       };
       if (next.activeOffer.patienceSec <= 0) {
-        next.speechText = 'যাত্রী রাগ করে নেমে গেছে!';
-        next.speechTimer = 2.0;
         next.activeOffer = null;
       } else if (inp.haggleChoice) {
         const prevH = tracker.haggle.get(next.id) || 0;
@@ -478,28 +520,14 @@ export function stepBaperWorld(
           if (inp.haggleChoice.action === 'accept') {
             next.carryingPassenger = { ...next.activeOffer };
             next.activeOffer = null;
-            next.speechText = `চলুন ${next.carryingPassenger.zoneBn} (৳${next.carryingPassenger.baseFare})!`;
-            next.speechTimer = 2.4;
-            pushFeed(
-              `${next.name} picked up passenger to ${next.carryingPassenger.zoneName} for ৳${next.carryingPassenger.baseFare}!`,
-              'fare'
-            );
+            next.speechText = `চলুন ${next.carryingPassenger.zoneBn}!`;
+            next.speechTimer = 2.2;
           } else if (inp.haggleChoice.action === 'haggle' && !next.activeOffer.haggled) {
-            // 75% chance to successfully haggle +৳60; 25% passenger walks off!
-            const roll = ((Math.floor(nextElapsed * 10) + next.slot) % 4) !== 0;
-            if (roll) {
-              next.activeOffer = {
-                ...next.activeOffer,
-                baseFare: next.activeOffer.baseFare + 60,
-                haggled: true,
-              };
-              next.speechText = 'ঠিক আছে মামা, ৬০ টাকা বাড়ায় দিলাম!';
-              next.speechTimer = 2.0;
-            } else {
-              next.activeOffer = null;
-              next.speechText = 'এত ভাড়া দিলে যামু না!';
-              next.speechTimer = 2.0;
-            }
+            next.activeOffer = {
+              ...next.activeOffer,
+              baseFare: next.activeOffer.baseFare + 60,
+              haggled: true,
+            };
           } else {
             next.activeOffer = null;
           }
@@ -518,42 +546,44 @@ export function stepBaperWorld(
       tracker.soundBomb.set(next.id, inp.soundBombSeq);
       const lineIdx = (inp.soundBombSeq + next.slot) % SOUND_BOMB_LINES.length;
       next.speechText = SOUND_BOMB_LINES[lineIdx];
-      next.speechTimer = 3.2;
+      next.speechTimer = 3.0;
       next.hornPulse = 1;
-      next.nationalLoss += 150;
+      next.nationalLoss += 3000;
+      next.mobAnger = Math.min(100, next.mobAnger + 5);
       localEvents.push(`bomb:${next.id}`);
     }
 
-    // Vehicle Switching (7 Vehicles cycle OR direct pick!)
+    // Vehicle Switching
     if (inp.selectVehicle && inp.selectVehicle !== tracker.selectVeh.get(next.id)) {
       tracker.selectVeh.set(next.id, inp.selectVehicle);
       next.vehicleType = inp.selectVehicle;
-      next.speechText = `${BAPER_VEHICLES[inp.selectVehicle].bnName}!`;
-      next.speechTimer = 2.0;
     } else if (inp.switchVehicleSeq && inp.switchVehicleSeq > (tracker.switchVeh.get(next.id) || 0)) {
       tracker.switchVeh.set(next.id, inp.switchVehicleSeq);
       const curIdx = BAPER_VEHICLE_ORDER.indexOf(next.vehicleType);
       const nextType = BAPER_VEHICLE_ORDER[(curIdx + 1) % BAPER_VEHICLE_ORDER.length];
       next.vehicleType = nextType;
       tracker.selectVeh.set(next.id, nextType);
-      next.speechText = `Switched: ${BAPER_VEHICLES[nextType].bnName}!`;
-      next.speechTimer = 2.0;
     }
 
     const spec = BAPER_VEHICLES[next.vehicleType];
+    const speedMul = Math.max(0.9, Math.min(1.4, inp.speedMul ?? 1.0));
+    const turnMul = Math.max(0.9, Math.min(1.35, inp.turnMul ?? 1.0));
+    const drainMul = Math.max(0.45, Math.min(1.1, inp.drainMul ?? 1.0));
+    const chargeMul = Math.max(1.0, Math.min(2.2, inp.chargeMul ?? 1.0));
 
-    // Check Yellow Charging Pole / Bay proximity
+    // Check Yellow Charging Point & Pink "সান্ডে মানডে ক্লোজ" Strip proximity
     let nearestPole: RoadProp | null = null;
     let nearestPoleDist = Infinity;
     let nearBribeBay: RoadProp | null = null;
+
     for (const pr of props) {
       const dz = wrappedDeltaZ(pr.z, next.z);
-      if (Math.abs(dz) > 12) continue;
+      if (Math.abs(dz) > 13) continue;
       const d = Math.hypot(pr.x - next.x, dz);
       if (pr.kind === 'pole' && d < nearestPoleDist) {
         nearestPoleDist = d;
         nearestPole = pr;
-      } else if (pr.kind === 'bribe_bay' && d < 6.0) {
+      } else if (pr.kind === 'bribe_bay' && !pr.smashed && Math.abs(dz) < 6.5 && Math.abs(pr.x - next.x) < 6.2) {
         nearBribeBay = pr;
       } else if (
         pr.kind === 'passenger_bay' &&
@@ -564,7 +594,6 @@ export function stepBaperWorld(
         d < 6.5 &&
         Math.abs(next.speed) < 16
       ) {
-        // Trigger Interactive Fare Offer!
         const destZ = wrapZ(pr.z - 420);
         const zInfo = getDhakaZoneForZ(destZ);
         next.activeOffer = {
@@ -583,68 +612,75 @@ export function stepBaperWorld(
     next.nearPoleId = nearestPole && nearestPoleDist < 9.5 ? nearestPole.id : null;
     next.nearBribeBayId = nearBribeBay ? nearBribeBay.id : null;
 
-    // Auto-clear Police & Mob Heat inside Pink Bay (if mobAnger >= 30 and slowing down)
-    if (nearBribeBay && next.mobAnger >= 25 && !next.sergeantStop) {
-      next.mobAnger = 0;
-      next.mobDistance = 18;
-      next.bribesPaid += 1;
-      next.pocketCash = Math.max(0, next.pocketCash - 100);
-      next.nationalLoss += 500;
-      next.speechText = 'পিংক বে-তে মামাকে চা-পানি দিয়ে ক্লিয়ার!';
-      next.speechTimer = 2.4;
-      pushFeed(`${next.name} cleared Mob Heat at Pink Mama Bay!`, 'sergeant');
-      nearBribeBay.smashed = true;
-      nearBribeBay.respawnTimer = 20;
+    // Pink Strip "সান্ডে মানডে ক্লোজ": Bribe police (চা-পানি) either by tapping Bribe button OR entering with anger > 15!
+    const manualBribeTriggered =
+      Boolean(inp.bribeNowSeq) &&
+      (inp.bribeNowSeq || 0) > (tracker.bribeNow.get(next.id) || 0);
+    if (manualBribeTriggered && inp.bribeNowSeq) {
+      tracker.bribeNow.set(next.id, inp.bribeNowSeq);
     }
 
-    // Auto-Dropoff Carried Passenger at Destination Zone!
+    if (nearBribeBay && (manualBribeTriggered || next.mobAnger >= 18)) {
+      next.mobAnger = Math.max(0, next.mobAnger - 55);
+      next.bribesPaid += 1;
+      next.pocketCash = Math.max(0, next.pocketCash - 100);
+      next.speechText = 'সান্ডে মানডে ক্লোজ! পুলিশকে চা-পানি দিলাম!';
+      next.speechTimer = 2.6;
+      pushFeed(`${next.name} সান্ডে মানডে ক্লোজ স্ট্রিপে চা-পানি দিয়ে প্রশাসন শান্ত করেছে!`, 'sergeant');
+      nearBribeBay.smashed = true;
+      nearBribeBay.respawnTimer = 18;
+      localEvents.push(`bribe:${next.id}`);
+    }
+
+    // Auto-Dropoff Carried Passenger
     if (next.carryingPassenger) {
       const distToDrop = Math.abs(wrappedDeltaZ(next.carryingPassenger.destZ, next.z));
       if (distToDrop < 16) {
         const earn = next.carryingPassenger.baseFare + 40;
         next.pocketCash += earn;
         next.passengersDelivered += 1;
-        next.nationalLoss += earn * 2;
+        next.nationalLoss += 8000;
         next.speechText = `ড্রপ কমপ্লিট! +৳${earn} ভাড়া!`;
-        next.speechTimer = 2.6;
-        pushFeed(
-          `${next.name} dropped passenger at ${next.carryingPassenger.zoneName}! (+৳${earn})`,
-          'fare'
-        );
+        next.speechTimer = 2.4;
+        pushFeed(`${next.name} যাত্রী নামিয়ে দিয়েছে (+৳${earn})`, 'fare');
         next.carryingPassenger = null;
         localEvents.push(`fare:${next.id}`);
       }
     }
 
-    // Yellow Bay / Pole Hook Charging (Auto charges when stopped in bay OR pressing Hook Charge [C]!)
-    const autoYellowBay = nearestPole && nearestPoleDist < 5.5 && Math.abs(next.speed) < 9 && next.battery < 98;
-    if ((inp.hookCharge || autoYellowBay) && nearestPole && nearestPoleDist < 9.5 && !next.sergeantStop) {
+    // DEDICATED CHARGING POINT: Rickshaw STOPS COMPLETELY while charging!
+    const wantsToCharge = Boolean(inp.hookCharge) && Boolean(nearestPole) && nearestPoleDist < 9.5;
+    if (wantsToCharge && nearestPole && !next.sergeantStop) {
       next.isCharging = true;
+      next.speed = 0; // Explicitly stopped while charging!
       next.chargingPoleX = nearestPole.x;
       next.chargingPoleZ = nearestPole.z;
       const prevBatt = next.battery;
-      next.battery = Math.min(100, next.battery + 48 * clampedDt);
-      next.nationalLoss += Math.round(240 * clampedDt);
-      next.mobAnger = Math.min(100, next.mobAnger + 5 * clampedDt);
+      next.battery = Math.min(100, next.battery + 46 * chargeMul * clampedDt);
       if (prevBatt < 99 && next.battery >= 99) {
-        pushFeed(`${next.name} hooked DESCO Yellow Pole for 100% illegal charge!`, 'charge');
+        next.speechText = 'ব্যাটারি ১০০% ফুল চার্জ!';
+        next.speechTimer = 2.2;
+        pushFeed(`${next.name} চার্জিং পয়েন্টে ফুল চার্জ দিয়েছে!`, 'charge');
       }
       localEvents.push(`charge:${next.id}`);
     } else {
       next.isCharging = false;
     }
 
-    // Clean Unity-style Brake-to-Stop Before Reverse + Smooth Dhaka Steering!
-    if (next.stunTimer > 0) {
+    let movedForwardM = 0;
+
+    if (next.isCharging) {
+      next.speed = 0;
+    } else if (next.stunTimer > 0) {
       next.stunTimer = Math.max(0, next.stunTimer - clampedDt);
       next.speed *= Math.max(0, 1 - 6 * clampedDt);
     } else if (next.sergeantStop) {
       next.speed *= Math.max(0, 1 - 8 * clampedDt);
     } else {
       const hasBattery = next.battery > 0.5;
-      const rainGrip = nextWeather === 'rain' ? 0.88 : 1.0;
-      const boostMul = inp.boost && hasBattery ? 1.32 : 1.0;
-      const maxSpd = hasBattery ? spec.maxSpeed * boostMul : 6.0;
+      const rainGrip = nextWeather === 'rain' ? 0.9 : 1.0;
+      const boostMul = inp.boost && hasBattery ? 1.28 : 1.0;
+      const maxSpd = hasBattery ? spec.maxSpeed * speedMul * boostMul : 5.5;
 
       const cp = inp.clientPose;
       const canAdoptGuestPose =
@@ -662,23 +698,29 @@ export function stepBaperWorld(
         next.z = wrapZ(cp.z);
         next.rotY = Math.max(-0.4, Math.min(0.4, cp.rotY || 0));
         next.speed = Math.max(-12, Math.min(maxSpd * 1.08, cp.speed));
-        if (moveDz > 0 && moveDz < 28) next.distanceDriven += moveDz;
-        if (!next.isCharging && Math.abs(next.speed) > 1.5) {
+        if (moveDz > 0 && moveDz < 28) {
+          next.distanceDriven += moveDz;
+          movedForwardM = moveDz;
+        }
+        if (Math.abs(next.speed) > 1.5) {
           const drain =
-            spec.drainRate * (inp.boost ? 1.85 : 1.0) * (Math.abs(next.speed) / spec.maxSpeed);
+            spec.drainRate *
+            drainMul *
+            (inp.boost ? 1.65 : 1.0) *
+            (Math.abs(next.speed) / (spec.maxSpeed * speedMul));
           next.battery = Math.max(0, next.battery - drain * clampedDt);
         }
       } else {
         if (inp.forward > 0.05) {
           next.brakeHoldSec = 0;
           if (next.speed < -0.5) {
-            next.speed = Math.min(0, next.speed + spec.accel * 2.1 * clampedDt);
+            next.speed = Math.min(0, next.speed + spec.accel * 2.2 * clampedDt);
           } else {
-            next.speed += spec.accel * boostMul * inp.forward * clampedDt;
+            next.speed += spec.accel * speedMul * boostMul * inp.forward * clampedDt;
           }
         } else if (inp.forward < -0.05) {
           if (next.speed > 1.0) {
-            next.speed = Math.max(0, next.speed - spec.accel * 2.1 * clampedDt);
+            next.speed = Math.max(0, next.speed - spec.accel * 2.3 * clampedDt);
             next.brakeHoldSec = 0;
           } else if (next.brakeHoldSec < 0.2) {
             next.speed = 0;
@@ -692,16 +734,19 @@ export function stepBaperWorld(
           if (Math.abs(next.speed) < 0.2) next.speed = 0;
         }
 
-        if (next.isCharging) next.speed = Math.min(next.speed, 11);
         next.speed = Math.max(-10, Math.min(maxSpd, next.speed));
 
-        if (!next.isCharging && Math.abs(next.speed) > 1.5) {
-          const drain = spec.drainRate * (inp.boost ? 1.85 : 1.0) * (Math.abs(next.speed) / spec.maxSpeed);
+        if (Math.abs(next.speed) > 1.5) {
+          const drain =
+            spec.drainRate *
+            drainMul *
+            (inp.boost ? 1.65 : 1.0) *
+            (Math.abs(next.speed) / (spec.maxSpeed * speedMul));
           next.battery = Math.max(0, next.battery - drain * clampedDt);
         }
 
-        const steerAuth = Math.min(1, 0.36 + Math.abs(next.speed) / 14);
-        const lateralMove = inp.turn * spec.turnSpeed * 5.9 * steerAuth * rainGrip * clampedDt;
+        const steerAuth = Math.min(1, 0.4 + Math.abs(next.speed) / 13);
+        const lateralMove = inp.turn * spec.turnSpeed * turnMul * 6.0 * steerAuth * rainGrip * clampedDt;
         const prevX = next.x;
         let targetX = next.x + lateralMove;
 
@@ -719,55 +764,81 @@ export function stepBaperWorld(
 
         const moveDz = next.speed * clampedDt;
         next.z = wrapZ(next.z - moveDz);
-        if (moveDz > 0) next.distanceDriven += moveDz;
+        if (moveDz > 0) {
+          next.distanceDriven += moveDz;
+          movedForwardM = moveDz;
+        }
       }
     }
 
-    // Wrong Side 2x + Combo Chain Multiplier (1x..5x)!
+    // Wrong Side 2x + Combo Multiplier
     next.wrongSideActive = next.x < -DIVIDER_HALF_WIDTH;
     const totalMult = (next.wrongSideActive ? 2 : 1) * next.comboMult;
     const addChaos = (basePts: number) => {
       next.nationalLoss += Math.round(basePts * totalMult);
-      next.comboTimer = 4.2;
+      next.comboTimer = 4.5;
       next.comboMult = Math.min(5, next.comboMult + 1);
     };
 
     if (next.wrongSideActive && next.speed > 7 && !next.sergeantStop && next.stunTimer <= 0) {
       next.wrongSideSec += clampedDt;
-      next.nationalLoss += Math.round(180 * clampedDt * totalMult);
-      next.mobAnger = Math.min(100, next.mobAnger + 4.2 * clampedDt);
+      next.nationalLoss += Math.round(1400 * clampedDt * totalMult);
+      next.mobAnger = Math.min(100, next.mobAnger + 3.2 * clampedDt);
     } else if (next.speed > 10 && !next.sergeantStop) {
-      next.nationalLoss += Math.round(35 * clampedDt * next.comboMult);
-      next.mobAnger = Math.max(0, next.mobAnger - 2.2 * clampedDt);
+      next.nationalLoss += Math.round(280 * clampedDt * next.comboMult);
+      next.mobAnger = Math.max(0, next.mobAnger - 1.2 * clampedDt);
     }
 
-    // Collide with Props (Tong Tea Shops, Cones, Traffic Signals / Sergeants)
+    // Pedestrian 100-Meter Chase countdown: chases while publicChaseMeters > 0, stops cleanly after 100m!
+    if (next.publicChaseMeters > 0) {
+      const distStep = Math.max(movedForwardM, Math.abs(next.speed) * clampedDt * 0.65 + 2.5 * clampedDt);
+      next.publicChaseMeters = Math.max(0, next.publicChaseMeters - distStep);
+      next.mobDistance = 3.2 + (1 - next.publicChaseMeters / 100) * 6.5;
+      if (next.publicChaseMeters <= 0) {
+        next.mobDistance = 18;
+        next.speechText = 'পাবলিক ১০০ মিটার দৌড়ে হাঁপিয়ে থেমে গেছে!';
+        next.speechTimer = 2.4;
+      }
+    } else {
+      next.mobDistance = Math.min(18, next.mobDistance + 5 * clampedDt);
+    }
+
+    // Collide with Props (Tong Shops, Pedestrians, Cones, Signals/Sergeants)
     for (const pr of props) {
       if (pr.smashed) continue;
       const dz = wrappedDeltaZ(pr.z, next.z);
       if (Math.abs(dz) > 6) continue;
       const dx = pr.x - next.x;
 
-      if (pr.kind === 'tong' && Math.abs(dx) < 2.3 && Math.abs(dz) < 2.5) {
+      if (pr.kind === 'tong' && Math.abs(dx) < 2.35 && Math.abs(dz) < 2.6) {
         pr.smashed = true;
         pr.respawnTimer = 14;
-        addChaos(2500);
+        addChaos(25000);
         next.tongSmashed += 1;
-        next.pocketCash += 80;
-        next.mobAnger = Math.min(100, next.mobAnger + 22);
-        next.speechText = 'টং দোকান উড়ায় দিলাম!';
-        next.speechTimer = 2.4;
-        pushFeed(
-          `${next.name} smashed a Tong Shop! (${next.comboMult}× Combo!)`,
-          'chaos'
-        );
+        next.pocketCash += 120;
+        next.mobAnger = Math.min(100, next.mobAnger + 16);
+        next.speechText = 'টং দোকান উড়ায় দিলাম! (+৳২৫,০০০)';
+        next.speechTimer = 2.3;
+        pushFeed(`${next.name} টং দোকান ভেঙে দিয়েছে! (${next.comboMult}× কম্বো)`, 'chaos');
+        localEvents.push(`smash:${next.id}`);
+      } else if (pr.kind === 'pedestrian' && Math.abs(dx) < 1.55 && Math.abs(dz) < 1.8) {
+        pr.smashed = true;
+        pr.respawnTimer = 14;
+        addChaos(8500);
+        next.publicHitCount += 1;
+        next.publicChaseMeters = 100; // Chases for ~100 meters then stops!
+        next.mobDistance = 3.5;
+        next.mobAnger = Math.min(100, next.mobAnger + 12);
+        next.speechText = 'পাবলিক ক্ষেপে ১০০ মিটার ধাওয়া করছে!';
+        next.speechTimer = 2.6;
+        pushFeed(`${next.name} পাবলিককে ধাক্কা দিয়েছে! পাবলিক ১০০ মিটার ধাওয়া করছে!`, 'mob');
         localEvents.push(`smash:${next.id}`);
       } else if (pr.kind === 'cone' && Math.abs(dx) < 1.35 && Math.abs(dz) < 1.6) {
         pr.smashed = true;
         pr.respawnTimer = 10;
-        addChaos(400);
+        addChaos(3500);
         next.conesSmashed += 1;
-        next.mobAnger = Math.min(100, next.mobAnger + 4);
+        next.mobAnger = Math.min(100, next.mobAnger + 3);
         localEvents.push(`smash:${next.id}`);
       } else if (
         (pr.kind === 'sergeant' || pr.kind === 'signal') &&
@@ -781,89 +852,94 @@ export function stepBaperWorld(
         next.speed = 0;
         next.speechText = 'হায় হায়, সার্জেন্ট মামা ধরছে!';
         next.speechTimer = 2.8;
-        pushFeed(`Traffic Sergeant stopped ${next.name} at Red Signal!`, 'sergeant');
+        pushFeed(`লাল সিগন্যালে ট্রাফিক সার্জেন্ট ${next.name}-কে আটকেছে!`, 'sergeant');
         localEvents.push(`sergeant:${next.id}`);
       }
     }
 
-    // Traffic Collisions (BRTC Bus plows right through smaller traffic!)
-    if (next.stunTimer <= 0 && !next.sergeantStop) {
+    // Traffic Collisions:
+    // - BUS or TRUCK => INSTANT GAME OVER (Red Warning Light Signal!)
+    // - CAR / BIKE / RICKSHAW => SMASH for big National Loss!
+    if (next.stunTimer <= 0 && !next.sergeantStop && !next.isCharging) {
       for (const tv of traffic) {
+        if (tv.smashedTimer > 0) continue;
         const dz = wrappedDeltaZ(tv.z, next.z);
-        if (Math.abs(dz) > 7) continue;
+        if (Math.abs(dz) > 7.5) continue;
         const dx = Math.abs(tv.x - next.x);
-        const hitX = (tv.width + spec.width) * 0.45;
-        const hitZ = (tv.length + spec.length) * 0.45;
+        const hitX = (tv.width + spec.width) * 0.44;
+        const hitZ = (tv.length + spec.length) * 0.44;
 
         if (dx < hitX && Math.abs(dz) < hitZ) {
-          if ((tv.kind === 'bus' || tv.kind === 'truck') && spec.mass < 5.0) {
-            next.stunTimer = 1.4;
-            next.speed = -4;
+          if (tv.kind === 'bus' || tv.kind === 'truck') {
+            next.wrecked = true;
+            next.wreckReason = 'bus_truck';
+            next.speed = 0;
             next.wrecks += 1;
             next.comboMult = 1;
-            next.x =
-              next.x >= tv.x
-                ? Math.min(ROAD_HALF_WIDTH, tv.x + hitX + 1.4)
-                : Math.max(-ROAD_HALF_WIDTH, tv.x - hitX - 1.4);
-            next.nationalLoss += 850 * totalMult;
-            next.mobAnger = Math.min(100, next.mobAnger + 16);
-            next.speechText = 'ওরে বাবা, বাসে মাইরা দিছে!';
-            next.speechTimer = 2.6;
+            next.speechText =
+              tv.kind === 'bus'
+                ? 'সর্বনাশ! বাসের সাথে ধাক্কা — গেম ওভার!'
+                : 'সর্বনাশ! ট্রাকের সাথে ধাক্কা — গেম ওভার!';
+            next.speechTimer = 4.0;
             pushFeed(
-              `${next.name} crashed into a Dhaka ${tv.kind === 'bus' ? 'City Bus' : 'Heavy Truck'}!`,
+              `🚨 লাল সংকেত! ${next.name} ${tv.kind === 'bus' ? 'বাসের' : 'ট্রাকের'} সাথে ধাক্কা খেয়ে গেম ওভার!`,
               'mob'
             );
-            localEvents.push(`wreck:${next.id}`);
+            localEvents.push(`wreck_gameover:${next.id}`);
             break;
           } else {
-            // Plowing / bumping smaller vehicle!
-            addChaos(750);
-            next.speed *= spec.mass >= 5.0 ? 0.92 : 0.72;
+            // Smash Car, Bike, or Rickshaw for huge National Loss!
+            tv.smashedTimer = 5.5;
+            const pts = tv.kind === 'car' ? 18000 : tv.kind === 'bike' ? 12000 : 9000;
+            addChaos(pts);
+            next.carsBikesSmashed += 1;
+            next.speed *= 0.84;
             next.x =
               next.x >= tv.x
-                ? Math.min(ROAD_HALF_WIDTH, next.x + 1.4)
-                : Math.max(-ROAD_HALF_WIDTH, next.x - 1.4);
-            next.mobAnger = Math.min(100, next.mobAnger + 8);
+                ? Math.min(ROAD_HALF_WIDTH, next.x + 1.1)
+                : Math.max(-ROAD_HALF_WIDTH, next.x - 1.1);
+            next.mobAnger = Math.min(100, next.mobAnger + 11);
+            next.speechText =
+              tv.kind === 'car'
+                ? 'গাড়ি চূর্ণবিচূর্ণ! (+৳১৮,০০০)'
+                : tv.kind === 'bike'
+                  ? 'বাইক উড়ায় দিলাম! (+৳১২,০০০)'
+                  : 'রিকশা ধাক্কা! (+৳৯,০০০)';
+            next.speechTimer = 2.0;
+            pushFeed(
+              `${next.name} ${tv.kind === 'car' ? 'প্রাইভেট কার' : tv.kind === 'bike' ? 'মোটরবাইক' : 'রিকশা'} ভেঙে জাতীয় ক্ষতি বাড়িয়েছে!`,
+              'chaos'
+            );
             localEvents.push(`smash:${next.id}`);
             break;
           }
         } else if (dx < hitX + 1.4 && Math.abs(dz) < 1.2 && next.speed > 18) {
-          next.nationalLoss += Math.round(130 * totalMult);
+          next.nationalLoss += Math.round(1200 * totalMult);
           next.comboTimer = Math.max(next.comboTimer, 2.5);
         }
       }
     }
 
-    // Angry Mob Chase
-    if (next.mobAnger >= 55 && !next.sergeantStop) {
-      const mobSpeed = 13.5 + (next.mobAnger - 55) * 0.14;
-      const gapDelta = (next.speed - mobSpeed) * clampedDt;
-      next.mobDistance = Math.max(0.8, Math.min(18, next.mobDistance + gapDelta));
-      if (next.mobDistance <= 1.25 && next.stunTimer <= 0) {
-        next.stunTimer = 1.6;
-        next.mobAnger = 25;
-        next.mobDistance = 15;
-        next.comboMult = 1;
-        next.battery = Math.max(next.battery, 40);
-        next.nationalLoss = Math.max(0, next.nationalLoss - 1000);
-        next.wrecks += 1;
-        next.speechText = 'গণধোলাই খাইয়া গেলাম রে!';
-        next.speechTimer = 2.8;
-        pushFeed(`ANGRY MOB caught ${next.name}! Gono-Dholai!`, 'mob');
-        localEvents.push(`wreck:${next.id}`);
-      }
-    } else {
-      next.mobDistance = Math.min(18, next.mobDistance + 4 * clampedDt);
+    // If Admin Anger reaches 100%, Sergeant pulls player over!
+    if (next.mobAnger >= 100 && !next.sergeantStop && !next.wrecked) {
+      next.sergeantStop = true;
+      next.speed = 0;
+      next.mobAnger = 80;
+      next.speechText = 'প্রশাসন ক্ষেপে গেছে! চা-পানি না দিলে রক্ষা নেই!';
+      next.speechTimer = 3.0;
+      pushFeed(`প্রশাসনের ক্ষিপ্ততা ১০০%! ${next.name}-কে পুলিশ আটকেছে!`, 'sergeant');
+      localEvents.push(`sergeant:${next.id}`);
     }
 
     return next;
   });
 
-  // Gentle player-to-player bump physics for 1–10 local P2P players
+  // Gentle player-to-player bump physics
   for (let i = 0; i < players.length; i++) {
     for (let j = i + 1; j < players.length; j++) {
       const a = players[i];
       const b = players[j];
+      if (a.wrecked || b.wrecked) continue;
       const dz = wrappedDeltaZ(b.z, a.z);
       const dx = b.x - a.x;
       if (Math.abs(dz) < 2.6 && Math.abs(dx) < 1.8) {
@@ -874,9 +950,14 @@ export function stepBaperWorld(
     }
   }
 
+  // Finish round if timer expires OR all human players are wrecked by Bus/Truck
+  const humanPlayers = players.filter((pl) => pl.kind !== 'bot');
+  const allHumansWrecked =
+    humanPlayers.length > 0 && humanPlayers.every((pl) => pl.wrecked);
+
   return {
     next: {
-      phase: nextTimeLeft <= 0 ? 'FINISHED' : 'RACING',
+      phase: nextTimeLeft <= 0 || allHumansWrecked ? 'FINISHED' : 'RACING',
       timeLeft: nextTimeLeft,
       elapsed: nextElapsed,
       weather: nextWeather,
@@ -892,7 +973,7 @@ export function stepBaperWorld(
 }
 
 /**
- * Zero-Lag Local Guest Driving for Baper Rasta 3D (runs at 60fps directly on Guest's device!)
+ * Zero-Lag Local Guest Driving for Baper Rasta 3D
  */
 export function stepLocalBaperPlayer(
   world: BaperSnapshot,
@@ -902,25 +983,33 @@ export function stepLocalBaperPlayer(
 ): void {
   if (world.phase !== 'RACING') return;
   const p = world.players.find((pl) => pl.id === localPlayerId);
-  if (!p || p.stunTimer > 0 || p.sergeantStop) return;
+  if (!p || p.wrecked || p.stunTimer > 0 || p.sergeantStop) return;
+
+  // Stay stopped while actively charging at a charging point
+  if (p.isCharging || (inp.hookCharge && p.nearPoleId)) {
+    p.speed = 0;
+    return;
+  }
 
   const clampedDt = Math.min(dt, 0.05);
   const spec = BAPER_VEHICLES[p.vehicleType];
+  const speedMul = Math.max(0.9, Math.min(1.4, inp.speedMul ?? 1.0));
+  const turnMul = Math.max(0.9, Math.min(1.35, inp.turnMul ?? 1.0));
   const hasBattery = p.battery > 0.5;
-  const rainGrip = world.weather === 'rain' ? 0.88 : 1.0;
-  const boostMul = inp.boost && hasBattery ? 1.32 : 1.0;
-  const maxSpd = hasBattery ? spec.maxSpeed * boostMul : 6.0;
+  const rainGrip = world.weather === 'rain' ? 0.9 : 1.0;
+  const boostMul = inp.boost && hasBattery ? 1.28 : 1.0;
+  const maxSpd = hasBattery ? spec.maxSpeed * speedMul * boostMul : 5.5;
 
   if (inp.forward > 0.05) {
     p.brakeHoldSec = 0;
     if (p.speed < -0.5) {
-      p.speed = Math.min(0, p.speed + spec.accel * 2.1 * clampedDt);
+      p.speed = Math.min(0, p.speed + spec.accel * 2.2 * clampedDt);
     } else {
-      p.speed += spec.accel * boostMul * inp.forward * clampedDt;
+      p.speed += spec.accel * speedMul * boostMul * inp.forward * clampedDt;
     }
   } else if (inp.forward < -0.05) {
     if (p.speed > 1.0) {
-      p.speed = Math.max(0, p.speed - spec.accel * 2.1 * clampedDt);
+      p.speed = Math.max(0, p.speed - spec.accel * 2.3 * clampedDt);
       p.brakeHoldSec = 0;
     } else if (p.brakeHoldSec < 0.2) {
       p.speed = 0;
@@ -934,11 +1023,10 @@ export function stepLocalBaperPlayer(
     if (Math.abs(p.speed) < 0.2) p.speed = 0;
   }
 
-  if (p.isCharging) p.speed = Math.min(p.speed, 11);
   p.speed = Math.max(-10, Math.min(maxSpd, p.speed));
 
-  const steerAuth = Math.min(1, 0.36 + Math.abs(p.speed) / 14);
-  const lateralMove = inp.turn * spec.turnSpeed * 5.9 * steerAuth * rainGrip * clampedDt;
+  const steerAuth = Math.min(1, 0.4 + Math.abs(p.speed) / 13);
+  const lateralMove = inp.turn * spec.turnSpeed * turnMul * 6.0 * steerAuth * rainGrip * clampedDt;
   const prevX = p.x;
   let targetX = p.x + lateralMove;
 
@@ -956,9 +1044,6 @@ export function stepLocalBaperPlayer(
   p.z = wrapZ(p.z - p.speed * clampedDt);
 }
 
-/**
- * Compresses 14 KB BaperSnapshot down to ~1 KB single-MTU fast delta!
- */
 export function buildBaperFastDelta(world: BaperSnapshot): BaperFastDelta {
   return {
     __full: false,
@@ -970,6 +1055,7 @@ export function buildBaperFastDelta(world: BaperSnapshot): BaperFastDelta {
     metroTrainZ: world.metroTrainZ,
     players: world.players,
     trafficZ: world.traffic.map((t) => t.z),
+    trafficSmashed: world.traffic.map((t) => t.smashedTimer),
     smashedPropIds: world.props.filter((pr) => pr.smashed).map((pr) => pr.id),
     feed: world.feed,
   };
@@ -987,7 +1073,13 @@ export function mergeBaperFastDelta(prev: BaperSnapshot, delta: BaperFastDelta):
     metroTrainZ: delta.metroTrainZ,
     players: delta.players,
     traffic: prev.traffic.map((t, i) =>
-      i < delta.trafficZ.length ? { ...t, z: delta.trafficZ[i] } : t
+      i < delta.trafficZ.length
+        ? {
+            ...t,
+            z: delta.trafficZ[i],
+            smashedTimer: delta.trafficSmashed?.[i] ?? t.smashedTimer,
+          }
+        : t
     ),
     props: prev.props.map((pr) => ({
       ...pr,

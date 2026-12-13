@@ -8,7 +8,6 @@ import {
   Camera,
   Car,
   Flame,
-  Gem,
   Link2,
   Play,
   Radio,
@@ -49,8 +48,6 @@ export function GameSquircleIcon({
         <Flame className={`${iconDims} text-white`} />
       ) : game.id === 'turbo-circuit' ? (
         <Car className={`${iconDims} text-white`} />
-      ) : game.id === 'vault-bluff' ? (
-        <Gem className={`${iconDims} text-white`} />
       ) : (
         <Shield className={`${iconDims} text-white`} />
       )}

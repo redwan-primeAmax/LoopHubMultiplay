@@ -63,6 +63,7 @@ export interface SubwayRunnerState {
   finished: boolean;
   finishTimeMs: number | null;
   rank: number;
+  avgScore?: number;
   collectedCoins: number[];
   hitObstacles: number[];
 }
@@ -74,5 +75,6 @@ export interface SubwayWorldSnapshot {
   countdownSec: number;
   elapsedMs: number;
   seed: number;
+  raceDistance: number;
   runners: SubwayRunnerState[];
 }

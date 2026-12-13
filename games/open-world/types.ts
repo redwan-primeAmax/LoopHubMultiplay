@@ -19,11 +19,19 @@ export type VehicleCategory =
 
 export type VehicleSpecialFx = 'none' | 'flames' | 'neon';
 
-export type WeaponId = 'fists' | 'pistol' | 'ak47' | 'rpg';
+export type WeaponId = 'fists' | 'pistol' | 'ak47' | 'rpg' | 'grenade';
 
 export type OutfitId = 'casual' | 'suit' | 'swat' | 'punk' | 'soldier' | 'rgb';
 
-export type RgsPropKind = 'ramp' | 'house' | 'tree' | 'crate' | 'barrier' | 'boostpad';
+export type RgsPropKind =
+  | 'ramp'
+  | 'house'
+  | 'tree'
+  | 'square_prop'
+  | 'triangle_prop'
+  | 'crate'
+  | 'barrier'
+  | 'boostpad';
 
 export type CreatureKind = 'trex' | 'raptor' | 'horse' | 'dog' | 'npc';
 
@@ -51,7 +59,16 @@ export interface WorldModifiers {
 }
 
 export interface OpenWorldCommand {
-  kind: 'cheat' | 'paint' | 'outfit' | 'rgs_prop' | 'rgs_clear' | 'teleport' | 'weapon';
+  kind:
+    | 'cheat'
+    | 'paint'
+    | 'outfit'
+    | 'rgs_prop'
+    | 'rgs_clear'
+    | 'teleport'
+    | 'weapon'
+    | 'buy_item'
+    | 'hydrate_world';
   value: string;
   seq: number;
 }
@@ -66,20 +83,25 @@ export interface OpenWorldClientPose {
   pitch?: number;
   roll?: number;
   steerAngle?: number;
+  turretYaw?: number;
   vehicleId: string | null;
 }
 
 export interface OpenWorldInput {
   forward: number; // -1..+1 (throttle/brake in vehicle, camera-forward on foot)
   turn: number; // -1 (left) .. +1 (right) (steer in vehicle, camera-strafe on foot)
-  cameraYaw?: number; // Player camera yaw (radians) for Unity/Unreal camera-relative on-foot movement!
+  turretTurn?: number; // -1..+1 Tank 360-degree turret rotation joystick
+  cameraYaw?: number; // Player camera yaw (radians)
   cameraPitch?: number; // Camera vertical pitch for aiming bullets/RPG!
   aiming?: boolean; // ADS Tactical Aim toggle
   jump?: boolean;
   boost?: boolean; // Nitro / Sprint / Climb (Heli/Plane/Jetpack)
   descend?: boolean; // Brake / Wheelie (on bikes) / Descend (Heli/Plane)
   wheelie?: boolean;
-  fire?: boolean; // Punch / Shoot Pistol / AK-47 / RPG / Tank Cannon
+  fire?: boolean; // Punch / Shoot Pistol / AK-47 / RPG / Grenade / Tank Cannon
+  punch?: boolean; // Dedicated Fist melee swing
+  throwGrenade?: boolean; // Quick Grenade toss
+  deployGloo?: boolean; // Deploy protective Gloo Wall (5s recharge)
   toggleVehicle?: boolean;
   command?: OpenWorldCommand;
   clientPose?: OpenWorldClientPose;
@@ -94,9 +116,12 @@ export interface CityBuilding {
   h: number;
   color: number;
   roofAccent: number;
+  minY?: number;
+  skipRender?: boolean;
   glbVariant?: number;
   rotY?: number;
   isMansion?: boolean;
+  isStore?: boolean;
   isAirportTower?: boolean;
   isHangar?: boolean;
   isShowroom?: boolean;
@@ -124,6 +149,30 @@ export interface RgsProp {
   rotY: number;
 }
 
+export interface GlooWall {
+  id: number;
+  ownerId: string;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  hp: number;
+  maxHp: number;
+  ttl: number;
+}
+
+export type LootChestReward = 'ak47' | 'rpg' | 'grenades' | 'cash' | 'medkit';
+
+export interface LootChest {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  reward: LootChestReward;
+  amount: number;
+  ttl: number;
+}
+
 export interface WorldCreature {
   id: string;
   kind: CreatureKind;
@@ -133,10 +182,13 @@ export interface WorldCreature {
   rotY: number;
   speed: number;
   hp: number;
+  maxHp: number;
   ownerId?: string | null; // For spawned Horse / Dog companion
   homeX: number;
   homeZ: number;
   wanderAngle: number;
+  patrolLeg?: number;
+  pauseTimer?: number;
   state: 'idle' | 'walk' | 'run' | 'attack';
   variant: number;
   aggroTargetId?: string | null;
@@ -149,6 +201,8 @@ export interface PoliceUnit {
   z: number;
   rotY: number;
   speed: number;
+  hp: number;
+  maxHp: number;
   targetPlayerId: string | null;
   hitCooldown?: number;
 }
@@ -156,7 +210,7 @@ export interface PoliceUnit {
 export interface WorldProjectile {
   id: number;
   ownerId: string;
-  kind: 'bullet' | 'rpg' | 'missile';
+  kind: 'bullet' | 'rpg' | 'missile' | 'grenade';
   damage?: number;
   x: number;
   y: number;
@@ -178,7 +232,7 @@ export interface WorldExplosion {
 export interface HitEvent {
   id: number;
   shooterId: string;
-  targetType: 'player' | 'creature' | 'building';
+  targetType: 'player' | 'creature' | 'police' | 'vehicle' | 'building' | 'chest';
 }
 
 export interface OpenWorldVehicle {
@@ -204,12 +258,15 @@ export interface OpenWorldVehicle {
   fx: VehicleSpecialFx;
   color: string;
   accentColor: string;
+  hp: number;
+  maxHp: number;
+  turretYaw?: number;
   driverId: string | null;
   maxSeats: number;
   passengerIds: string[];
   steerAngle?: number;
   spawnedByCheat?: boolean;
-  brakeHoldSec?: number; // Smooth Unity-style brake-to-stop before engaging reverse
+  brakeHoldSec?: number; // Smooth brake-to-stop before engaging reverse
 }
 
 export interface OpenWorldPlayer {
@@ -229,11 +286,17 @@ export interface OpenWorldPlayer {
   hasJetpack: boolean;
   jetpackActive: boolean;
   health: number; // 0..100
+  armor: number; // 0..100
   infinityHealth: boolean;
   wastedTimer?: number;
   wantedStars: number; // 0..5
   wantedEscapeTimer?: number;
   weapon: WeaponId;
+  unlockedWeapons: WeaponId[];
+  grenades: number;
+  cash: number;
+  glooCooldown: number; // 0..5s
+  punchTimer?: number; // >0 while swinging fist
   outfitId: OutfitId;
   fireCooldown: number;
   stars: number;
@@ -272,6 +335,9 @@ export interface OpenWorldSnapshot {
   stars: CityStar[];
   dynamicRamps: StuntRamp[];
   rgsProps: RgsProp[];
+  glooWalls: GlooWall[];
+  lootChests: LootChest[];
+  nextChestAtMs: number;
   creatures: WorldCreature[];
   policeUnits: PoliceUnit[];
   projectiles: WorldProjectile[];
@@ -282,8 +348,8 @@ export interface OpenWorldSnapshot {
   lastToast: CheatToast | null;
 }
 
-// Ultra-compact positional tuples cut per-tick JSON size by ~65% for smooth 10-player WiFi sync:
-// Player tuple: [id, x, y, z, vy, rotY, speed, vehicleId, seatIndex, flagsBitmask, health, wastedTimer, wantedStars, weaponIdx, outfitIdx, stars, stuntScore]
+// Player tuple:
+// [id, x, y, z, vy, rotY, speed, vehicleId, seatIndex, flagsBitmask, health, armor, wastedTimer, wantedStars, weaponIdx, outfitIdx, stars, stuntScore, cash, grenades, glooCooldown, punchTimer]
 export type CompactOpenWorldPlayerTuple = [
   string,
   number,
@@ -302,11 +368,18 @@ export type CompactOpenWorldPlayerTuple = [
   number,
   number,
   number,
+  number,
+  number,
+  number,
+  number,
+  number,
 ];
 
-// Vehicle tuple: [id, x, y, z, vy, rotY, pitch, roll, speed, steerAngle, driverId, passengerIds, color]
+// Vehicle tuple: [id, x, y, z, vy, rotY, pitch, roll, speed, steerAngle, hp, turretYaw, driverId, passengerIds, color]
 export type CompactOpenWorldVehicleTuple = [
   string,
+  number,
+  number,
   number,
   number,
   number,
@@ -329,6 +402,8 @@ export interface OpenWorldFastDelta {
   pol?: PoliceUnit[];
   pr?: WorldProjectile[];
   ex?: WorldExplosion[];
+  gw?: GlooWall[];
+  lc?: LootChest[];
   hi?: HitEvent[];
   tr: number; // trainProgress
   lt?: CheatToast | null;

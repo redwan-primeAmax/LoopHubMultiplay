@@ -6,6 +6,8 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   ChevronsUp,
   Flame,
   Gauge,
@@ -849,40 +851,62 @@ export default function TurboCircuit3D({
     controller.broadcastGameState(tickRef.current, worldRef.current);
   };
 
+  const GARAGE_CATEGORIES = [
+    { id: 'paint', label: 'Body Paint Color' },
+    { id: 'accent', label: 'Accent Trim' },
+    { id: 'wing', label: 'Rear Wing' },
+    { id: 'bodyKit', label: 'Body Kit' },
+    { id: 'rims', label: 'Wheels & Rims' },
+    { id: 'hoodScoop', label: 'Hood Scoop' },
+    { id: 'exhaust', label: 'Exhaust' },
+    { id: 'livery', label: 'Livery Stripes' },
+    { id: 'underglow', label: 'Underglow' },
+  ] as const;
+
+  const [garageCatIdx, setGarageCatIdx] = useState(0);
+  const swipeStartXRef = useRef<number | null>(null);
+
+  const stepGarageCategory = (dir: -1 | 1) => {
+    setGarageCatIdx(
+      (idx) => (idx + dir + GARAGE_CATEGORIES.length) % GARAGE_CATEGORIES.length
+    );
+  };
+
   if (snapshot.phase === 'GARAGE') {
+    const activeCat = GARAGE_CATEGORIES[garageCatIdx];
     return (
-      <div className="min-h-screen bg-[#0B1120] text-slate-100 p-4 md:p-6">
-        <div className="mx-auto max-w-6xl space-y-5">
-          {/* Header */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-            <div className="flex items-center gap-3">
+      <div className="min-h-screen bg-[#0B1120] text-slate-100 p-3 sm:p-5 flex flex-col">
+        <div className="mx-auto w-full max-w-6xl flex-1 flex flex-col gap-4">
+          {/* Compact Top Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 pb-3">
+            <div className="flex items-center gap-2.5">
               <button
                 type="button"
+                aria-label="Back to Lobby"
                 onClick={() => {
                   if (isHost) controller.returnToLobby();
                   onExitToLobby();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-200 hover:bg-white/15"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                Lobby
+                <ArrowLeft className="h-4 w-4" />
               </button>
               <div>
-                <h1 className="font-display text-2xl font-bold text-white">
+                <h1 className="font-display text-lg sm:text-2xl font-bold text-white leading-tight">
                   Turbo Circuit 3D · Pit Garage
                 </h1>
-                <p className="text-xs text-slate-400">
-                  Customize Paint, Rear Wing, Body Kit, Rims, Hood Scoop, Exhaust &amp; Underglow
+                <p className="text-[11px] text-slate-400">
+                  Slide categories on the right to customize your car live in 3D
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={toggleMute}
                 aria-label="Toggle Sound"
-                className="rounded-lg border border-white/15 bg-white/5 p-2.5 text-slate-300 hover:bg-white/10"
+                className="rounded-xl border border-white/15 bg-white/5 p-2.5 text-slate-300 hover:bg-white/10"
               >
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
@@ -890,242 +914,296 @@ export default function TurboCircuit3D({
                 <button
                   type="button"
                   onClick={handleStartRace}
-                  className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400"
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-slate-950 hover:bg-amber-400"
                 >
                   <Play className="h-4 w-4" />
-                  Start Race (3 Laps)
+                  Start Race
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => setGarageReady((v) => !v)}
-                  className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold ${
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold ${
                     garageReady
                       ? 'border border-emerald-400 bg-emerald-500/20 text-emerald-200'
                       : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
                   }`}
                 >
-                  {garageReady ? 'Ready ✓' : 'Ready to Race'}
+                  {garageReady ? 'Ready ✓' : 'Ready'}
                 </button>
               )}
             </div>
           </div>
 
-          {/* 2-Column Garage Split: 3D Preview + Part Controls */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
-            <div className="lg:col-span-7 flex flex-col rounded-2xl border border-white/10 bg-[#131C31] overflow-hidden min-h-[340px]">
-              <div ref={garageMountRef} className="w-full flex-1 min-h-[320px]" />
-              <div className="flex items-center justify-between border-t border-white/10 bg-[#0B1120] px-4 py-2.5 text-xs text-slate-400">
-                <span>Live Three.js Customizer Preview</span>
+          {/* Left: Live 3D Car Preview | Right: Slidable Category Customization Board */}
+          <div className="grid flex-1 grid-cols-1 gap-4 md:grid-cols-12 items-stretch">
+            <div className="md:col-span-7 flex flex-col rounded-2xl border border-white/10 bg-[#131C31] overflow-hidden min-h-[280px] sm:min-h-[380px]">
+              <div ref={garageMountRef} className="w-full flex-1 min-h-[250px]" />
+              <div className="flex items-center justify-between border-t border-white/10 bg-[#0B1120] px-4 py-2 text-[11px] text-slate-400">
+                <span>Live 3D Car Preview</span>
                 <span className="tabular-nums">
-                  {snapshot.racers.filter((r) => !r.isBot).length} Human +{' '}
-                  {snapshot.racers.filter((r) => r.isBot).length} AI Rivals
+                  {snapshot.racers.filter((r) => !r.isBot).length} Human ·{' '}
+                  {snapshot.racers.filter((r) => r.isBot).length} AI
                 </span>
               </div>
             </div>
 
-            {/* Part Selectors */}
-            <div className="lg:col-span-5 rounded-2xl border border-white/10 bg-[#131C31] p-5 space-y-4">
-              {/* Paint & Accent Colors */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                  <Paintbrush className="h-3.5 w-3.5 text-amber-400" />
-                  Body Paint Color
+            {/* Right Slidable Category Board */}
+            <div
+              className="md:col-span-5 flex flex-col justify-between rounded-2xl border border-white/15 bg-[#131C31] p-4 sm:p-5 select-none"
+              onTouchStart={(e) => {
+                swipeStartXRef.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                if (swipeStartXRef.current === null) return;
+                const endX = e.changedTouches[0]?.clientX ?? swipeStartXRef.current;
+                const delta = endX - swipeStartXRef.current;
+                swipeStartXRef.current = null;
+                if (Math.abs(delta) > 42) {
+                  stepGarageCategory(delta < 0 ? 1 : -1);
+                }
+              }}
+            >
+              {/* Category Slider Header */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0B1120] px-2 py-2">
+                  <button
+                    type="button"
+                    aria-label="Previous Category"
+                    onClick={() => stepGarageCategory(-1)}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/5 text-slate-200 hover:bg-amber-500 hover:text-slate-950 transition-colors"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                  <div className="text-center">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-amber-400">
+                      {garageCatIdx + 1} / {GARAGE_CATEGORIES.length}
+                    </p>
+                    <h2 className="font-display text-base font-bold text-white">
+                      {activeCat.label}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Next Category"
+                    onClick={() => stepGarageCategory(1)}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/5 text-slate-200 hover:bg-amber-500 hover:text-slate-950 transition-colors"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {PAINT_SWATCHES.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => setCustom((c) => ({ ...c, paintColor: hex }))}
-                      aria-label={`Paint ${hex}`}
-                      className={`h-8 w-8 rounded-lg border-2 transition-transform ${
-                        custom.paintColor === hex
-                          ? 'scale-110 border-white'
-                          : 'border-white/20 hover:scale-105'
-                      }`}
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
-                </div>
-              </div>
 
-              <div className="space-y-2">
-                <span className="text-xs font-semibold text-slate-300">Accent Trim &amp; Stripe Color</span>
-                <div className="flex flex-wrap gap-2">
-                  {ACCENT_SWATCHES.map((hex) => (
+                {/* Quick Scrollable Category Strip */}
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {GARAGE_CATEGORIES.map((cat, idx) => (
                     <button
-                      key={hex}
+                      key={cat.id}
                       type="button"
-                      onClick={() => setCustom((c) => ({ ...c, accentColor: hex }))}
-                      aria-label={`Accent ${hex}`}
-                      className={`h-7 w-7 rounded-lg border-2 transition-transform ${
-                        custom.accentColor === hex
-                          ? 'scale-110 border-amber-400'
-                          : 'border-white/20 hover:scale-105'
-                      }`}
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Rear Wing */}
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                  <Wrench className="h-3.5 w-3.5 text-sky-400" />
-                  Rear Wing
-                </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {(['none', 'street-lip', 'gt-carbon', 'twin-aero'] as WingType[]).map((w) => (
-                    <button
-                      key={w}
-                      type="button"
-                      onClick={() => setCustom((c) => ({ ...c, wing: w }))}
-                      className={`rounded-lg px-2 py-2 text-[11px] font-semibold capitalize ${
-                        custom.wing === w
+                      onClick={() => setGarageCatIdx(idx)}
+                      className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        idx === garageCatIdx
                           ? 'bg-amber-500 text-slate-950'
-                          : 'bg-[#0B1120] text-slate-300 hover:bg-white/10'
+                          : 'bg-[#0B1120] text-slate-400 hover:text-white'
                       }`}
                     >
-                      {w.replace('-', ' ')}
+                      {cat.label.split(' ')[0]}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Body Kit & Rims */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-semibold text-slate-300">Body Kit</span>
-                  <div className="grid grid-cols-1 gap-1">
+              {/* Active Category Controls */}
+              <div className="my-4 flex-1 flex flex-col justify-center">
+                {activeCat.id === 'paint' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+                      <Paintbrush className="h-4 w-4 text-amber-400" />
+                      Select Body Finish
+                    </div>
+                    <div className="grid grid-cols-4 gap-2.5">
+                      {PAINT_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => setCustom((c) => ({ ...c, paintColor: hex }))}
+                          aria-label={`Paint ${hex}`}
+                          className={`h-12 w-full rounded-xl border-2 transition-transform ${
+                            custom.paintColor === hex
+                              ? 'scale-105 border-white shadow-lg'
+                              : 'border-white/20 hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {activeCat.id === 'accent' && (
+                  <div className="space-y-3">
+                    <p className="text-xs font-semibold text-slate-300">
+                      Select Accent Trim &amp; Stripe Finish
+                    </p>
+                    <div className="grid grid-cols-4 gap-2.5">
+                      {ACCENT_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => setCustom((c) => ({ ...c, accentColor: hex }))}
+                          aria-label={`Accent ${hex}`}
+                          className={`h-12 w-full rounded-xl border-2 transition-transform ${
+                            custom.accentColor === hex
+                              ? 'scale-105 border-amber-400 shadow-lg'
+                              : 'border-white/20 hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {activeCat.id === 'wing' && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(['none', 'street-lip', 'gt-carbon', 'twin-aero'] as WingType[]).map((w) => (
+                      <button
+                        key={w}
+                        type="button"
+                        onClick={() => setCustom((c) => ({ ...c, wing: w }))}
+                        className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-4 text-xs font-bold capitalize transition-colors ${
+                          custom.wing === w
+                            ? 'border-amber-300 bg-amber-500 text-slate-950'
+                            : 'border-white/10 bg-[#0B1120] text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        <Wrench className="h-3.5 w-3.5" />
+                        {w.replace('-', ' ')}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {activeCat.id === 'bodyKit' && (
+                  <div className="grid grid-cols-1 gap-2.5">
                     {(['stock', 'aero-gt', 'widebody'] as BodyKitType[]).map((bk) => (
                       <button
                         key={bk}
                         type="button"
                         onClick={() => setCustom((c) => ({ ...c, bodyKit: bk }))}
-                        className={`rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold capitalize ${
+                        className={`rounded-xl border px-4 py-3.5 text-left text-xs font-bold capitalize transition-colors ${
                           custom.bodyKit === bk
-                            ? 'bg-amber-500 text-slate-950'
-                            : 'bg-[#0B1120] text-slate-300 hover:bg-white/10'
+                            ? 'border-amber-300 bg-amber-500 text-slate-950'
+                            : 'border-white/10 bg-[#0B1120] text-slate-200 hover:bg-white/10'
                         }`}
                       >
                         {bk.replace('-', ' ')}
                       </button>
                     ))}
                   </div>
-                </div>
+                )}
 
-                <div className="space-y-1.5">
-                  <span className="text-xs font-semibold text-slate-300">Wheels &amp; Rims</span>
-                  <div className="grid grid-cols-1 gap-1">
+                {activeCat.id === 'rims' && (
+                  <div className="grid grid-cols-2 gap-2.5">
                     {(['sport-5', 'mesh-gold', 'aero-disc', 'deep-dish'] as RimType[]).map((rm) => (
                       <button
                         key={rm}
                         type="button"
                         onClick={() => setCustom((c) => ({ ...c, rims: rm }))}
-                        className={`rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold capitalize ${
+                        className={`rounded-xl border px-3 py-4 text-xs font-bold capitalize transition-colors ${
                           custom.rims === rm
-                            ? 'bg-amber-500 text-slate-950'
-                            : 'bg-[#0B1120] text-slate-300 hover:bg-white/10'
+                            ? 'border-amber-300 bg-amber-500 text-slate-950'
+                            : 'border-white/10 bg-[#0B1120] text-slate-200 hover:bg-white/10'
                         }`}
                       >
                         {rm.replace('-', ' ')}
                       </button>
                     ))}
                   </div>
-                </div>
-              </div>
+                )}
 
-              {/* Hood Scoop, Exhaust, Livery, Underglow */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-semibold text-slate-300">Hood Scoop</span>
-                  <div className="flex flex-wrap gap-1">
+                {activeCat.id === 'hoodScoop' && (
+                  <div className="grid grid-cols-1 gap-2.5">
                     {(['none', 'vented', 'supercharger'] as HoodScoopType[]).map((hs) => (
                       <button
                         key={hs}
                         type="button"
                         onClick={() => setCustom((c) => ({ ...c, hoodScoop: hs }))}
-                        className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
+                        className={`rounded-xl border px-4 py-3.5 text-left text-xs font-bold capitalize transition-colors ${
                           custom.hoodScoop === hs
-                            ? 'bg-sky-400 text-slate-950'
-                            : 'bg-[#0B1120] text-slate-300'
+                            ? 'border-sky-300 bg-sky-400 text-slate-950'
+                            : 'border-white/10 bg-[#0B1120] text-slate-200 hover:bg-white/10'
                         }`}
                       >
                         {hs}
                       </button>
                     ))}
                   </div>
-                </div>
+                )}
 
-                <div className="space-y-1.5">
-                  <span className="text-xs font-semibold text-slate-300">Exhaust</span>
-                  <div className="flex flex-wrap gap-1">
+                {activeCat.id === 'exhaust' && (
+                  <div className="grid grid-cols-1 gap-2.5">
                     {(['single', 'dual-chrome', 'quad-titanium'] as ExhaustType[]).map((ex) => (
                       <button
                         key={ex}
                         type="button"
                         onClick={() => setCustom((c) => ({ ...c, exhaust: ex }))}
-                        className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
+                        className={`rounded-xl border px-4 py-3.5 text-left text-xs font-bold capitalize transition-colors ${
                           custom.exhaust === ex
-                            ? 'bg-sky-400 text-slate-950'
-                            : 'bg-[#0B1120] text-slate-300'
+                            ? 'border-sky-300 bg-sky-400 text-slate-950'
+                            : 'border-white/10 bg-[#0B1120] text-slate-200 hover:bg-white/10'
                         }`}
                       >
-                        {ex.split('-')[0]}
+                        {ex.replace('-', ' ')}
                       </button>
                     ))}
                   </div>
-                </div>
-              </div>
+                )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-semibold text-slate-300">Livery Stripes</span>
-                  <div className="flex flex-wrap gap-1">
+                {activeCat.id === 'livery' && (
+                  <div className="grid grid-cols-1 gap-2.5">
                     {(['clean', 'racing-twin', 'side-flash'] as LiveryType[]).map((lv) => (
                       <button
                         key={lv}
                         type="button"
                         onClick={() => setCustom((c) => ({ ...c, livery: lv }))}
-                        className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
+                        className={`rounded-xl border px-4 py-3.5 text-left text-xs font-bold capitalize transition-colors ${
                           custom.livery === lv
-                            ? 'bg-emerald-400 text-slate-950'
-                            : 'bg-[#0B1120] text-slate-300'
+                            ? 'border-emerald-300 bg-emerald-400 text-slate-950'
+                            : 'border-white/10 bg-[#0B1120] text-slate-200 hover:bg-white/10'
                         }`}
                       >
                         {lv.replace('-', ' ')}
                       </button>
                     ))}
                   </div>
-                </div>
+                )}
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-1 text-xs font-semibold text-slate-300">
-                    <Sparkles className="h-3 w-3 text-cyan-400" />
-                    Underglow
-                  </div>
-                  <div className="flex flex-wrap gap-1">
+                {activeCat.id === 'underglow' && (
+                  <div className="grid grid-cols-2 gap-2.5">
                     {(['none', 'amber', 'cyan', 'emerald', 'crimson'] as UnderglowType[]).map(
                       (ug) => (
                         <button
                           key={ug}
                           type="button"
                           onClick={() => setCustom((c) => ({ ...c, underglow: ug }))}
-                          className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
+                          className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-3.5 text-xs font-bold capitalize transition-colors ${
                             custom.underglow === ug
-                              ? 'bg-cyan-400 text-slate-950'
-                              : 'bg-[#0B1120] text-slate-300'
+                              ? 'border-cyan-300 bg-cyan-400 text-slate-950'
+                              : 'border-white/10 bg-[#0B1120] text-slate-200 hover:bg-white/10'
                           }`}
                         >
+                          <Sparkles className="h-3.5 w-3.5" />
                           {ug}
                         </button>
                       )
                     )}
                   </div>
-                </div>
+                )}
               </div>
+
+              <p className="text-center text-[10px] text-slate-500">
+                Swipe left/right or tap arrows to switch categories
+              </p>
             </div>
           </div>
         </div>
@@ -1143,17 +1221,17 @@ export default function TurboCircuit3D({
 
         {/* Top Racing HUD */}
         <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-start justify-between gap-3">
-          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/90 px-3 py-2">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/90 px-2.5 py-1.5">
             <button
               type="button"
+              aria-label="Back to Lobby"
               onClick={() => {
                 if (isHost) controller.returnToLobby();
                 onExitToLobby();
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Lobby
+              <ArrowLeft className="h-4 w-4" />
             </button>
             <div className="px-2 text-xs font-bold text-white tabular-nums">
               POS {myRank}/{snapshot.racers.length} · LAP {meRacer?.lap ?? 1}/{snapshot.totalLaps}

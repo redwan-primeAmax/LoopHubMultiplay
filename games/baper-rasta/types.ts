@@ -29,8 +29,8 @@ export const BAPER_VEHICLES: Record<BaperVehicleType, BaperVehicleSpec> = {
     type: 'rickshaw',
     name: 'Pedal Rickshaw',
     bnName: 'প্যাডেল রিকশা',
-    maxSpeed: 22,
-    accel: 24,
+    maxSpeed: 24,
+    accel: 26,
     turnSpeed: 3.1,
     drainRate: 1.4,
     mass: 1.0,
@@ -41,10 +41,10 @@ export const BAPER_VEHICLES: Record<BaperVehicleType, BaperVehicleSpec> = {
     type: 'auto',
     name: 'Battery Auto',
     bnName: 'দেশি টেসলা অটো',
-    maxSpeed: 32,
-    accel: 26,
-    turnSpeed: 2.5,
-    drainRate: 2.7,
+    maxSpeed: 33,
+    accel: 28,
+    turnSpeed: 2.75,
+    drainRate: 2.4,
     mass: 1.4,
     width: 1.75,
     length: 3.0,
@@ -56,7 +56,7 @@ export const BAPER_VEHICLES: Record<BaperVehicleType, BaperVehicleSpec> = {
     maxSpeed: 37,
     accel: 28,
     turnSpeed: 2.75,
-    drainRate: 3.1,
+    drainRate: 2.8,
     mass: 1.5,
     width: 1.65,
     length: 2.85,
@@ -68,7 +68,7 @@ export const BAPER_VEHICLES: Record<BaperVehicleType, BaperVehicleSpec> = {
     maxSpeed: 35,
     accel: 22,
     turnSpeed: 2.1,
-    drainRate: 2.8,
+    drainRate: 2.6,
     mass: 2.2,
     width: 2.05,
     length: 4.1,
@@ -104,7 +104,7 @@ export const BAPER_VEHICLES: Record<BaperVehicleType, BaperVehicleSpec> = {
     maxSpeed: 48,
     accel: 34,
     turnSpeed: 2.85,
-    drainRate: 3.5,
+    drainRate: 3.3,
     mass: 2.0,
     width: 2.1,
     length: 4.3,
@@ -136,7 +136,7 @@ export const SOUND_BOMB_LINES: string[] = [
   'সাইড দে মামা, ব্রেক নাই!',
   'চার্জ শেষ, খুঁটি ধর!',
   'উল্টো পথে আসল মজা!',
-  'চা-পানি লাগবে নাকি মামা?',
+  'সান্ডে মানডে ক্লোজ! চা-পানি দে!',
   'দেশি টেসলা ফুল স্পিড!',
   'টং দোকান উড়ায় দিলাম!',
   'ভাড়া ২০ টাকা বেশি দে!',
@@ -171,19 +171,24 @@ export interface BaperPlayer {
   nearPoleId: string | null;
   nearBribeBayId: string | null;
   pocketCash: number; // ৳ Earned passenger fares & hustles
-  nationalLoss: number; // ৳ Taka chaos score
+  nationalLoss: number; // ৳ জাতীয় ক্ষতি
   comboMult: number; // 1..5
   comboTimer: number;
-  mobAnger: number; // 0..100
-  mobDistance: number; // meters behind player when mob is chasing (1..18)
+  mobAnger: number; // 0..100 প্রশাসনের ক্ষিপ্ততা (Admin Anger)
+  mobDistance: number; // visual trailing distance behind rickshaw
+  publicChaseMeters: number; // Remaining meters (starts at 100m when hitting a pedestrian, stops at 0)
+  publicHitCount: number;
+  carsBikesSmashed: number;
+  wrecked: boolean;
+  wreckReason: 'bus_truck' | 'admin_bust' | null;
   wrongSideActive: boolean;
   sergeantStop: boolean;
   sergeantCooldown: number;
   stunTimer: number;
   speechText: string;
   speechTimer: number;
-  activeOffer: PassengerOffer | null; // Waiting fare negotiation when picking up passenger
-  carryingPassenger: PassengerOffer | null; // Active passenger en route to drop-off
+  activeOffer: PassengerOffer | null;
+  carryingPassenger: PassengerOffer | null;
   passengersDelivered: number;
   tongSmashed: number;
   conesSmashed: number;
@@ -193,7 +198,7 @@ export interface BaperPlayer {
   hornPulse: number;
 }
 
-export type TrafficKind = 'bus' | 'truck' | 'rickshaw' | 'car';
+export type TrafficKind = 'bus' | 'truck' | 'rickshaw' | 'car' | 'bike';
 
 export interface TrafficVehicle {
   id: string;
@@ -205,6 +210,7 @@ export interface TrafficVehicle {
   color: string;
   width: number;
   length: number;
+  smashedTimer: number; // > 0 when knocked out after car/bike smash
 }
 
 export type PropKind =
@@ -214,7 +220,8 @@ export type PropKind =
   | 'signal'
   | 'sergeant'
   | 'passenger_bay'
-  | 'bribe_bay';
+  | 'bribe_bay'
+  | 'pedestrian';
 
 export interface RoadProp {
   id: string;
@@ -223,6 +230,7 @@ export interface RoadProp {
   z: number; // modular [0, LOOP_LEN)
   smashed: boolean;
   respawnTimer: number;
+  color?: string;
 }
 
 export interface BaperClientPose {
@@ -237,6 +245,7 @@ export interface BaperInput {
   turn: number; // -1..1
   boost?: boolean;
   hookCharge?: boolean;
+  bribeNowSeq?: number;
   hornSeq?: number;
   soundBombSeq?: number;
   switchVehicleSeq?: number;
@@ -244,6 +253,10 @@ export interface BaperInput {
   weatherSeq?: number;
   haggleChoice?: { action: 'accept' | 'haggle' | 'decline'; seq: number };
   bribeChoice?: { choice: 'pay' | 'flee'; seq: number };
+  speedMul?: number;
+  turnMul?: number;
+  drainMul?: number;
+  chargeMul?: number;
   clientPose?: BaperClientPose;
 }
 
@@ -277,6 +290,7 @@ export interface BaperFastDelta {
   metroTrainZ: number;
   players: BaperPlayer[];
   trafficZ: number[];
+  trafficSmashed: number[];
   smashedPropIds: string[];
   feed: ChaosFeedItem[];
 }

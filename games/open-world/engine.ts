@@ -3,13 +3,17 @@ import {
   MAP_TELEPORTS,
   OUTFIT_CATALOG,
   resolveVehicleCheat,
+  STORE_ITEMS,
   VEHICLE_CHEATS,
   WEAPON_CATALOG,
 } from './cheats';
 import {
   CityBuilding,
   CityStar,
+  GlooWall,
   HitEvent,
+  LootChest,
+  LootChestReward,
   OpenWorldCommand,
   OpenWorldFastDelta,
   OpenWorldInput,
@@ -22,6 +26,7 @@ import {
   RgsPropKind,
   StuntRamp,
   TrainState,
+  VehicleCategory,
   VehicleSpec,
   WeaponId,
   WORLD_BORDER,
@@ -52,10 +57,15 @@ export interface CityLayout {
 export const RAIL_TRACK_HALF = 188;
 export const RAIL_CORNER_RADIUS = 28;
 export const DINO_PARK_CENTER = { x: -130, z: -112 };
+export const WEAPON_STORE_POS = { x: -30, z: 42 };
+export const OWN_HOUSE_BED_POS = { x: -5.8, z: -8.2 };
+
 const MAX_WORLD_VEHICLES = 22;
-const MAX_DYNAMIC_RAMPS = 8;
-const MAX_RGS_PROPS = 18;
+const MAX_DYNAMIC_RAMPS = 16;
+const MAX_RGS_PROPS = 28;
 const MAX_CREATURES = 20;
+const MAX_LOOT_CHESTS = 5;
+const CHEST_SPAWN_INTERVAL_MS = 20000;
 
 export function getRailwayLoopLength(): number {
   const straightLen = (RAIL_TRACK_HALF - RAIL_CORNER_RADIUS) * 2;
@@ -74,7 +84,7 @@ export function sampleTrainTransform(progress: number): TrainState {
   const p = ((progress % 1) + 1) % 1;
   const H = RAIL_TRACK_HALF;
   const R = RAIL_CORNER_RADIUS;
-  const S = H - R; // Half-length of each straight section
+  const S = H - R;
   const straightLen = S * 2;
   const arcLen = (Math.PI / 2) * R;
   const segLen = straightLen + arcLen;
@@ -87,52 +97,44 @@ export function sampleTrainTransform(progress: number): TrainState {
   let tz = 0;
 
   if (d < straightLen) {
-    // North straight: (-S, -H) -> (+S, -H)
     x = -S + d;
     z = -H;
     tx = 1;
     tz = 0;
   } else if ((d -= straightLen) < arcLen) {
-    // NE corner arc centered at (+S, -S)
     const a = -Math.PI / 2 + d / R;
     x = S + Math.cos(a) * R;
     z = -S + Math.sin(a) * R;
     tx = -Math.sin(a);
     tz = Math.cos(a);
   } else if ((d -= arcLen) < straightLen) {
-    // East straight: (+H, -S) -> (+H, +S)
     x = H;
     z = -S + d;
     tx = 0;
     tz = 1;
   } else if ((d -= straightLen) < arcLen) {
-    // SE corner arc centered at (+S, +S)
-    const a = 0 + d / R;
+    const a = d / R;
     x = S + Math.cos(a) * R;
     z = S + Math.sin(a) * R;
     tx = -Math.sin(a);
     tz = Math.cos(a);
   } else if ((d -= arcLen) < straightLen) {
-    // South straight: (+S, +H) -> (-S, +H)
     x = S - d;
     z = H;
     tx = -1;
     tz = 0;
   } else if ((d -= straightLen) < arcLen) {
-    // SW corner arc centered at (-S, +S)
     const a = Math.PI / 2 + d / R;
     x = -S + Math.cos(a) * R;
     z = S + Math.sin(a) * R;
     tx = -Math.sin(a);
     tz = Math.cos(a);
   } else if ((d -= arcLen) < straightLen) {
-    // West straight: (-H, +S) -> (-H, -S)
     x = -H;
     z = S - d;
     tx = 0;
     tz = -1;
   } else {
-    // NW corner arc centered at (-S, -S)
     d -= straightLen;
     const a = Math.PI + d / R;
     x = -S + Math.cos(a) * R;
@@ -152,20 +154,53 @@ export function generateCityLayout(seed: number): CityLayout {
 
   let bId = 1;
 
-  // 1. Iconic White Safehouse Mansion collider at (0, -4)
+  // 1. Hollow Enterable Own Safehouse Mansion Walls (group placed at (0, 0, -2))
+  // Ground-floor interior: x in [-9.5..+5.5], z in [-11.0..-0.05] with OPEN doorway at x in [0.25..3.9], z = +0.2!
+  const mansionWallColor = 0xf8fafc;
+  const mansionAccent = 0x1e293b;
+  const mansionPieces: Array<Omit<CityBuilding, 'id' | 'color' | 'roofAccent'>> = [
+    // Back bedroom wall
+    { x: -2.0, z: -11.2, w: 16.0, d: 0.65, h: 4.7, isMansion: true, skipRender: true },
+    // Left bedroom wall
+    { x: -9.75, z: -5.5, w: 0.65, d: 11.8, h: 4.7, isMansion: true, skipRender: true },
+    // Right bedroom wall
+    { x: 5.75, z: -5.5, w: 0.65, d: 11.8, h: 4.7, isMansion: true, skipRender: true },
+    // Front-Left wall (leaves open doorway on right!)
+    { x: -4.85, z: 0.2, w: 10.2, d: 0.65, h: 4.7, isMansion: true, skipRender: true },
+    // Front-Right wall
+    { x: 4.9, z: 0.2, w: 2.0, d: 0.65, h: 4.7, isMansion: true, skipRender: true },
+    // King Bed inside bedroom (-5.8, -8.15 world)
+    { x: -5.8, z: -8.15, w: 2.6, d: 3.4, h: 0.95, isMansion: true, skipRender: true },
+    // Upper 2nd floor block (starts above y = 4.6 so ground-floor interior is completely walkable!)
+    { x: -1.5, z: -5.2, w: 14.2, d: 11.2, h: 9.2, minY: 4.6, isMansion: true, skipRender: true },
+    // Compound Courtyard Walls (back, left, right)
+    { x: 0, z: -14.0, w: 28.2, d: 0.55, h: 1.9, isMansion: true, skipRender: true },
+    { x: -14.0, z: -2.0, w: 0.55, d: 24.0, h: 1.9, isMansion: true, skipRender: true },
+    { x: 14.0, z: -2.0, w: 0.55, d: 24.0, h: 1.9, isMansion: true, skipRender: true },
+  ];
+  for (const mp of mansionPieces) {
+    buildings.push({
+      id: bId++,
+      color: mansionWallColor,
+      roofAccent: mansionAccent,
+      ...mp,
+    });
+  }
+
+  // 2. Arsenal Weapons & Gear Store on Central Park West Edge (-30, 42)
   buildings.push({
     id: bId++,
-    x: -1.5,
-    z: -4.5,
-    w: 17.5,
-    d: 13.0,
-    h: 9.2,
-    color: 0xf8fafc,
-    roofAccent: 0x1e293b,
-    isMansion: true,
+    x: WEAPON_STORE_POS.x,
+    z: WEAPON_STORE_POS.z,
+    w: 16,
+    d: 14,
+    h: 7.8,
+    color: 0x0f172a,
+    roofAccent: 0xf59e0b,
+    isStore: true,
   });
 
-  // 2. Airport Control Tower & Hangar on the East Runway Zone
+  // 3. Airport Control Tower & Hangar on the East Runway Zone
   buildings.push({
     id: bId++,
     x: 164,
@@ -189,7 +224,7 @@ export function generateCityLayout(seed: number): CityLayout {
     isHangar: true,
   });
 
-  // 3. City Downtown Blocks — each generic city block gets a REAL Quaternius .glb building variant!
+  // 4. City Downtown Blocks
   const blockCentersX = [-84, -42, 42, 84];
   const blockCentersZ = [-126, -84, -42, 42, 84, 126];
   const wallPalette = [0xe2e8f0, 0xfde68a, 0xcbd5e1, 0xfed7aa, 0x94a3b8, 0xd6d3d1];
@@ -197,12 +232,13 @@ export function generateCityLayout(seed: number): CityLayout {
 
   for (const bx of blockCentersX) {
     for (const bz of blockCentersZ) {
-      // Keep parks open with real .glb trees
       if ((bx === -42 && bz === 42) || (bx === 42 && bz === -42)) {
-        for (let t = 0; t < 6; t++) {
+        for (let t = 0; t < 5; t++) {
+          const tx = bx + (bx === -42 ? 8 : 0) + (rng() - 0.5) * 14;
+          const tz = bz + (rng() - 0.5) * 16;
           treeSpots.push({
-            x: bx + (rng() - 0.5) * 18,
-            z: bz + (rng() - 0.5) * 18,
+            x: tx,
+            z: tz,
             scale: 0.95 + rng() * 0.45,
             variant: t % 2,
           });
@@ -279,7 +315,6 @@ export function generateCityLayout(seed: number): CityLayout {
     }
   }
 
-  // Streetlamps along main N-S and E-W avenues
   for (let i = -130; i <= 130; i += 36) {
     if (Math.abs(i) < 22) continue;
     lampSpots.push({ x: -10.5, z: i, rotY: Math.PI / 2 });
@@ -287,7 +322,6 @@ export function generateCityLayout(seed: number): CityLayout {
     lampSpots.push({ x: i, z: -69, rotY: 0 });
   }
 
-  // Jungle Trees around the Jurassic Dino Park (NW Zone!)
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
     const r = 34 + rng() * 8;
@@ -299,7 +333,6 @@ export function generateCityLayout(seed: number): CityLayout {
     });
   }
 
-  // Natural outer tree groves beyond the railway loop
   for (let i = 0; i < 52; i++) {
     const angle = (i / 52) * Math.PI * 2;
     const radius = WORLD_HALF_SIZE - 14 + rng() * 24;
@@ -311,7 +344,6 @@ export function generateCityLayout(seed: number): CityLayout {
     });
   }
 
-  // Iconic Mega Stunt Park & Avenue Ramps
   const ramps: StuntRamp[] = [
     { id: 1, x: 0, z: -38, w: 7.5, l: 13, h: 4.0, rotY: 0, color: 0xf59e0b },
     { id: 2, x: 63, z: -21, w: 7.0, l: 12, h: 3.8, rotY: Math.PI / 2, color: 0x06b6d4 },
@@ -323,6 +355,13 @@ export function generateCityLayout(seed: number): CityLayout {
   ];
 
   return { buildings, ramps, treeSpots, lampSpots };
+}
+
+function getBaseVehicleHp(cat: VehicleCategory): number {
+  if (cat === 'tank') return 420;
+  if (cat === 'monster' || cat === 'truck' || cat === 'plane') return 260;
+  if (cat === 'suv' || cat === 'police' || cat === 'helicopter' || cat === 'supercar') return 180;
+  return 120;
 }
 
 function makeVehicleFromSpec(
@@ -341,6 +380,7 @@ function makeVehicleFromSpec(
     spec.category === 'monster'
       ? 4
       : 2;
+  const maxHp = getBaseVehicleHp(spec.category);
   return {
     id,
     modelId: spec.modelId,
@@ -364,6 +404,9 @@ function makeVehicleFromSpec(
     fx: spec.fx ?? 'none',
     color: spec.defaultColor,
     accentColor: spec.accentColor,
+    hp: maxHp,
+    maxHp,
+    turretYaw: rotY,
     driverId: null,
     maxSeats,
     passengerIds: [],
@@ -373,6 +416,53 @@ function makeVehicleFromSpec(
   };
 }
 
+function createLootChestEntity(id: number, x: number, z: number, rngVal: number): LootChest {
+  const roll = rngVal % 5;
+  let reward: LootChestReward = 'cash';
+  let amount = 300;
+  if (roll === 0) {
+    reward = 'ak47';
+    amount = 1;
+  } else if (roll === 1) {
+    reward = 'rpg';
+    amount = 1;
+  } else if (roll === 2) {
+    reward = 'grenades';
+    amount = 3;
+  } else if (roll === 3) {
+    reward = 'medkit';
+    amount = 45;
+  }
+  return { id, x, y: 0.4, z, reward, amount, ttl: 55 };
+}
+
+const CHEST_SPAWN_ZONES: Array<[number, number]> = [
+  [-21, 55],
+  [21, 63],
+  [0, 63],
+  [-42, -10],
+  [42, 0],
+  [0, -63],
+  [-63, -21],
+  [63, 21],
+  [-124, 34],
+  [120, 42],
+  [0, 105],
+  [-42, -96],
+];
+
+// Sidewalk routes keep NPCs orderly on curbs rather than wandering across live traffic lanes
+const SIDEWALK_SPOTS: Array<{ x: number; z: number; yaw: number }> = [
+  { x: -10.0, z: 32, yaw: 0 },
+  { x: 10.0, z: 44, yaw: Math.PI },
+  { x: -29.0, z: 12, yaw: Math.PI / 2 },
+  { x: 29.0, z: -12, yaw: -Math.PI / 2 },
+  { x: -10.0, z: -48, yaw: Math.PI },
+  { x: 10.0, z: -72, yaw: 0 },
+  { x: 52.0, z: 12, yaw: Math.PI / 2 },
+  { x: -52.0, z: -12, yaw: -Math.PI / 2 },
+];
+
 export function createInitialOpenWorld(
   players: PlayerInfo[],
   seed: number
@@ -381,8 +471,8 @@ export function createInitialOpenWorld(
   const outfitCycle: OutfitId[] = ['casual', 'suit', 'swat', 'punk', 'soldier'];
 
   const worldPlayers: OpenWorldPlayer[] = sorted.map((p, idx) => {
-    const spreadX = idx === 0 ? 0 : ((idx % 2 === 0 ? 1 : -1) * Math.ceil(idx / 2)) * 2.2;
-    const spreadZ = 15.5 + Math.floor(idx / 4) * 2.5;
+    const spreadX = idx === 0 ? 1.8 : ((idx % 2 === 0 ? 1 : -1) * Math.ceil(idx / 2)) * 2.2;
+    const spreadZ = 14.5 + Math.floor(idx / 4) * 2.5;
     return {
       id: p.id,
       slot: p.slot,
@@ -393,18 +483,24 @@ export function createInitialOpenWorld(
       y: 0,
       z: spreadZ,
       vy: 0,
-      rotY: Math.PI, // Facing out of the White Mansion driveway toward the open avenue
+      rotY: Math.PI,
       speed: 0,
       vehicleId: null,
       seatIndex: 0,
       hasJetpack: false,
       jetpackActive: false,
       health: 100,
+      armor: 0,
       infinityHealth: false,
       wastedTimer: 0,
       wantedStars: 0,
       wantedEscapeTimer: 0,
-      weapon: 'fists',
+      weapon: 'pistol',
+      unlockedWeapons: ['fists', 'pistol', 'grenade'],
+      grenades: 5,
+      cash: 500,
+      glooCooldown: 0,
+      punchTimer: 0,
       outfitId: p.avatar ? 'casual' : outfitCycle[idx % outfitCycle.length],
       fireCooldown: 0,
       stars: 0,
@@ -413,7 +509,6 @@ export function createInitialOpenWorld(
     };
   });
 
-  // Starter fleet parked outside Safehouse Mansion + Airport (incl. Military Apache & Jet!) + Police Station + Stunt Park!
   const monsterTharSpec = resolveVehicleCheat('09191')!;
   const vehicles: OpenWorldVehicle[] = [
     makeVehicleFromSpec('veh_ninja', VEHICLE_CHEATS['3000'], -4.2, 13.5, Math.PI),
@@ -422,6 +517,7 @@ export function createInitialOpenWorld(
     makeVehicleFromSpec('veh_duke', VEHICLE_CHEATS['8888'], 8.5, 19.5, -Math.PI * 0.85),
     makeVehicleFromSpec('veh_scorpio', VEHICLE_CHEATS['333'], 21, -24, 0),
     makeVehicleFromSpec('veh_lambo', VEHICLE_CHEATS['3333'], -21, -62, 0),
+    makeVehicleFromSpec('veh_tank', VEHICLE_CHEATS['4040'], 21, 56, 0),
     makeVehicleFromSpec('veh_police', VEHICLE_CHEATS['100'], 24, -84, -Math.PI / 2),
     makeVehicleFromSpec('veh_bugatti', VEHICLE_CHEATS['4444'], 140, 62, 0),
     makeVehicleFromSpec('veh_heli', VEHICLE_CHEATS['8000'], 142, 32, -Math.PI / 2),
@@ -431,7 +527,6 @@ export function createInitialOpenWorld(
     makeVehicleFromSpec('veh_monster', monsterTharSpec, -124, 34, 0),
   ];
 
-  // Living World: Jurassic Dino Park T-Rex & Velociraptors + Walking City Citizens!
   const creatures: WorldCreature[] = [
     {
       id: 'dino_trex_1',
@@ -442,6 +537,7 @@ export function createInitialOpenWorld(
       rotY: 0.6,
       speed: 3.4,
       hp: 300,
+      maxHp: 300,
       homeX: DINO_PARK_CENTER.x,
       homeZ: DINO_PARK_CENTER.z,
       wanderAngle: 0.4,
@@ -457,6 +553,7 @@ export function createInitialOpenWorld(
       rotY: -1.1,
       speed: 5.5,
       hp: 140,
+      maxHp: 140,
       homeX: DINO_PARK_CENTER.x + 6,
       homeZ: DINO_PARK_CENTER.z,
       wanderAngle: 2.1,
@@ -472,34 +569,28 @@ export function createInitialOpenWorld(
       rotY: 2.3,
       speed: 5.2,
       hp: 140,
+      maxHp: 140,
       homeX: DINO_PARK_CENTER.x - 6,
       homeZ: DINO_PARK_CENTER.z + 6,
       wanderAngle: 4.0,
       state: 'walk',
       variant: 2,
     },
-    // Walking City NPCs along sidewalks
-    ...[
-      [-12, 30],
-      [12, 46],
-      [-28, 22],
-      [28, -16],
-      [-12, -52],
-      [12, -74],
-      [54, 24],
-      [-54, -24],
-    ].map(([nx, nz], i) => ({
+    ...SIDEWALK_SPOTS.map((sp, i) => ({
       id: `npc_${i + 1}`,
       kind: 'npc' as const,
-      x: nx,
+      x: sp.x,
       y: 0,
-      z: nz,
-      rotY: (i * 1.1) % (Math.PI * 2),
-      speed: 2.6,
-      hp: 60,
-      homeX: nx,
-      homeZ: nz,
-      wanderAngle: i * 0.9,
+      z: sp.z,
+      rotY: sp.yaw,
+      speed: 2.35,
+      hp: 75,
+      maxHp: 75,
+      homeX: sp.x,
+      homeZ: sp.z,
+      wanderAngle: 0,
+      patrolLeg: i % 2,
+      pauseTimer: 0,
       state: 'walk' as const,
       variant: i % 4,
     })),
@@ -543,6 +634,9 @@ export function createInitialOpenWorld(
     stars,
     dynamicRamps: [],
     rgsProps: [],
+    glooWalls: [],
+    lootChests: [createLootChestEntity(1, -21, 52, seed)],
+    nextChestAtMs: CHEST_SPAWN_INTERVAL_MS,
     creatures,
     policeUnits: [],
     projectiles: [],
@@ -572,7 +666,8 @@ function resolveBuildingCollision(
   y: number,
   z: number,
   radius: number,
-  buildings: CityBuilding[]
+  buildings: CityBuilding[],
+  glooWalls: GlooWall[] = []
 ): { x: number; z: number; hit: boolean; hitBorder: boolean } {
   const limit = WORLD_BORDER - radius;
   let nx = x;
@@ -595,32 +690,74 @@ function resolveBuildingCollision(
   let hit = hitBorder;
 
   for (const b of buildings) {
-    if (y > b.h + 0.6) continue;
-    const halfW = b.w / 2 + radius;
-    const halfD = b.d / 2 + radius;
+    const minY = b.minY ?? 0;
+    if (y > b.h + 0.5 || y + 1.6 < minY) continue;
     const dx = nx - b.x;
     const dz = nz - b.z;
-    if (Math.abs(dx) < halfW && Math.abs(dz) < halfD) {
-      hit = true;
-      const penX = halfW - Math.abs(dx);
-      const penZ = halfD - Math.abs(dz);
-      if (penX < penZ) {
-        nx += dx >= 0 ? penX : -penX;
-      } else {
-        nz += dz >= 0 ? penZ : -penZ;
+    if (b.rotY) {
+      const cos = Math.cos(-b.rotY);
+      const sin = Math.sin(-b.rotY);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      const halfW = b.w / 2 + radius;
+      const halfD = b.d / 2 + radius;
+      if (Math.abs(lx) < halfW && Math.abs(lz) < halfD) {
+        hit = true;
+        const penX = halfW - Math.abs(lx);
+        const penZ = halfD - Math.abs(lz);
+        let plx = lx;
+        let plz = lz;
+        if (penX < penZ) plx += lx >= 0 ? penX : -penX;
+        else plz += lz >= 0 ? penZ : -penZ;
+        const wCos = Math.cos(b.rotY);
+        const wSin = Math.sin(b.rotY);
+        nx = b.x + (plx * wCos - plz * wSin);
+        nz = b.z + (plx * wSin + plz * wCos);
+      }
+    } else {
+      const halfW = b.w / 2 + radius;
+      const halfD = b.d / 2 + radius;
+      if (Math.abs(dx) < halfW && Math.abs(dz) < halfD) {
+        hit = true;
+        const penX = halfW - Math.abs(dx);
+        const penZ = halfD - Math.abs(dz);
+        if (penX < penZ) {
+          nx += dx >= 0 ? penX : -penX;
+        } else {
+          nz += dz >= 0 ? penZ : -penZ;
+        }
       }
     }
   }
+
+  for (const gw of glooWalls) {
+    if (gw.hp <= 0 || y > gw.y + 2.8) continue;
+    const dx = nx - gw.x;
+    const dz = nz - gw.z;
+    const cos = Math.cos(-gw.rotY);
+    const sin = Math.sin(-gw.rotY);
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    const halfW = 2.45 + radius;
+    const halfD = 0.45 + radius;
+    if (Math.abs(lx) < halfW && Math.abs(lz) < halfD) {
+      hit = true;
+      const penX = halfW - Math.abs(lx);
+      const penZ = halfD - Math.abs(lz);
+      let plx = lx;
+      let plz = lz;
+      if (penX < penZ) plx += lx >= 0 ? penX : -penX;
+      else plz += lz >= 0 ? penZ : -penZ;
+      const wCos = Math.cos(gw.rotY);
+      const wSin = Math.sin(gw.rotY);
+      nx = gw.x + (plx * wCos - plz * wSin);
+      nz = gw.z + (plx * wSin + plz * wCos);
+    }
+  }
+
   return { x: nx, z: nz, hit, hitBorder };
 }
 
-/**
- * Solid Wedge Stunt Ramp Physics:
- * - Low front lip is at local lz = +r.l/2 (height 0).
- * - High launch top is at local lz = -r.l/2 (height r.h).
- * - Driving/walking into the solid BACK wall (lz = -r.l/2) or SIDE walls (|lx| = r.w/2)
- *   when below the ramp surface blocks like a solid wall instead of teleporting up!
- */
 function resolveRampInteraction(
   x: number,
   y: number,
@@ -649,15 +786,14 @@ function resolveRampInteraction(
 
     if (Math.abs(lx) <= extW && Math.abs(lz) <= extL) {
       const clampedLz = Math.max(-halfL, Math.min(halfL, lz));
-      const t = (halfL - clampedLz) / r.l; // 0 at front entry (+halfL), 1 at high back (-halfL)
+      const t = (halfL - clampedLz) / r.l;
       const surfaceH = Math.max(0, Math.min(1, t)) * r.h;
 
-      // If entity is clearly below the solid wedge body, push out through the back or side wall!
       if (surfaceH > 0.72 && y < surfaceH - 0.85) {
         hitWall = true;
         const penLeft = extW + lx;
         const penRight = extW - lx;
-        const penBack = extL + lz; // back high wall is at -halfL
+        const penBack = extL + lz;
         let pushLx = lx;
         let pushLz = lz;
 
@@ -706,6 +842,83 @@ function getRampHeight(x: number, z: number, ramps: StuntRamp[]): { height: numb
   return { height: maxY, slope };
 }
 
+function buildAllRamps(layout: CityLayout, dynamicRamps: StuntRamp[], rgsProps: RgsProp[]): StuntRamp[] {
+  const triRamps: StuntRamp[] = rgsProps
+    .filter((pr) => pr.kind === 'triangle_prop')
+    .map((pr) => ({
+      id: 7000 + pr.id,
+      x: pr.x,
+      z: pr.z,
+      w: 5.5,
+      l: 7.5,
+      h: 3.2,
+      rotY: pr.rotY,
+      color: 0x10b981,
+    }));
+  return [...layout.ramps, ...dynamicRamps, ...triRamps];
+}
+
+function buildCollisionBuildings(
+  layout: CityLayout,
+  destroyedSet: Set<number>,
+  rgsProps: RgsProp[]
+): CityBuilding[] {
+  return [
+    ...layout.buildings.filter((b) => !destroyedSet.has(b.id)),
+    ...rgsProps
+      .filter(
+        (pr) =>
+          pr.kind === 'house' ||
+          pr.kind === 'square_prop' ||
+          pr.kind === 'crate' ||
+          pr.kind === 'barrier'
+      )
+      .map((pr) => ({
+        id: 5000 + pr.id,
+        x: pr.x,
+        z: pr.z,
+        w:
+          pr.kind === 'house'
+            ? 10.5
+            : pr.kind === 'barrier'
+            ? 4.5
+            : pr.kind === 'square_prop'
+            ? 3.2
+            : 2.6,
+        d:
+          pr.kind === 'house'
+            ? 9.5
+            : pr.kind === 'barrier'
+            ? 0.9
+            : pr.kind === 'square_prop'
+            ? 3.2
+            : 2.6,
+        h:
+          pr.kind === 'house'
+            ? 9.0
+            : pr.kind === 'barrier'
+            ? 1.3
+            : pr.kind === 'square_prop'
+            ? 3.2
+            : 2.6,
+        rotY: pr.rotY,
+        color: 0xffffff,
+        roofAccent: 0xffffff,
+      })),
+  ];
+}
+
+function applyDamageToPlayer(pl: OpenWorldPlayer, dmg: number) {
+  if (pl.infinityHealth || dmg <= 0) return;
+  let rem = dmg;
+  if (pl.armor > 0) {
+    const absorbed = Math.min(pl.armor, Math.ceil(dmg * 0.65));
+    pl.armor = Math.max(0, pl.armor - absorbed);
+    rem = Math.max(0, dmg - absorbed);
+  }
+  pl.health = Math.max(0, pl.health - rem);
+}
+
 export function stepOpenWorld(
   world: OpenWorldSnapshot,
   layout: CityLayout,
@@ -732,6 +945,14 @@ export function stepOpenWorld(
   const stars = world.stars.map((s) => ({ ...s }));
   const dynamicRamps = world.dynamicRamps.map((r) => ({ ...r }));
   const rgsProps = world.rgsProps.map((p) => ({ ...p }));
+  const glooWalls = (world.glooWalls ?? [])
+    .map((gw) => ({ ...gw, ttl: gw.ttl - rawDt }))
+    .filter((gw) => gw.ttl > 0 && gw.hp > 0);
+  const lootChests = (world.lootChests ?? [])
+    .map((lc) => ({ ...lc, ttl: lc.ttl - rawDt }))
+    .filter((lc) => lc.ttl > 0);
+  let nextChestAtMs = world.nextChestAtMs ?? CHEST_SPAWN_INTERVAL_MS;
+
   const creatures = world.creatures.map((c) => ({ ...c }));
   const policeUnits = world.policeUnits.map((u) => ({ ...u }));
   const projectiles = world.projectiles.map((p) => ({ ...p }));
@@ -749,11 +970,30 @@ export function stepOpenWorld(
 
   let lastToast = world.lastToast;
   let toastSeq = lastToast?.id ?? 0;
-
   const setToast = (text: string, byName: string) => {
     toastSeq += 1;
     lastToast = { id: toastSeq, text, byName };
   };
+
+  // Spawn a random Loot Chest every 20 seconds
+  const nextElapsedMs = world.elapsedMs + rawDt * 1000;
+  if (nextElapsedMs >= nextChestAtMs) {
+    nextChestAtMs = nextElapsedMs + CHEST_SPAWN_INTERVAL_MS;
+    if (lootChests.length < MAX_LOOT_CHESTS) {
+      const idx = Math.floor((nextElapsedMs / 1000) % CHEST_SPAWN_ZONES.length);
+      const [cx, cz] = CHEST_SPAWN_ZONES[idx];
+      const jitterX = Math.sin(nextElapsedMs * 0.013) * 4;
+      const jitterZ = Math.cos(nextElapsedMs * 0.017) * 4;
+      lootChests.push(
+        createLootChestEntity(
+          Math.floor(nextElapsedMs) + lootChests.length + 1,
+          cx + jitterX,
+          cz + jitterZ,
+          Math.floor(nextElapsedMs / 100)
+        )
+      );
+    }
+  }
 
   const spawnCreature = (
     kind: WorldCreature['kind'],
@@ -773,6 +1013,7 @@ export function stepOpenWorld(
       const idx = creatures.findIndex((c) => c.ownerId);
       if (idx >= 0) creatures.splice(idx, 1);
     }
+    const maxHp = kind === 'trex' ? 320 : 140;
     creatures.push({
       id: `${kind}_${Math.floor(world.elapsedMs)}_${p.slot}`,
       kind,
@@ -781,7 +1022,8 @@ export function stepOpenWorld(
       z: sz,
       rotY: p.rotY,
       speed: kind === 'raptor' || kind === 'horse' ? 6.5 : 4.2,
-      hp: kind === 'trex' ? 320 : 140,
+      hp: maxHp,
+      maxHp,
       ownerId: kind === 'horse' || kind === 'dog' ? p.id : null,
       homeX: sx,
       homeZ: sz,
@@ -795,22 +1037,8 @@ export function stepOpenWorld(
     cheatTriggeredBy.push(p.id);
   };
 
-  const allRamps = [...layout.ramps, ...dynamicRamps];
-  const rgsBuildings: CityBuilding[] = [
-    ...layout.buildings.filter((b) => !destroyedSet.has(b.id)),
-    ...rgsProps
-      .filter((pr) => pr.kind === 'house' || pr.kind === 'crate' || pr.kind === 'barrier')
-      .map((pr) => ({
-        id: 5000 + pr.id,
-        x: pr.x,
-        z: pr.z,
-        w: pr.kind === 'house' ? 11 : pr.kind === 'barrier' ? 4.5 : 2.6,
-        d: pr.kind === 'house' ? 10 : pr.kind === 'barrier' ? 1.2 : 2.6,
-        h: pr.kind === 'house' ? 9 : pr.kind === 'barrier' ? 1.4 : 2.6,
-        color: 0xffffff,
-        roofAccent: 0xffffff,
-      })),
-  ];
+  let allRamps = buildAllRamps(layout, dynamicRamps, rgsProps);
+  let rgsBuildings = buildCollisionBuildings(layout, destroyedSet, rgsProps);
 
   const detachPlayerFromVehicle = (p: OpenWorldPlayer) => {
     if (!p.vehicleId) return;
@@ -841,8 +1069,13 @@ export function stepOpenWorld(
   };
 
   const players = world.players.map((orig) => {
-    const p = { ...orig };
+    const p: OpenWorldPlayer = {
+      ...orig,
+      unlockedWeapons: orig.unlockedWeapons ? [...orig.unlockedWeapons] : ['fists', 'pistol', 'grenade'],
+    };
     p.fireCooldown = Math.max(0, p.fireCooldown - dt);
+    p.glooCooldown = Math.max(0, (p.glooCooldown ?? 0) - rawDt);
+    p.punchTimer = Math.max(0, (p.punchTimer ?? 0) - rawDt);
 
     if (p.wastedTimer && p.wastedTimer > 0) {
       p.wastedTimer = Math.max(0, p.wastedTimer - dt);
@@ -870,7 +1103,6 @@ export function stepOpenWorld(
 
     let inp: OpenWorldInput = inputs.get(p.id) || { forward: 0, turn: 0 };
 
-    // Smart Bot roaming along clear avenues around Safehouse / City loop
     if (p.kind === 'bot') {
       const orbitAngle = world.elapsedMs * 0.00028 + p.slot * 1.4;
       const targetX = Math.cos(orbitAngle) * 24;
@@ -886,14 +1118,58 @@ export function stepOpenWorld(
       };
     }
 
-    // 1. Handle Phone Cheats, Style/Outfits, Weapons, RGS Sandbox Props & Teleports
+    // 1. Handle Phone Cheats, Style/Outfits, Weapons, Store Purchases, RGS Props & Teleports
     if (inp.command) {
       const cmd: OpenWorldCommand = inp.command;
       const lastSeq = lastCmdSeqByPlayer.get(p.id) ?? 0;
       if (cmd.seq > lastSeq) {
         lastCmdSeqByPlayer.set(p.id, cmd.seq);
 
-        if (cmd.kind === 'cheat') {
+        if (cmd.kind === 'hydrate_world') {
+          try {
+            const parsed = JSON.parse(cmd.value) as {
+              timeMode?: 'day' | 'sunset' | 'night';
+              ramps?: Array<{ x: number; z: number; yaw: number }>;
+              props?: Array<{ kind: string; x: number; z: number; yaw: number }>;
+            };
+            if (parsed.timeMode === 'night') modifiers.nightMode = true;
+            if (Array.isArray(parsed.ramps)) {
+              dynamicRamps.length = 0;
+              parsed.ramps.slice(0, MAX_DYNAMIC_RAMPS).forEach((rmp, idx) => {
+                dynamicRamps.push({
+                  id: 100 + idx,
+                  x: rmp.x,
+                  z: rmp.z,
+                  w: 8.5,
+                  l: 15,
+                  h: 5.2,
+                  rotY: rmp.yaw,
+                  color: 0xf97316,
+                });
+              });
+            }
+            if (Array.isArray(parsed.props)) {
+              rgsProps.length = 0;
+              parsed.props.slice(0, MAX_RGS_PROPS).forEach((pr, idx) => {
+                const mappedKind: RgsPropKind =
+                  pr.kind === 'boost_pad' ? 'boostpad' : (pr.kind as RgsPropKind);
+                if (mappedKind !== 'ramp') {
+                  rgsProps.push({
+                    id: 200 + idx,
+                    kind: mappedKind,
+                    x: pr.x,
+                    z: pr.z,
+                    rotY: pr.yaw,
+                  });
+                }
+              });
+            }
+            allRamps = buildAllRamps(layout, dynamicRamps, rgsProps);
+            rgsBuildings = buildCollisionBuildings(layout, destroyedSet, rgsProps);
+          } catch {
+            // Ignore malformed hydration
+          }
+        } else if (cmd.kind === 'cheat') {
           const code = cmd.value.trim();
           const vehSpec = resolveVehicleCheat(code);
           if (vehSpec) {
@@ -911,7 +1187,7 @@ export function stepOpenWorld(
               -WORLD_HALF_SIZE + 8,
               Math.min(WORLD_HALF_SIZE - 8, p.z - Math.cos(p.rotY) * spawnDist)
             );
-            const col = resolveBuildingCollision(sx, 0, sz, 2.6, rgsBuildings);
+            const col = resolveBuildingCollision(sx, 0, sz, 2.6, rgsBuildings, glooWalls);
             const newId = `cheat_${vehSpec.modelId}_${Math.floor(world.elapsedMs)}_${p.slot}`;
             const spawned = makeVehicleFromSpec(newId, vehSpec, col.x, col.z, p.rotY, true);
 
@@ -969,9 +1245,7 @@ export function stepOpenWorld(
             setToast(modifiers.slowMotion ? 'Slow Motion ON (1112)' : 'Normal Speed', p.name);
             cheatTriggeredBy.push(p.id);
           } else if (code === '1120') {
-            if (p.vehicleId) {
-              detachPlayerFromVehicle(p);
-            }
+            if (p.vehicleId) detachPlayerFromVehicle(p);
             p.y = 92;
             p.vy = -2;
             setToast('Skyfall Activated! (1120)', p.name);
@@ -1014,11 +1288,40 @@ export function stepOpenWorld(
         } else if (cmd.kind === 'weapon') {
           const validW = WEAPON_CATALOG.find((w) => w.id === cmd.value);
           if (validW) {
-            p.weapon = validW.id;
+            if (p.unlockedWeapons.includes(validW.id)) {
+              p.weapon = validW.id;
+            } else {
+              setToast(`Buy ${validW.label} at Store or find a Chest!`, p.name);
+            }
+          }
+        } else if (cmd.kind === 'buy_item') {
+          const item = STORE_ITEMS.find((si) => si.id === cmd.value);
+          if (item) {
+            if (p.cash < item.price) {
+              setToast(`Need ৳${item.price} Cash for ${item.label}`, p.name);
+            } else {
+              p.cash -= item.price;
+              if (item.id === 'ak47') {
+                if (!p.unlockedWeapons.includes('ak47')) p.unlockedWeapons.push('ak47');
+                p.weapon = 'ak47';
+              } else if (item.id === 'rpg') {
+                if (!p.unlockedWeapons.includes('rpg')) p.unlockedWeapons.push('rpg');
+                p.weapon = 'rpg';
+              } else if (item.id === 'grenades') {
+                p.grenades += 4;
+                if (!p.unlockedWeapons.includes('grenade')) p.unlockedWeapons.push('grenade');
+              } else if (item.id === 'armor') {
+                p.armor = Math.min(100, p.armor + 50);
+              } else if (item.id === 'medkit') {
+                p.health = Math.min(100, p.health + 60);
+              }
+              setToast(`Bought ${item.label}!`, p.name);
+              cheatTriggeredBy.push(p.id);
+            }
           }
         } else if (cmd.kind === 'rgs_prop') {
           const propKind = cmd.value as RgsPropKind;
-          const dist = propKind === 'house' ? 14 : propKind === 'ramp' ? 12 : 7;
+          const dist = propKind === 'house' ? 14 : propKind === 'ramp' ? 12 : 7.5;
           const rx = Math.max(
             -WORLD_HALF_SIZE + 14,
             Math.min(WORLD_HALF_SIZE - 14, p.x - Math.sin(p.rotY) * dist)
@@ -1029,9 +1332,8 @@ export function stepOpenWorld(
           );
           if (propKind === 'ramp') {
             if (dynamicRamps.length >= MAX_DYNAMIC_RAMPS) dynamicRamps.shift();
-            const nextRampId = 100 + Math.floor(world.elapsedMs) + dynamicRamps.length;
-            const ramp: StuntRamp = {
-              id: nextRampId,
+            dynamicRamps.push({
+              id: 100 + Math.floor(world.elapsedMs) + dynamicRamps.length,
               x: rx,
               z: rz,
               w: 8.5,
@@ -1039,9 +1341,7 @@ export function stepOpenWorld(
               h: 5.2,
               rotY: p.rotY,
               color: 0xf97316,
-            };
-            dynamicRamps.push(ramp);
-            allRamps.push(ramp);
+            });
           } else {
             if (rgsProps.length >= MAX_RGS_PROPS) rgsProps.shift();
             rgsProps.push({
@@ -1052,17 +1352,21 @@ export function stepOpenWorld(
               rotY: p.rotY,
             });
           }
-          setToast(`RGS Placed: ${propKind.toUpperCase()}`, p.name);
+          allRamps = buildAllRamps(layout, dynamicRamps, rgsProps);
+          rgsBuildings = buildCollisionBuildings(layout, destroyedSet, rgsProps);
+          setToast(`RGS Placed: ${propKind.replace('_', ' ').toUpperCase()}`, p.name);
           cheatTriggeredBy.push(p.id);
         } else if (cmd.kind === 'rgs_clear') {
           dynamicRamps.length = 0;
           rgsProps.length = 0;
+          allRamps = buildAllRamps(layout, dynamicRamps, rgsProps);
+          rgsBuildings = buildCollisionBuildings(layout, destroyedSet, rgsProps);
           setToast('RGS Sandbox Cleared!', p.name);
           cheatTriggeredBy.push(p.id);
         } else if (cmd.kind === 'teleport') {
           const spot = MAP_TELEPORTS.find((t) => t.id === cmd.value);
           if (spot) {
-            const offset = (p.slot - 1) * 3.0;
+            const offset = (p.slot - 1) * 2.5;
             if (p.vehicleId) {
               const v = vehicles.find((car) => car.id === p.vehicleId);
               if (v) {
@@ -1073,6 +1377,7 @@ export function stepOpenWorld(
                 v.speed = 0;
                 v.brakeHoldSec = 0;
                 v.rotY = spot.rotY;
+                v.turretYaw = spot.rotY;
               }
             }
             p.x = spot.x + offset;
@@ -1088,7 +1393,7 @@ export function stepOpenWorld(
       }
     }
 
-    // 2. Enter / Exit Vehicle toggle (Supports Driver Seat 0 + Passenger Seats 1..3!)
+    // 2. Enter / Exit Vehicle toggle
     if (inp.toggleVehicle) {
       if (p.vehicleId) {
         detachPlayerFromVehicle(p);
@@ -1122,9 +1427,6 @@ export function stepOpenWorld(
       }
     }
 
-    // 3. Weapon Fire, Multi-Seat Gunner Rules & Military Missile Drops!
-    // Rule: If solo (1 occupant) -> Driver/Pilot can fly/drive AND shoot/drop missiles.
-    // If 2+ occupants -> Seat 0 drives/flies ONLY; Seats 1+ shoot/drop missiles!
     const activeVeh = p.vehicleId ? vehicles.find((v) => v.id === p.vehicleId) || null : null;
     const isDriverOfVeh = Boolean(activeVeh && activeVeh.driverId === p.id);
     const vehOccupants = activeVeh
@@ -1136,6 +1438,24 @@ export function stepOpenWorld(
 
     if (!activeVeh && inp.aiming && typeof inp.cameraYaw === 'number') {
       p.rotY = lerpAngleShortest(p.rotY, inp.cameraYaw, 18 * dt);
+    }
+
+    // Deploy Gloo Wall (5s recharge, works on foot!)
+    if (inp.deployGloo && !activeVeh && p.glooCooldown <= 0) {
+      const gx = p.x - Math.sin(p.rotY) * 3.1;
+      const gz = p.z - Math.cos(p.rotY) * 3.1;
+      glooWalls.push({
+        id: Math.floor(world.elapsedMs * 10) + glooWalls.length + 1,
+        ownerId: p.id,
+        x: gx,
+        y: Math.max(0, p.y),
+        z: gz,
+        rotY: p.rotY,
+        hp: 220,
+        maxHp: 220,
+        ttl: 25,
+      });
+      p.glooCooldown = 5.0;
     }
 
     const computeAimAssistedVector = (
@@ -1151,10 +1471,9 @@ export function stepOpenWorld(
       let bestPitch = basePitch;
       let bestDist = maxRange;
 
-      // 1) Aim-assist onto other players (PvP!)
       for (const other of world.players) {
         if (other.id === p.id || (other.wastedTimer && other.wastedTimer > 0)) continue;
-        if (p.vehicleId && other.vehicleId === p.vehicleId) continue; // never target own co-passenger
+        if (p.vehicleId && other.vehicleId === p.vehicleId) continue;
         const dx = other.x - originX;
         const dz = other.z - originZ;
         const dist = Math.hypot(dx, dz);
@@ -1170,7 +1489,21 @@ export function stepOpenWorld(
         }
       }
 
-      // 2) Aim-assist onto dinosaurs & NPCs
+      for (const cop of policeUnits) {
+        const dx = cop.x - originX;
+        const dz = cop.z - originZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 1.2 || dist > bestDist) continue;
+        const targetYaw = Math.atan2(-dx, -dz);
+        let diff = ((targetYaw - baseYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) < coneRad) {
+          bestDist = dist;
+          bestYaw = targetYaw;
+          bestPitch = Math.max(-0.4, Math.min(0.35, Math.atan2(1.0 - originY, dist)));
+        }
+      }
+
       for (const c of creatures) {
         const dx = c.x - originX;
         const dz = c.z - originZ;
@@ -1190,35 +1523,116 @@ export function stepOpenWorld(
       return { yaw: bestYaw, pitch: bestPitch };
     };
 
-    if (inp.fire && p.fireCooldown <= 0) {
+    const performFistMelee = () => {
+      p.fireCooldown = 0.35;
+      p.punchTimer = 0.28;
+      for (const c of creatures) {
+        if (Math.hypot(c.x - p.x, c.z - p.z) < 3.6) {
+          c.hp -= 38;
+          c.state = 'run';
+          if (c.kind === 'trex' || c.kind === 'raptor') {
+            c.aggroTargetId = p.id;
+            c.aggroTimer = 14;
+          }
+          p.stuntScore += 40;
+          pushHit(p.id, 'creature');
+          if (c.kind === 'npc') {
+            p.wantedStars = Math.min(5, Math.max(1, p.wantedStars + 1));
+            p.wantedEscapeTimer = 0;
+          }
+        }
+      }
+      for (const cop of policeUnits) {
+        if (Math.hypot(cop.x - p.x, cop.z - p.z) < 4.2) {
+          cop.hp -= 35;
+          pushHit(p.id, 'police');
+        }
+      }
+      for (const targetP of world.players) {
+        if (targetP.id === p.id || (targetP.wastedTimer && targetP.wastedTimer > 0)) continue;
+        if (Math.hypot(targetP.x - p.x, targetP.z - p.z) < 3.2 && Math.abs(targetP.y - p.y) < 2.2) {
+          projectiles.push({
+            id: Math.floor(world.elapsedMs * 10) + projectiles.length + 1,
+            ownerId: p.id,
+            kind: 'bullet',
+            damage: 24,
+            x: targetP.x,
+            y: targetP.y + 1.2,
+            z: targetP.z,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            ttl: 0.08,
+          });
+        }
+      }
+    };
+
+    const throwGrenade = () => {
+      if (p.grenades <= 0) {
+        setToast('Out of Grenades! Buy at Store or loot Chests', p.name);
+        p.fireCooldown = 0.45;
+        return;
+      }
+      p.grenades -= 1;
+      p.fireCooldown = 0.65;
+      const yaw = typeof inp.cameraYaw === 'number' ? inp.cameraYaw : p.rotY;
+      const originX = p.x - Math.sin(yaw) * 1.1;
+      const originY = p.y + 1.55;
+      const originZ = p.z - Math.cos(yaw) * 1.1;
+      const spd = 22;
+      projectiles.push({
+        id: Math.floor(world.elapsedMs * 10) + projectiles.length + 1,
+        ownerId: p.id,
+        kind: 'grenade',
+        damage: 90,
+        x: originX,
+        y: originY,
+        z: originZ,
+        vx: -Math.sin(yaw) * spd,
+        vy: 8.5,
+        vz: -Math.cos(yaw) * spd,
+        ttl: 1.5,
+      });
+    };
+
+    // Dedicated quick Punch or Grenade action
+    if (!activeVeh && inp.punch && p.fireCooldown <= 0) {
+      performFistMelee();
+    } else if (inp.throwGrenade && p.fireCooldown <= 0) {
+      throwGrenade();
+    } else if (inp.fire && p.fireCooldown <= 0) {
       if (activeVeh && canFireFromVehicle) {
         if (activeVeh.canDropMissiles) {
-          // Military Helicopter / Fighter Jet missile drop OR Army Tank cannon!
-          p.fireCooldown = activeVeh.category === 'tank' ? 0.9 : 0.72;
+          // Military Helicopter / Fighter Jet missile drop OR Army Tank 360-turret cannon!
+          p.fireCooldown = activeVeh.category === 'tank' ? 0.85 : 0.7;
           const aimYaw =
-            activeVeh.category === 'tank' || isDriverOfVeh
+            activeVeh.category === 'tank'
+              ? activeVeh.turretYaw ?? activeVeh.rotY
+              : isDriverOfVeh
               ? activeVeh.rotY
               : typeof inp.cameraYaw === 'number'
-                ? inp.cameraYaw
-                : activeVeh.rotY;
+              ? inp.cameraYaw
+              : activeVeh.rotY;
           const isAir = activeVeh.canFly;
-          const speed = isAir ? Math.max(48, Math.abs(activeVeh.speed) + 34) : 68;
-          const dropVy = isAir ? Math.min(-10, -activeVeh.y * 0.45 - 6) : 1.2;
+          const speed = isAir ? Math.max(48, Math.abs(activeVeh.speed) + 34) : 72;
+          const dropVy = isAir ? Math.min(-10, -activeVeh.y * 0.45 - 6) : 1.0;
           projectiles.push({
             id: Math.floor(world.elapsedMs * 10) + projectiles.length + 1,
             ownerId: p.id,
             kind: isAir ? 'missile' : 'rpg',
-            damage: 90,
-            x: activeVeh.x - Math.sin(aimYaw) * (isAir ? 2.2 : 3.4),
+            damage: 95,
+            x: activeVeh.x - Math.sin(aimYaw) * (isAir ? 2.2 : 4.2),
             y: isAir ? Math.max(1.2, activeVeh.y - 0.35) : activeVeh.y + 1.85,
-            z: activeVeh.z - Math.cos(aimYaw) * (isAir ? 2.2 : 3.4),
+            z: activeVeh.z - Math.cos(aimYaw) * (isAir ? 2.2 : 4.2),
             vx: -Math.sin(aimYaw) * speed,
             vy: dropVy,
             vz: -Math.cos(aimYaw) * speed,
             ttl: 3.2,
           });
+        } else if (p.weapon === 'grenade') {
+          throwGrenade();
         } else {
-          // Solo pilot/driver or co-passenger gunner shooting equipped weapon from vehicle!
           const vehWeapon: WeaponId = p.weapon === 'fists' ? 'pistol' : p.weapon;
           const wSpec = WEAPON_CATALOG.find((w) => w.id === vehWeapon) || WEAPON_CATALOG[1];
           p.fireCooldown = wSpec.cooldown;
@@ -1238,7 +1652,7 @@ export function stepOpenWorld(
             id: Math.floor(world.elapsedMs * 10) + projectiles.length + 1,
             ownerId: p.id,
             kind: isRpg ? 'rpg' : 'bullet',
-            damage: isRpg ? 75 : vehWeapon === 'ak47' ? 15 : 18,
+            damage: isRpg ? 80 : vehWeapon === 'ak47' ? 16 : 19,
             x: ox,
             y: oy,
             z: oz,
@@ -1254,59 +1668,29 @@ export function stepOpenWorld(
         if (typeof inp.cameraYaw === 'number') {
           p.rotY = inp.cameraYaw;
         }
-        const ox = p.x - Math.sin(p.rotY) * 1.0;
-        const oy = p.y + 1.38;
-        const oz = p.z - Math.cos(p.rotY) * 1.0;
-        const basePitch = Math.max(-0.45, Math.min(0.45, (0.22 - (inp.cameraPitch ?? 0.22)) * 0.9));
-        const assisted = computeAimAssistedVector(
-          ox,
-          oy,
-          oz,
-          p.rotY,
-          basePitch,
-          58,
-          inp.aiming ? 0.34 : 0.24
-        );
-        p.rotY = assisted.yaw;
 
         if (p.weapon === 'fists') {
-          // Melee punch hits nearby creatures AND players!
-          for (const c of creatures) {
-            if (Math.hypot(c.x - p.x, c.z - p.z) < 3.6) {
-              c.hp -= 38;
-              c.state = 'run';
-              if (c.kind === 'trex' || c.kind === 'raptor') {
-                c.aggroTargetId = p.id;
-                c.aggroTimer = 14;
-              }
-              p.stuntScore += 40;
-              pushHit(p.id, 'creature');
-              if (c.kind === 'npc') {
-                p.wantedStars = Math.min(5, Math.max(1, p.wantedStars + 1));
-                p.wantedEscapeTimer = 0;
-              }
-            }
-          }
-          for (const targetP of world.players) {
-            if (targetP.id === p.id || (targetP.wastedTimer && targetP.wastedTimer > 0)) continue;
-            if (Math.hypot(targetP.x - p.x, targetP.z - p.z) < 3.2 && Math.abs(targetP.y - p.y) < 2.2) {
-              // Deferred damage applied via short-lived melee hit or direct lookup below
-              projectiles.push({
-                id: Math.floor(world.elapsedMs * 10) + projectiles.length + 1,
-                ownerId: p.id,
-                kind: 'bullet',
-                damage: 22,
-                x: targetP.x,
-                y: targetP.y + 1.2,
-                z: targetP.z,
-                vx: 0,
-                vy: 0,
-                vz: 0,
-                ttl: 0.08,
-              });
-            }
-          }
+          performFistMelee();
+        } else if (p.weapon === 'grenade') {
+          throwGrenade();
         } else {
+          const ox = p.x - Math.sin(p.rotY) * 1.0;
+          const oy = p.y + 1.38;
+          const oz = p.z - Math.cos(p.rotY) * 1.0;
+          const basePitch = Math.max(
+            -0.45,
+            Math.min(0.45, (0.22 - (inp.cameraPitch ?? 0.22)) * 0.9)
+          );
+          const assisted = computeAimAssistedVector(
+            ox,
+            oy,
+            oz,
+            p.rotY,
+            basePitch,
+            58,
+            inp.aiming ? 0.34 : 0.24
+          );
+          p.rotY = assisted.yaw;
           const isRpg = p.weapon === 'rpg';
           const projSpeed = isRpg ? 56 : 108;
           const cosP = Math.cos(assisted.pitch);
@@ -1314,7 +1698,7 @@ export function stepOpenWorld(
             id: Math.floor(world.elapsedMs * 10) + projectiles.length + 1,
             ownerId: p.id,
             kind: isRpg ? 'rpg' : 'bullet',
-            damage: isRpg ? 75 : p.weapon === 'ak47' ? 15 : 18,
+            damage: isRpg ? 80 : p.weapon === 'ak47' ? 16 : 19,
             x: ox,
             y: oy,
             z: oz,
@@ -1327,9 +1711,7 @@ export function stepOpenWorld(
       }
     }
 
-    // 4. Vehicle Physics (Only the Driver steers/accelerates; passengers follow vehicle transform!)
-    // Distributed Client-Owned Local Movement: Guests simulate their own vehicle/character at 60fps
-    // with 0ms latency and send their pose; Host validates bounds & adopts it cleanly!
+    // 4. Vehicle / On-Foot Physics + Tank 360 Turret Control
     const cp = inp.clientPose;
     const canAdoptGuestPose =
       p.kind !== 'host' &&
@@ -1346,6 +1728,10 @@ export function stepOpenWorld(
 
     if (activeVeh && isDriverOfVeh) {
       const veh = activeVeh;
+      if (veh.category === 'tank' && typeof inp.turretTurn === 'number' && Math.abs(inp.turretTurn) > 0.04) {
+        veh.turretYaw = (veh.turretYaw ?? veh.rotY) - inp.turretTurn * 2.1 * dt;
+      }
+
       if (canAdoptGuestPose && cp && Math.hypot(cp.x - veh.x, cp.z - veh.z) < 42) {
         const limit = WORLD_BORDER - getVehicleRadius(veh);
         veh.x = Math.max(-limit, Math.min(limit, cp.x));
@@ -1358,6 +1744,9 @@ export function stepOpenWorld(
         if (typeof cp.roll === 'number' && Number.isFinite(cp.roll)) veh.roll = cp.roll;
         if (typeof cp.steerAngle === 'number' && Number.isFinite(cp.steerAngle)) {
           veh.steerAngle = cp.steerAngle;
+        }
+        if (typeof cp.turretYaw === 'number' && Number.isFinite(cp.turretYaw)) {
+          veh.turretYaw = cp.turretYaw;
         }
       } else if (veh.category === 'plane') {
         const targetThrottle = inp.forward > 0.05 ? 1 : inp.forward < -0.05 ? -0.4 : 0.22;
@@ -1376,7 +1765,7 @@ export function stepOpenWorld(
         veh.rotY -= inp.turn * veh.turnRate * dt;
         const nextX = veh.x - Math.sin(veh.rotY) * veh.speed * dt;
         const nextZ = veh.z - Math.cos(veh.rotY) * veh.speed * dt;
-        const col = resolveBuildingCollision(nextX, veh.y, nextZ, 3.0, rgsBuildings);
+        const col = resolveBuildingCollision(nextX, veh.y, nextZ, 3.0, rgsBuildings, glooWalls);
         veh.x = col.x;
         veh.z = col.z;
         if (col.hit) veh.speed *= 0.25;
@@ -1385,7 +1774,8 @@ export function stepOpenWorld(
         const targetRoll = -inp.turn * (veh.y > 1.5 ? 0.48 : 0.08);
         veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * 6);
         veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 6);
-        veh.steerAngle = (veh.steerAngle ?? 0) + (-inp.turn * 0.38 - (veh.steerAngle ?? 0)) * Math.min(1, dt * 8);
+        veh.steerAngle =
+          (veh.steerAngle ?? 0) + (-inp.turn * 0.38 - (veh.steerAngle ?? 0)) * Math.min(1, dt * 8);
       } else if (veh.canFly) {
         const targetClimb = inp.boost ? 20 : inp.descend ? -16 : 0;
         veh.vy += (targetClimb - veh.vy) * Math.min(1, dt * 5.0);
@@ -1402,7 +1792,7 @@ export function stepOpenWorld(
 
         const nextX = veh.x - Math.sin(veh.rotY) * veh.speed * dt;
         const nextZ = veh.z - Math.cos(veh.rotY) * veh.speed * dt;
-        const col = resolveBuildingCollision(nextX, veh.y, nextZ, 2.6, rgsBuildings);
+        const col = resolveBuildingCollision(nextX, veh.y, nextZ, 2.6, rgsBuildings, glooWalls);
         veh.x = col.x;
         veh.z = col.z;
         if (col.hit) veh.speed *= -0.25;
@@ -1413,7 +1803,6 @@ export function stepOpenWorld(
         veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 6);
         veh.steerAngle = 0;
       } else {
-        // MOTORCYCLES, SUVS, SUPERCARS, POLICE, TRUCK, TANK & MONSTER TRUCKS
         const topSpeed = inp.boost ? veh.boostSpeed : veh.maxSpeed;
         const brakeHold = veh.brakeHoldSec ?? 0;
 
@@ -1447,9 +1836,9 @@ export function stepOpenWorld(
           }
         }
 
-        // Smooth front-wheel steer ramp + speed-sensitive steering
         const targetSteer = -inp.turn * 0.44;
-        veh.steerAngle = (veh.steerAngle ?? 0) + (targetSteer - (veh.steerAngle ?? 0)) * Math.min(1, dt * 8.5);
+        veh.steerAngle =
+          (veh.steerAngle ?? 0) + (targetSteer - (veh.steerAngle ?? 0)) * Math.min(1, dt * 8.5);
 
         const absSpd = Math.abs(veh.speed);
         if (absSpd > 0.4) {
@@ -1457,9 +1846,17 @@ export function stepOpenWorld(
           const speedRatio = Math.min(1, absSpd / 14);
           const highSpeedDamp = 1 - Math.min(0.28, Math.max(0, absSpd - 22) / 90);
           const turnFactor = (0.52 + speedRatio * 0.48) * highSpeedDamp;
-          veh.rotY -= inp.turn * veh.turnRate * turnFactor * dt * dirSign;
+          const deltaRot = inp.turn * veh.turnRate * turnFactor * dt * dirSign;
+          veh.rotY -= deltaRot;
+          if (veh.category === 'tank' && Math.abs(inp.turretTurn ?? 0) < 0.05) {
+            veh.turretYaw = (veh.turretYaw ?? veh.rotY) - deltaRot;
+          }
         } else if (veh.category === 'tank' && Math.abs(inp.turn) > 0.1) {
-          veh.rotY -= inp.turn * 1.35 * dt;
+          const deltaRot = inp.turn * 1.35 * dt;
+          veh.rotY -= deltaRot;
+          if (Math.abs(inp.turretTurn ?? 0) < 0.05) {
+            veh.turretYaw = (veh.turretYaw ?? veh.rotY) - deltaRot;
+          }
         }
 
         const prevRamp = getRampHeight(veh.x, veh.z, allRamps);
@@ -1474,24 +1871,20 @@ export function stepOpenWorld(
             ? 2.25
             : 1.75;
 
-        const col = resolveBuildingCollision(nextX, veh.y, nextZ, colRadius, rgsBuildings);
+        const col = resolveBuildingCollision(nextX, veh.y, nextZ, colRadius, rgsBuildings, glooWalls);
         const rampRes = resolveRampInteraction(col.x, veh.y, col.z, colRadius, allRamps);
         veh.x = rampRes.x;
         veh.z = rampRes.z;
         if (col.hit || rampRes.hitWall) {
-          if (absSpd > 19 && !p.infinityHealth && !col.hitBorder) {
-            p.health = Math.max(0, p.health - Math.round((absSpd - 16) * 0.7));
+          if (absSpd > 19 && !col.hitBorder) {
+            applyDamageToPlayer(p, Math.round((absSpd - 16) * 0.65));
+            veh.hp = Math.max(0, veh.hp - Math.round((absSpd - 16) * 1.2));
           }
           veh.speed *= -0.18;
         }
 
         const ramp = { height: rampRes.height, slope: rampRes.slope };
-        if (
-          prevRamp.height > 1.8 &&
-          ramp.height < 0.5 &&
-          veh.speed > 8 &&
-          veh.y > 1.6
-        ) {
+        if (prevRamp.height > 1.8 && ramp.height < 0.5 && veh.speed > 8 && veh.y > 1.6) {
           veh.vy = Math.max(veh.vy, veh.speed * 0.48);
         }
 
@@ -1517,9 +1910,7 @@ export function stepOpenWorld(
           veh.speed > 6 &&
           Boolean(inp.wheelie || (inp.boost && inp.forward > 0.5 && inp.descend));
 
-        if (doingWheelie) {
-          p.stuntScore += Math.round(dt * 35);
-        }
+        if (doingWheelie) p.stuntScore += Math.round(dt * 35);
 
         const targetPitch = doingWheelie
           ? 0.46
@@ -1554,87 +1945,89 @@ export function stepOpenWorld(
         p.speed = Math.max(-14, Math.min(14, cp.speed));
         p.jetpackActive = Boolean(p.hasJetpack && inp.boost);
       } else {
-      // 5. UNITY / UNREAL-GRADE CAMERA-RELATIVE 3RD-PERSON ON-FOOT CONTROLLER (Calm & Smooth!)
-      const maxWalkSpeed = inp.boost ? 9.6 : 5.6;
-      let moveX = 0;
-      let moveZ = 0;
+        const maxWalkSpeed = inp.boost ? 9.6 : 5.6;
+        let moveX = 0;
+        let moveZ = 0;
 
-      if (typeof inp.cameraYaw === 'number') {
-        const fwdX = -Math.sin(inp.cameraYaw);
-        const fwdZ = -Math.cos(inp.cameraYaw);
-        const rightX = Math.cos(inp.cameraYaw);
-        const rightZ = -Math.sin(inp.cameraYaw);
-        moveX = fwdX * inp.forward + rightX * inp.turn;
-        moveZ = fwdZ * inp.forward + rightZ * inp.turn;
-        const mag = Math.hypot(moveX, moveZ);
-        if (mag > 0.06) {
-          const clampedMag = Math.min(1, mag);
-          moveX /= mag;
-          moveZ /= mag;
-          if (!inp.aiming) {
-            const desiredYaw = Math.atan2(-moveX, -moveZ);
-            p.rotY = lerpAngleShortest(p.rotY, desiredYaw, 13.0 * dt);
+        if (typeof inp.cameraYaw === 'number') {
+          const fwdX = -Math.sin(inp.cameraYaw);
+          const fwdZ = -Math.cos(inp.cameraYaw);
+          const rightX = Math.cos(inp.cameraYaw);
+          const rightZ = -Math.sin(inp.cameraYaw);
+          moveX = fwdX * inp.forward + rightX * inp.turn;
+          moveZ = fwdZ * inp.forward + rightZ * inp.turn;
+          const mag = Math.hypot(moveX, moveZ);
+          if (mag > 0.06) {
+            const clampedMag = Math.min(1, mag);
+            moveX /= mag;
+            moveZ /= mag;
+            if (!inp.aiming) {
+              const desiredYaw = Math.atan2(-moveX, -moveZ);
+              p.rotY = lerpAngleShortest(p.rotY, desiredYaw, 13.0 * dt);
+            }
+            const targetSpd = clampedMag * maxWalkSpeed;
+            p.speed += (targetSpd - p.speed) * Math.min(1, dt * 12);
+          } else {
+            p.speed *= Math.max(0, 1 - dt * 14);
+            if (Math.abs(p.speed) < 0.15) p.speed = 0;
           }
-          const targetSpd = clampedMag * maxWalkSpeed;
-          p.speed += (targetSpd - p.speed) * Math.min(1, dt * 12);
         } else {
-          p.speed *= Math.max(0, 1 - dt * 14);
-          if (Math.abs(p.speed) < 0.15) p.speed = 0;
+          p.rotY -= inp.turn * 2.8 * dt;
+          p.speed = inp.forward * maxWalkSpeed;
+          moveX = -Math.sin(p.rotY);
+          moveZ = -Math.cos(p.rotY);
         }
-      } else {
-        p.rotY -= inp.turn * 2.8 * dt;
-        p.speed = inp.forward * maxWalkSpeed;
-        moveX = -Math.sin(p.rotY);
-        moveZ = -Math.cos(p.rotY);
-      }
 
-      const nextX = p.x + moveX * p.speed * dt;
-      const nextZ = p.z + moveZ * p.speed * dt;
-      const col = resolveBuildingCollision(nextX, p.y, nextZ, 0.62, rgsBuildings);
-      const floor = resolveRampInteraction(col.x, p.y, col.z, 0.62, allRamps);
-      p.x = floor.x;
-      p.z = floor.z;
+        const nextX = p.x + moveX * p.speed * dt;
+        const nextZ = p.z + moveZ * p.speed * dt;
+        const col = resolveBuildingCollision(nextX, p.y, nextZ, 0.52, rgsBuildings, glooWalls);
+        const floor = resolveRampInteraction(col.x, p.y, col.z, 0.52, allRamps);
+        p.x = floor.x;
+        p.z = floor.z;
 
-      if (p.hasJetpack && inp.boost) {
-        p.jetpackActive = true;
-        p.vy = Math.min(18, p.vy + 42 * dt);
-      } else {
-        p.jetpackActive = false;
-        if (inp.jump && p.y <= floor.height + 0.16) {
-          const jumpVel =
-            modifiers.superJumpLevel === 2
-              ? 30
-              : modifiers.superJumpLevel === 1
-              ? 19
-              : 10.8;
-          p.vy = jumpVel;
+        if (p.hasJetpack && inp.boost) {
+          p.jetpackActive = true;
+          p.vy = Math.min(18, p.vy + 42 * dt);
+        } else {
+          p.jetpackActive = false;
+          if (inp.jump && p.y <= floor.height + 0.16) {
+            const jumpVel =
+              modifiers.superJumpLevel === 2
+                ? 30
+                : modifiers.superJumpLevel === 1
+                ? 19
+                : 10.8;
+            p.vy = jumpVel;
+          }
         }
-      }
 
-      p.y += p.vy * dt;
-      p.vy -= gravity * dt;
-      if (p.y <= floor.height) {
-        p.y = floor.height;
-        p.vy = 0;
-      }
-      if (p.y > 110) {
-        p.y = 110;
-        p.vy = Math.min(0, p.vy);
-      }
+        p.y += p.vy * dt;
+        p.vy -= gravity * dt;
+        if (p.y <= floor.height) {
+          p.y = floor.height;
+          p.vy = 0;
+        }
+        if (p.y > 110) {
+          p.y = 110;
+          p.vy = Math.min(0, p.vy);
+        }
       }
     }
 
-    // Hospital Courtyard Heal Zone (-42, -42) + natural out-of-combat health regeneration
+    // Own House Bedroom Bed Heal (+15 HP/s) OR Hospital Heal Zone (-42, -42)
+    const nearBed = Math.hypot(p.x - OWN_HOUSE_BED_POS.x, p.z - OWN_HOUSE_BED_POS.z) < 3.4;
     const nearHospital = Math.hypot(p.x - -42, p.z - -42) < 22;
     if (!p.infinityHealth && p.health < 100 && p.health > 0) {
-      if (nearHospital) {
+      if (nearBed) {
+        p.health = Math.min(100, p.health + 18 * dt);
+      } else if (nearHospital) {
         p.health = Math.min(100, p.health + 22 * dt);
       } else if (p.wantedStars === 0) {
         p.health = Math.min(100, p.health + 3.5 * dt);
       }
     }
 
-    // Collect Glowing City & Stunt Stars (+10 HP bonus!)
+    // Collect Glowing City & Stunt Stars
     for (const s of stars) {
       if (!s.active) continue;
       const dist = Math.hypot(s.x - p.x, s.z - p.z);
@@ -1642,15 +2035,46 @@ export function stepOpenWorld(
         s.active = false;
         p.stars += 1;
         p.stuntScore += 100;
+        p.cash += 100;
         p.health = Math.min(100, p.health + 12);
         starCollectedBy.push(p.id);
+      }
+    }
+
+    // Collect Random Map Loot Chests
+    for (let ci = lootChests.length - 1; ci >= 0; ci--) {
+      const ch = lootChests[ci];
+      if (Math.hypot(ch.x - p.x, ch.z - p.z) < (p.vehicleId ? 4.2 : 2.8)) {
+        if (ch.reward === 'ak47') {
+          if (!p.unlockedWeapons.includes('ak47')) p.unlockedWeapons.push('ak47');
+          p.weapon = 'ak47';
+          setToast('Chest Loot: AK-47 Rifle!', p.name);
+        } else if (ch.reward === 'rpg') {
+          if (!p.unlockedWeapons.includes('rpg')) p.unlockedWeapons.push('rpg');
+          p.weapon = 'rpg';
+          setToast('Chest Loot: RPG Launcher!', p.name);
+        } else if (ch.reward === 'grenades') {
+          p.grenades += ch.amount;
+          setToast(`Chest Loot: +${ch.amount} Grenades!`, p.name);
+        } else if (ch.reward === 'medkit') {
+          p.health = Math.min(100, p.health + ch.amount);
+          p.armor = Math.min(100, p.armor + 25);
+          setToast('Chest Loot: Medkit & Armor!', p.name);
+        } else {
+          p.cash += ch.amount;
+          setToast(`Chest Loot: +৳${ch.amount} Cash!`, p.name);
+        }
+        p.stuntScore += 150;
+        pushHit(p.id, 'chest');
+        starCollectedBy.push(p.id);
+        lootChests.splice(ci, 1);
       }
     }
 
     return p;
   });
 
-  // 5b. Solid Vehicle-to-Vehicle Collisions (so cars/bikes collide realistically instead of phasing through!)
+  // 5b. Vehicle-to-Vehicle Collisions with Realistic Momentum + Vehicle HP Damage
   for (let i = 0; i < vehicles.length; i++) {
     for (let j = i + 1; j < vehicles.length; j++) {
       const a = vehicles[i];
@@ -1672,15 +2096,21 @@ export function stepOpenWorld(
         a.z = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, a.z - nz * overlap * (aMove / sum)));
         b.x = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, b.x + nx * overlap * (bMove / sum)));
         b.z = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, b.z + nz * overlap * (bMove / sum)));
+        const impactSpd = Math.abs(a.speed) + Math.abs(b.speed);
+        if (impactSpd > 14) {
+          const dmg = Math.round((impactSpd - 12) * 0.9);
+          a.hp = Math.max(0, a.hp - dmg);
+          b.hp = Math.max(0, b.hp - dmg);
+        }
         if (Math.abs(a.speed) > 4 || Math.abs(b.speed) > 4) {
-          a.speed *= 0.62;
-          b.speed *= 0.62;
+          a.speed *= 0.58;
+          b.speed *= 0.58;
         }
       }
     }
   }
 
-  // 5c. Solid On-Foot Player vs Vehicle Collisions
+  // 5c. On-Foot Player vs Vehicle Collisions
   for (const p of players) {
     if (p.vehicleId || (p.wastedTimer && p.wastedTimer > 0)) continue;
     for (const v of vehicles) {
@@ -1698,7 +2128,7 @@ export function stepOpenWorld(
     }
   }
 
-  // Sync all vehicle passengers cleanly to their assigned vehicle position & heading
+  // Sync vehicle passengers cleanly
   for (const p of players) {
     if (p.vehicleId) {
       const veh = vehicles.find((v) => v.id === p.vehicleId);
@@ -1721,7 +2151,7 @@ export function stepOpenWorld(
     }
   }
 
-  // 6. Update Projectiles, PvP Damage, Destructible Buildings & Military Explosions
+  // 6. Explosions, Vehicles Destruction, Gloo Walls, Projectiles, PvP & Police Damage
   const triggerExplosion = (x: number, y: number, z: number, ownerId: string, isMissile = false) => {
     explosionTriggered = true;
     explosions.push({
@@ -1734,22 +2164,35 @@ export function stepOpenWorld(
     const shooter = players.find((p) => p.id === ownerId);
     const blastRadius = isMissile ? 16 : 12.5;
 
-    // Launch nearby parked vehicles
-    for (const v of vehicles) {
-      const d = Math.hypot(v.x - x, v.z - z);
-      if (d < blastRadius && !v.driverId) {
-        v.vy = Math.max(v.vy, (blastRadius - d) * 1.45);
+    for (const gw of glooWalls) {
+      if (Math.hypot(gw.x - x, gw.z - z) < blastRadius) {
+        gw.hp -= 120;
       }
     }
 
-    // Damage nearby players (PvP splash — zero police stars!)
+    for (const v of vehicles) {
+      const d = Math.hypot(v.x - x, v.z - z);
+      if (d < blastRadius) {
+        if (!v.driverId) v.vy = Math.max(v.vy, (blastRadius - d) * 1.45);
+        v.hp = Math.max(0, v.hp - Math.round((1 - d / blastRadius) * (isMissile ? 150 : 110)));
+      }
+    }
+
+    for (const cop of policeUnits) {
+      const d = Math.hypot(cop.x - x, cop.z - z);
+      if (d < blastRadius) {
+        cop.hp -= Math.round((1 - d / blastRadius) * (isMissile ? 160 : 125));
+        if (shooter) pushHit(shooter.id, 'police');
+      }
+    }
+
     for (const pl of players) {
       if (pl.id === ownerId || pl.infinityHealth || (pl.wastedTimer && pl.wastedTimer > 0)) continue;
       const d = Math.hypot(pl.x - x, pl.z - z);
       if (d < blastRadius && Math.abs(pl.y - y) < 8) {
         const dmg = Math.round((1 - d / blastRadius) * (isMissile ? 78 : 65));
         if (dmg > 4) {
-          pl.health = Math.max(0, pl.health - dmg);
+          applyDamageToPlayer(pl, dmg);
           if (shooter) {
             shooter.stuntScore += 80;
             pushHit(shooter.id, 'player');
@@ -1758,7 +2201,6 @@ export function stepOpenWorld(
       }
     }
 
-    // Damage creatures (Police ONLY for civilian NPCs; Dinos aggro on shooter!)
     for (const c of creatures) {
       const d = Math.hypot(c.x - x, c.z - z);
       if (d < blastRadius) {
@@ -1778,10 +2220,16 @@ export function stepOpenWorld(
       }
     }
 
-    // Demolish destructible city buildings with RPG / Military Missiles!
     for (const b of layout.buildings) {
       if (destroyedSet.has(b.id)) continue;
-      if (b.isMansion || b.isHospital || b.isPoliceStation || b.isAirportTower || b.isHangar) {
+      if (
+        b.isMansion ||
+        b.isStore ||
+        b.isHospital ||
+        b.isPoliceStation ||
+        b.isAirportTower ||
+        b.isHangar
+      ) {
         continue;
       }
       if (
@@ -1792,6 +2240,7 @@ export function stepOpenWorld(
         destroyedBuildingIds.push(b.id);
         if (shooter) {
           shooter.stuntScore += 250;
+          shooter.cash += 120;
           pushHit(shooter.id, 'building');
           setToast('Building Demolished! (+250)', shooter.name);
         }
@@ -1807,15 +2256,47 @@ export function stepOpenWorld(
     pr.z += pr.vz * dt;
     if (pr.kind === 'rpg') pr.vy -= 4.5 * dt;
     if (pr.kind === 'missile') pr.vy -= 14.0 * dt;
+    if (pr.kind === 'grenade') {
+      pr.vy -= 22.0 * dt;
+      if (pr.y <= 0.25) {
+        pr.y = 0.25;
+        pr.vy = Math.abs(pr.vy) * 0.42;
+        pr.vx *= 0.65;
+        pr.vz *= 0.65;
+      }
+    }
 
-    let hitSomething = pr.ttl <= 0 || pr.y <= 0.15;
+    let hitSomething = pr.ttl <= 0 || (pr.kind !== 'grenade' && pr.y <= 0.15);
+
+    // Gloo wall projectile block
     if (!hitSomething) {
-      const bCol = resolveBuildingCollision(pr.x, pr.y, pr.z, 0.45, rgsBuildings);
+      for (const gw of glooWalls) {
+        if (gw.hp <= 0 || pr.y > gw.y + 2.8) continue;
+        const dx = pr.x - gw.x;
+        const dz = pr.z - gw.z;
+        const cos = Math.cos(-gw.rotY);
+        const sin = Math.sin(-gw.rotY);
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+        if (Math.abs(lx) < 2.55 && Math.abs(lz) < 0.65) {
+          gw.hp -= pr.damage ?? 22;
+          if (pr.kind === 'grenade') {
+            pr.vx *= -0.45;
+            pr.vz *= -0.45;
+          } else {
+            hitSomething = true;
+          }
+          break;
+        }
+      }
+    }
+
+    if (!hitSomething && pr.kind !== 'grenade') {
+      const bCol = resolveBuildingCollision(pr.x, pr.y, pr.z, 0.45, rgsBuildings, []);
       if (bCol.hit) hitSomething = true;
     }
 
-    // Check direct hit on OTHER PLAYERS (PvP damage + red X hit-marker, zero police aggro!)
-    if (!hitSomething) {
+    if (!hitSomething && pr.kind !== 'grenade') {
       for (const pl of players) {
         if (pl.id === pr.ownerId || (pl.wastedTimer && pl.wastedTimer > 0)) continue;
         const shooter = players.find((s) => s.id === pr.ownerId);
@@ -1827,9 +2308,7 @@ export function stepOpenWorld(
           pr.y <= pl.y + 2.5
         ) {
           const dmg = pr.damage ?? (pr.kind === 'missile' ? 90 : pr.kind === 'rpg' ? 75 : 18);
-          if (!pl.infinityHealth) {
-            pl.health = Math.max(0, pl.health - dmg);
-          }
+          applyDamageToPlayer(pl, dmg);
           hitSomething = true;
           if (shooter) {
             shooter.stuntScore += 60;
@@ -1840,8 +2319,35 @@ export function stepOpenWorld(
       }
     }
 
-    // Check direct hit on creatures
-    if (!hitSomething) {
+    // Hit Police Units directly
+    if (!hitSomething && pr.kind !== 'grenade') {
+      for (const cop of policeUnits) {
+        if (Math.hypot(cop.x - pr.x, cop.z - pr.z) < 2.4 && pr.y <= 2.5) {
+          cop.hp -= pr.kind === 'missile' ? 140 : pr.kind === 'rpg' ? 110 : (pr.damage ?? 22);
+          hitSomething = true;
+          const shooter = players.find((p) => p.id === pr.ownerId);
+          if (shooter) pushHit(shooter.id, 'police');
+          break;
+        }
+      }
+    }
+
+    // Hit Vehicles directly (reduces Vehicle HP!)
+    if (!hitSomething && pr.kind !== 'grenade') {
+      for (const v of vehicles) {
+        const shooter = players.find((p) => p.id === pr.ownerId);
+        if (shooter?.vehicleId === v.id) continue;
+        const hitR = getVehicleRadius(v);
+        if (Math.hypot(v.x - pr.x, v.z - pr.z) < hitR && pr.y >= v.y - 0.5 && pr.y <= v.y + 2.8) {
+          v.hp = Math.max(0, v.hp - (pr.damage ?? 22));
+          hitSomething = true;
+          if (shooter) pushHit(shooter.id, 'vehicle');
+          break;
+        }
+      }
+    }
+
+    if (!hitSomething && pr.kind !== 'grenade') {
       for (const c of creatures) {
         const hitR = c.kind === 'trex' ? 3.2 : 1.55;
         if (Math.hypot(c.x - pr.x, c.z - pr.z) < hitR) {
@@ -1867,14 +2373,45 @@ export function stepOpenWorld(
     }
 
     if (hitSomething) {
-      if (pr.kind === 'rpg' || pr.kind === 'missile') {
+      if (pr.kind === 'rpg' || pr.kind === 'missile' || pr.kind === 'grenade') {
         triggerExplosion(pr.x, Math.max(0.5, pr.y), pr.z, pr.ownerId, pr.kind === 'missile');
       }
       projectiles.splice(i, 1);
     }
   }
 
-  // 7. Update Living World: Peaceful Jurassic Dinosaurs (only aggro if attacked!), Companions & City NPCs
+  // Handle Destroyed Vehicles (explode, eject occupants, restore non-cheat starter or remove cheat!)
+  for (let vi = vehicles.length - 1; vi >= 0; vi--) {
+    const v = vehicles[vi];
+    if (v.hp <= 0) {
+      explosions.push({
+        id: Math.floor(world.elapsedMs * 10) + explosions.length + 1,
+        x: v.x,
+        y: v.y + 0.8,
+        z: v.z,
+        age: 0,
+      });
+      explosionTriggered = true;
+      for (const pl of players) {
+        if (pl.vehicleId === v.id) {
+          detachPlayerFromVehicle(pl);
+          applyDamageToPlayer(pl, 24);
+        }
+      }
+      if (v.spawnedByCheat) {
+        vehicles.splice(vi, 1);
+      } else {
+        v.hp = v.maxHp;
+        v.speed = 0;
+        v.y = 0;
+        v.vy = 0;
+        v.driverId = null;
+        v.passengerIds = [];
+      }
+    }
+  }
+
+  // 7. Update Creatures: Dinosaurs + Sidewalk Traffic-Rule NPCs
   for (let i = creatures.length - 1; i >= 0; i--) {
     const c = creatures[i];
     if (c.aggroTimer && c.aggroTimer > 0) {
@@ -1887,7 +2424,7 @@ export function stepOpenWorld(
         creatures.splice(i, 1);
         continue;
       } else {
-        c.hp = c.kind === 'trex' ? 300 : 100;
+        c.hp = c.maxHp;
         c.x = c.homeX;
         c.z = c.homeZ;
         c.aggroTargetId = null;
@@ -1915,7 +2452,6 @@ export function stepOpenWorld(
       }
     }
 
-    // Dinosaurs are PEACEFUL in Jurassic Park until a player attacks them!
     let chasedPlayer: OpenWorldPlayer | null = null;
     if ((c.kind === 'trex' || c.kind === 'raptor') && c.aggroTargetId && (c.aggroTimer ?? 0) > 0) {
       const aggressor = players.find((pl) => pl.id === c.aggroTargetId);
@@ -1945,14 +2481,44 @@ export function stepOpenWorld(
         c.state = 'run';
       } else {
         c.state = 'attack';
-        if (!chasedPlayer.infinityHealth && !chasedPlayer.vehicleId) {
-          chasedPlayer.health = Math.max(0, chasedPlayer.health - 15 * dt);
+        applyDamageToPlayer(chasedPlayer, 15 * dt);
+      }
+    } else if (c.kind === 'npc') {
+      // Traffic-Rule Sidewalk Walk: stay straight along block curb & pause briefly at corners
+      if (c.pauseTimer && c.pauseTimer > 0) {
+        c.pauseTimer = Math.max(0, c.pauseTimer - dt);
+        c.state = 'idle';
+      } else {
+        const leg = c.patrolLeg ?? 0;
+        const axisAlongZ = c.variant % 2 === 0;
+        const sign = leg % 2 === 0 ? 1 : -1;
+        const targetX = axisAlongZ ? c.homeX : c.homeX + sign * 24;
+        const targetZ = axisAlongZ ? c.homeZ + sign * 24 : c.homeZ;
+        const dx = targetX - c.x;
+        const dz = targetZ - c.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 1.2) {
+          c.patrolLeg = (leg + 1) % 2;
+          c.pauseTimer = 1.6;
+          c.state = 'idle';
+        } else {
+          const desired = Math.atan2(-dx, -dz);
+          c.rotY = lerpAngleShortest(c.rotY, desired, 6 * dt);
+          const nx = c.x - Math.sin(c.rotY) * c.speed * dt;
+          const nz = c.z - Math.cos(c.rotY) * c.speed * dt;
+          const col = resolveBuildingCollision(nx, 0, nz, 0.85, rgsBuildings, glooWalls);
+          c.x = col.x;
+          c.z = col.z;
+          if (col.hit) {
+            c.patrolLeg = (leg + 1) % 2;
+            c.pauseTimer = 0.8;
+          }
+          c.state = 'walk';
         }
       }
     } else {
-      // Smooth peaceful patrol orbit around home zone
-      c.wanderAngle += (c.kind === 'npc' ? 0.35 : 0.32) * dt;
-      const orbitR = c.kind === 'npc' ? 14 : 20;
+      c.wanderAngle += 0.32 * dt;
+      const orbitR = 20;
       const tx = c.homeX + Math.cos(c.wanderAngle) * orbitR;
       const tz = c.homeZ + Math.sin(c.wanderAngle) * orbitR;
       const dx = tx - c.x;
@@ -1961,7 +2527,7 @@ export function stepOpenWorld(
       c.rotY = lerpAngleShortest(c.rotY, desired, 3.5 * dt);
       const nx = c.x - Math.sin(c.rotY) * c.speed * dt;
       const nz = c.z - Math.cos(c.rotY) * c.speed * dt;
-      const col = resolveBuildingCollision(nx, 0, nz, 1.1, rgsBuildings);
+      const col = resolveBuildingCollision(nx, 0, nz, 1.1, rgsBuildings, glooWalls);
       c.x = col.x;
       c.z = col.z;
       if (col.hit) c.wanderAngle += 1.2;
@@ -1969,7 +2535,27 @@ export function stepOpenWorld(
     }
   }
 
-  // 8. Fair Police Chase AI (ONLY triggered by harming civilian NPCs, max 2 units, escape timer, no instant kill!)
+  // 8. Crime-Only Police Chase AI (Killable, 120 HP, spawns ONLY when wantedStars > 0)
+  for (let ci = policeUnits.length - 1; ci >= 0; ci--) {
+    const cop = policeUnits[ci];
+    if (cop.hp <= 0) {
+      explosions.push({
+        id: Math.floor(world.elapsedMs * 10) + explosions.length + 1,
+        x: cop.x,
+        y: 0.9,
+        z: cop.z,
+        age: 0,
+      });
+      explosionTriggered = true;
+      const target = players.find((p) => p.id === cop.targetPlayerId);
+      if (target) {
+        target.cash += 200;
+        target.stuntScore += 150;
+      }
+      policeUnits.splice(ci, 1);
+    }
+  }
+
   const wantedPlayers = players.filter((p) => p.wantedStars > 0);
   const desiredPoliceCount = wantedPlayers.length > 0 ? Math.min(2, wantedPlayers.length) : 0;
   while (policeUnits.length < desiredPoliceCount && wantedPlayers.length > 0) {
@@ -1981,6 +2567,8 @@ export function stepOpenWorld(
       z: Math.max(-WORLD_BORDER + 14, Math.min(WORLD_BORDER - 14, target.z + Math.sin(angle) * 58)),
       rotY: 0,
       speed: 19,
+      hp: 120,
+      maxHp: 120,
       targetPlayerId: target.id,
       hitCooldown: 1.5,
     });
@@ -2000,18 +2588,16 @@ export function stepOpenWorld(
     const chaseSpeed = dist > 9 ? 19 + target.wantedStars * 1.6 : 7;
     const nx = cop.x - Math.sin(cop.rotY) * chaseSpeed * dt;
     const nz = cop.z - Math.cos(cop.rotY) * chaseSpeed * dt;
-    const col = resolveBuildingCollision(nx, 0, nz, 1.8, rgsBuildings);
+    const col = resolveBuildingCollision(nx, 0, nz, 1.8, rgsBuildings, glooWalls);
     cop.x = col.x;
     cop.z = col.z;
     cop.speed = chaseSpeed;
-    // Fair bump with 1.4s cooldown instead of instant death drain
-    if (dist < 4.2 && cop.hitCooldown <= 0 && !target.infinityHealth) {
-      target.health = Math.max(0, target.health - 10);
+    if (dist < 4.2 && cop.hitCooldown <= 0) {
+      applyDamageToPlayer(target, 10);
       cop.hitCooldown = 1.4;
     }
   }
 
-  // Police Escape Auto-Clear: outrun police (> 44m away) for 10s to lose wanted stars!
   for (const wp of wantedPlayers) {
     let minCopDist = Infinity;
     for (const cop of policeUnits) {
@@ -2030,7 +2616,6 @@ export function stepOpenWorld(
     }
   }
 
-  // Coast unoccupied vehicles cleanly to stop
   for (const veh of vehicles) {
     if (!veh.driverId) {
       if (Math.abs(veh.speed) > 0.05) {
@@ -2062,7 +2647,7 @@ export function stepOpenWorld(
 
   return {
     next: {
-      elapsedMs: world.elapsedMs + rawDt * 1000,
+      elapsedMs: nextElapsedMs,
       seed: world.seed,
       modifiers,
       players,
@@ -2070,6 +2655,9 @@ export function stepOpenWorld(
       stars,
       dynamicRamps,
       rgsProps,
+      glooWalls,
+      lootChests,
+      nextChestAtMs,
       creatures,
       policeUnits,
       projectiles,
@@ -2085,11 +2673,6 @@ export function stepOpenWorld(
   };
 }
 
-/**
- * Zero-Lag Distributed Local Movement for Guests:
- * Runs the exact same vehicle / flying / on-foot / building / solid-ramp / vehicle collision physics
- * at 60fps on the Guest's own device for their own character/driven vehicle!
- */
 export function stepLocalOpenWorldMovement(
   world: OpenWorldSnapshot,
   layout: CityLayout,
@@ -2106,28 +2689,19 @@ export function stepLocalOpenWorldMovement(
   const gravity = 28.0;
 
   const destroyedSet = new Set<number>(world.destroyedBuildingIds ?? []);
-  const allRamps = [...layout.ramps, ...world.dynamicRamps];
-  const rgsBuildings: CityBuilding[] = [
-    ...layout.buildings.filter((b) => !destroyedSet.has(b.id)),
-    ...world.rgsProps
-      .filter((pr) => pr.kind === 'house' || pr.kind === 'crate' || pr.kind === 'barrier')
-      .map((pr) => ({
-        id: 5000 + pr.id,
-        x: pr.x,
-        z: pr.z,
-        w: pr.kind === 'house' ? 11 : pr.kind === 'barrier' ? 4.5 : 2.6,
-        d: pr.kind === 'house' ? 10 : pr.kind === 'barrier' ? 1.2 : 2.6,
-        h: pr.kind === 'house' ? 9 : pr.kind === 'barrier' ? 1.4 : 2.6,
-        color: 0xffffff,
-        roofAccent: 0xffffff,
-      })),
-  ];
+  const allRamps = buildAllRamps(layout, world.dynamicRamps, world.rgsProps);
+  const rgsBuildings = buildCollisionBuildings(layout, destroyedSet, world.rgsProps);
+  const glooWalls = world.glooWalls ?? [];
 
   const activeVeh = p.vehicleId ? world.vehicles.find((v) => v.id === p.vehicleId) || null : null;
   const isDriverOfVeh = Boolean(activeVeh && activeVeh.driverId === p.id);
 
   if (activeVeh && isDriverOfVeh) {
     const veh = activeVeh;
+    if (veh.category === 'tank' && typeof inp.turretTurn === 'number' && Math.abs(inp.turretTurn) > 0.04) {
+      veh.turretYaw = (veh.turretYaw ?? veh.rotY) - inp.turretTurn * 2.1 * dt;
+    }
+
     if (veh.category === 'plane') {
       const targetThrottle = inp.forward > 0.05 ? 1 : inp.forward < -0.05 ? -0.4 : 0.22;
       const maxSpd = inp.boost ? veh.boostSpeed : veh.maxSpeed;
@@ -2145,7 +2719,7 @@ export function stepLocalOpenWorldMovement(
       veh.rotY -= inp.turn * veh.turnRate * dt;
       const nextX = veh.x - Math.sin(veh.rotY) * veh.speed * dt;
       const nextZ = veh.z - Math.cos(veh.rotY) * veh.speed * dt;
-      const col = resolveBuildingCollision(nextX, veh.y, nextZ, 3.0, rgsBuildings);
+      const col = resolveBuildingCollision(nextX, veh.y, nextZ, 3.0, rgsBuildings, glooWalls);
       veh.x = col.x;
       veh.z = col.z;
       if (col.hit) veh.speed *= 0.25;
@@ -2172,7 +2746,7 @@ export function stepLocalOpenWorldMovement(
 
       const nextX = veh.x - Math.sin(veh.rotY) * veh.speed * dt;
       const nextZ = veh.z - Math.cos(veh.rotY) * veh.speed * dt;
-      const col = resolveBuildingCollision(nextX, veh.y, nextZ, 2.6, rgsBuildings);
+      const col = resolveBuildingCollision(nextX, veh.y, nextZ, 2.6, rgsBuildings, glooWalls);
       veh.x = col.x;
       veh.z = col.z;
       if (col.hit) veh.speed *= -0.25;
@@ -2226,9 +2800,17 @@ export function stepLocalOpenWorldMovement(
         const speedRatio = Math.min(1, absSpd / 14);
         const highSpeedDamp = 1 - Math.min(0.28, Math.max(0, absSpd - 22) / 90);
         const turnFactor = (0.52 + speedRatio * 0.48) * highSpeedDamp;
-        veh.rotY -= inp.turn * veh.turnRate * turnFactor * dt * dirSign;
+        const dRot = inp.turn * veh.turnRate * turnFactor * dt * dirSign;
+        veh.rotY -= dRot;
+        if (veh.category === 'tank' && Math.abs(inp.turretTurn ?? 0) < 0.05) {
+          veh.turretYaw = (veh.turretYaw ?? veh.rotY) - dRot;
+        }
       } else if (veh.category === 'tank' && Math.abs(inp.turn) > 0.1) {
-        veh.rotY -= inp.turn * 1.35 * dt;
+        const dRot = inp.turn * 1.35 * dt;
+        veh.rotY -= dRot;
+        if (Math.abs(inp.turretTurn ?? 0) < 0.05) {
+          veh.turretYaw = (veh.turretYaw ?? veh.rotY) - dRot;
+        }
       }
 
       const prevRamp = getRampHeight(veh.x, veh.z, allRamps);
@@ -2243,7 +2825,7 @@ export function stepLocalOpenWorldMovement(
           ? 2.25
           : 1.75;
 
-      const col = resolveBuildingCollision(nextX, veh.y, nextZ, colRadius, rgsBuildings);
+      const col = resolveBuildingCollision(nextX, veh.y, nextZ, colRadius, rgsBuildings, glooWalls);
       const rampRes = resolveRampInteraction(col.x, veh.y, col.z, colRadius, allRamps);
       veh.x = rampRes.x;
       veh.z = rampRes.z;
@@ -2251,7 +2833,6 @@ export function stepLocalOpenWorldMovement(
         veh.speed *= -0.18;
       }
 
-      // Local collision against other vehicles
       for (const other of world.vehicles) {
         if (other.id === veh.id || Math.abs(other.y - veh.y) > 2.6) continue;
         const minDist = getVehicleRadius(veh) + getVehicleRadius(other);
@@ -2263,7 +2844,7 @@ export function stepLocalOpenWorldMovement(
           const overlap = minDist - d;
           veh.x = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, veh.x + (dx / d) * overlap));
           veh.z = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, veh.z + (dz / d) * overlap));
-          if (Math.abs(veh.speed) > 4) veh.speed *= 0.65;
+          if (Math.abs(veh.speed) > 4) veh.speed *= 0.62;
         }
       }
 
@@ -2353,8 +2934,8 @@ export function stepLocalOpenWorldMovement(
 
     const nextX = p.x + moveX * p.speed * dt;
     const nextZ = p.z + moveZ * p.speed * dt;
-    const col = resolveBuildingCollision(nextX, p.y, nextZ, 0.62, rgsBuildings);
-    const floor = resolveRampInteraction(col.x, p.y, col.z, 0.62, allRamps);
+    const col = resolveBuildingCollision(nextX, p.y, nextZ, 0.52, rgsBuildings, glooWalls);
+    const floor = resolveRampInteraction(col.x, p.y, col.z, 0.52, allRamps);
     p.x = floor.x;
     p.z = floor.z;
 
@@ -2401,13 +2982,9 @@ export function stepLocalOpenWorldMovement(
   }
 }
 
-const WEAPON_LIST: WeaponId[] = ['fists', 'pistol', 'ak47', 'rpg'];
+const WEAPON_LIST: WeaponId[] = ['fists', 'pistol', 'ak47', 'rpg', 'grenade'];
 const OUTFIT_LIST: OutfitId[] = ['casual', 'suit', 'swat', 'punk', 'soldier', 'rgb'];
 
-/**
- * Synchronizes live room roster changes (mid-game drop-in joins, kicks, disconnects, avatar updates)
- * without resetting the active Open World session!
- */
 export function syncOpenWorldRoomPlayers(
   world: OpenWorldSnapshot,
   roomPlayers: PlayerInfo[]
@@ -2415,7 +2992,6 @@ export function syncOpenWorldRoomPlayers(
   const activeIds = new Set(roomPlayers.map((rp) => rp.id));
   let changed = false;
 
-  // 1) Remove departed/kicked players & free any vehicles they occupied
   const kept: OpenWorldPlayer[] = [];
   for (const wp of world.players) {
     if (!activeIds.has(wp.id)) {
@@ -2434,7 +3010,6 @@ export function syncOpenWorldRoomPlayers(
     }
   }
 
-  // 2) Add newly dropped-in players or sync updated avatar/name
   const existingById = new Map(kept.map((p) => [p.id, p]));
   const sorted = [...roomPlayers].sort((a, b) => a.slot - b.slot);
   for (let i = 0; i < sorted.length; i++) {
@@ -2443,7 +3018,7 @@ export function syncOpenWorldRoomPlayers(
     if (!ex) {
       changed = true;
       const spreadX = ((rp.slot % 2 === 0 ? 1 : -1) * Math.ceil(rp.slot / 2)) * 2.4;
-      const spreadZ = 16.5 + Math.floor(rp.slot / 4) * 2.5;
+      const spreadZ = 15.5 + Math.floor(rp.slot / 4) * 2.5;
       kept.push({
         id: rp.id,
         slot: rp.slot,
@@ -2461,11 +3036,17 @@ export function syncOpenWorldRoomPlayers(
         hasJetpack: false,
         jetpackActive: false,
         health: 100,
+        armor: 0,
         infinityHealth: false,
         wastedTimer: 0,
         wantedStars: 0,
         wantedEscapeTimer: 0,
-        weapon: 'fists',
+        weapon: 'pistol',
+        unlockedWeapons: ['fists', 'pistol', 'grenade'],
+        grenades: 5,
+        cash: 500,
+        glooCooldown: 0,
+        punchTimer: 0,
         outfitId: 'casual',
         fireCooldown: 0,
         stars: 0,
@@ -2501,7 +3082,8 @@ export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFast
         v.driverId !== null ||
         (v.passengerIds && v.passengerIds.length > 0) ||
         Math.abs(v.speed) > 0.15 ||
-        v.y > 0.15
+        v.y > 0.15 ||
+        v.hp < v.maxHp
     )
     .map(
       (v) =>
@@ -2516,6 +3098,8 @@ export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFast
           r2(v.roll),
           r1(v.speed),
           r2(v.steerAngle ?? 0),
+          Math.round(v.hp),
+          r2(v.turretYaw ?? v.rotY),
           v.driverId,
           v.passengerIds,
           v.color,
@@ -2529,7 +3113,9 @@ export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFast
       const flags =
         (p.hasJetpack ? 1 : 0) |
         (p.jetpackActive ? 2 : 0) |
-        (p.infinityHealth ? 4 : 0);
+        (p.infinityHealth ? 4 : 0) |
+        (p.unlockedWeapons.includes('ak47') ? 8 : 0) |
+        (p.unlockedWeapons.includes('rpg') ? 16 : 0);
       const wIdx = Math.max(0, WEAPON_LIST.indexOf(p.weapon));
       const oIdx = Math.max(0, OUTFIT_LIST.indexOf(p.outfitId));
       return [
@@ -2544,12 +3130,17 @@ export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFast
         p.seatIndex ?? 0,
         flags,
         Math.round(p.health),
+        Math.round(p.armor ?? 0),
         r1(p.wastedTimer ?? 0),
         p.wantedStars,
         wIdx,
         oIdx,
         p.stars,
         Math.round(p.stuntScore),
+        Math.round(p.cash ?? 0),
+        p.grenades ?? 0,
+        r1(p.glooCooldown ?? 0),
+        r2(p.punchTimer ?? 0),
       ];
     }),
     v: activeVehicles,
@@ -2559,6 +3150,8 @@ export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFast
   if (world.policeUnits.length > 0) delta.pol = world.policeUnits;
   if (world.projectiles.length > 0) delta.pr = world.projectiles;
   if (world.explosions.length > 0) delta.ex = world.explosions;
+  if (world.glooWalls && world.glooWalls.length > 0) delta.gw = world.glooWalls;
+  if (world.lootChests && world.lootChests.length > 0) delta.lc = world.lootChests;
   if (world.hitEvents && world.hitEvents.length > 0) delta.hi = world.hitEvents;
   if (world.lastToast) delta.lt = world.lastToast;
 
@@ -2576,6 +3169,9 @@ export function mergeOpenWorldFastDelta(
     const dp = playerMap.get(p.id);
     if (!dp) return p;
     const flags = dp[9];
+    const unlocked: WeaponId[] = ['fists', 'pistol', 'grenade'];
+    if (flags & 8) unlocked.push('ak47');
+    if (flags & 16) unlocked.push('rpg');
     return {
       ...p,
       x: dp[1],
@@ -2589,13 +3185,19 @@ export function mergeOpenWorldFastDelta(
       hasJetpack: Boolean(flags & 1),
       jetpackActive: Boolean(flags & 2),
       infinityHealth: Boolean(flags & 4),
+      unlockedWeapons: unlocked,
       health: dp[10],
-      wastedTimer: dp[11],
-      wantedStars: dp[12],
-      weapon: WEAPON_LIST[dp[13]] || 'fists',
-      outfitId: OUTFIT_LIST[dp[14]] || 'casual',
-      stars: dp[15],
-      stuntScore: dp[16],
+      armor: dp[11],
+      wastedTimer: dp[12],
+      wantedStars: dp[13],
+      weapon: WEAPON_LIST[dp[14]] || 'pistol',
+      outfitId: OUTFIT_LIST[dp[15]] || 'casual',
+      stars: dp[16],
+      stuntScore: dp[17],
+      cash: dp[18],
+      grenades: dp[19],
+      glooCooldown: dp[20],
+      punchTimer: dp[21],
     };
   });
 
@@ -2613,9 +3215,11 @@ export function mergeOpenWorldFastDelta(
       roll: dv[7],
       speed: dv[8],
       steerAngle: dv[9],
-      driverId: dv[10],
-      passengerIds: dv[11],
-      color: dv[12],
+      hp: dv[10],
+      turretYaw: dv[11],
+      driverId: dv[12],
+      passengerIds: dv[13],
+      color: dv[14],
     };
   });
 
@@ -2627,6 +3231,8 @@ export function mergeOpenWorldFastDelta(
     policeUnits: delta.pol ?? [],
     projectiles: delta.pr ?? [],
     explosions: delta.ex ?? [],
+    glooWalls: delta.gw ?? [],
+    lootChests: delta.lc ?? [],
     hitEvents: delta.hi ?? [],
     train: sampleTrainTransform(delta.tr),
     lastToast: delta.lt ?? prev.lastToast,

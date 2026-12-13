@@ -37,6 +37,32 @@ export interface PlayerInfo {
 
 export type RoomPhase = 'LOBBY' | 'PLAYING';
 export type WifiLinkStatus = 'connecting' | 'ready' | 'offline';
+export type RoomMode = 'democratic' | 'self';
+
+export interface RoomSettings {
+  subwayRaceDistance: number;
+  openWorldId?: string;
+  openWorldName?: string;
+}
+
+export interface PendingRoomRequest {
+  id: string;
+  fromId: string;
+  fromName: string;
+  kind: 'play_again' | 'game_select' | 'settings';
+  label: string;
+  gameId?: string;
+  settings?: Partial<RoomSettings>;
+  createdAt: number;
+}
+
+export interface StartProposalState {
+  proposalId: string;
+  gameId: string;
+  seed: number;
+  votes: Record<string, 'pending' | 'accepted' | 'declined'>;
+  createdAt: number;
+}
 
 export interface RoomState {
   roomCode: string;
@@ -48,6 +74,18 @@ export interface RoomState {
   players: PlayerInfo[];
   seed: number;
   wifiStatus?: WifiLinkStatus;
+  roomMode: RoomMode;
+  settings: RoomSettings;
+  pendingRequests?: PendingRoomRequest[];
+  startProposal?: StartProposalState | null;
+}
+
+export interface HornEventPayload {
+  playerId: string;
+  x: number;
+  z: number;
+  style?: 'bike' | 'car' | 'rickshaw' | 'truck';
+  ts: number;
 }
 
 export interface DiscoveredLocalRoom {
@@ -145,6 +183,13 @@ export type P2PMessage =
   | { type: 'ACTIVITY_LOG'; entry: ActivityLogEntry }
   | { type: 'ANTI_CHEAT_SCAN_REQ'; requesterId: string }
   | { type: 'ANTI_CHEAT_SCAN_RES'; report: AntiCheatReport }
+  | { type: 'HOST_MIGRATE'; newHostId: string; room: RoomState }
+  | { type: 'ROOM_MODE_UPDATE'; roomMode: RoomMode }
+  | { type: 'ROOM_SETTINGS_UPDATE'; settings: Partial<RoomSettings> }
+  | { type: 'DEMOCRATIC_REQUEST'; request: PendingRoomRequest }
+  | { type: 'START_PROPOSAL'; proposal: StartProposalState | null }
+  | { type: 'START_VOTE'; proposalId: string; playerId: string; accepted: boolean }
+  | { type: 'HORN_EVENT'; horn: HornEventPayload }
   | { type: 'FAST_HELLO'; playerId: string }
   | { type: 'PING'; ts: number; senderId: string }
   | { type: 'PONG'; ts: number; senderId: string };
