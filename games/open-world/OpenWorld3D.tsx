@@ -76,6 +76,7 @@ import {
   HILL_TUNNEL_POS,
   HOUSE2_POS,
   HOUSE3_POS,
+  isInWaterZone,
   mergeOpenWorldFastDelta,
   MILITARY_BASE_CENTER,
   PETROL_PUMP_POS,
@@ -92,10 +93,13 @@ import {
 } from './engine';
 import { WEAPON_CATALOG } from './cheats';
 import {
+  BlockKind,
   CameraMode,
   ControlLayoutMode,
   GameModeId,
   GraphicsQuality,
+  MegaRampCourseId,
+  MissionType,
   OpenWorldCommand,
   OpenWorldFastDelta,
   OpenWorldInput,
@@ -114,7 +118,6 @@ import {
 import { VehicleAssetPool, VehicleMeshHandle } from './vehicleModels';
 import {
   createAirportJetliner,
-  createAirportTerminal,
   createCityHospital,
   createConstructionCrane,
   createExplosivePropMesh,
@@ -127,7 +130,6 @@ import {
   createLootChestMesh,
   createMilitaryBaseCompound,
   createPetrolPump,
-  createPoliceStation,
   createRailwayStation,
   createRgsPropMesh,
   createStickyBombMesh,
@@ -137,10 +139,27 @@ import {
   createWaterfrontDock,
   createWeaponStoreMesh,
 } from './worldLandmarks';
+import {
+  createAnimatedTvRig,
+  createEnterableAirportComplex,
+  createEnterablePoliceStation,
+  createFreightTrainMesh,
+  createGodzillaBossMesh,
+  createVillaInteriorExtras,
+  isInHouse1Pool,
+} from './worldInteriors';
+import {
+  attachPoliceLightbarRig,
+  createMissionCoinMesh,
+  createSandboxBlockMesh,
+  OpenWorldFxManager,
+  updatePoliceLightbarRig,
+} from './openWorldFx';
 import PhoneCheatModal from './PhoneCheatModal';
 import {
   ArsenalStoreModal,
   FullWorldMapModal,
+  ModeHudOverlay,
   SettingsAndModeModal,
   TouchSteeringWheel,
   WeaponWheelModal,
@@ -167,6 +186,7 @@ const _dayHemiSky = new THREE.Color(0xe0f2fe);
 const _nightHemiSky = new THREE.Color(0x1e293b);
 const _daySunColor = new THREE.Color(0xfffbeb);
 const _nightSunColor = new THREE.Color(0x60a5fa);
+const _horrorSky = new THREE.Color(0x3b0712);
 
 function lerpAngle(current: number, target: number, alpha: number): number {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -206,6 +226,8 @@ export default function OpenWorld3D({
   const [cameraSensitivity, setCameraSensitivity] = useState(1.0);
   const [controlLayout, setControlLayout] = useState<ControlLayoutMode>('buttons');
   const [sfxVolume, setSfxVolume] = useState(1.0);
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [retrySeq, setRetrySeq] = useState(0);
 
   const cameraModeRef = useRef<CameraMode>(0);
   const phoneOpenRef = useRef(false);
@@ -531,6 +553,12 @@ export default function OpenWorld3D({
           yaw: r.rotY,
         })),
         props: savedProps,
+        blocks: (snap.blocks ?? []).map((bk) => ({
+          kind: bk.kind,
+          x: bk.x,
+          y: bk.y,
+          z: bk.z,
+        })),
       };
       savedWorldRef.current = record;
       await saveWorldRecord(record);
@@ -552,6 +580,7 @@ export default function OpenWorld3D({
         phoneColor: rec.phoneColor,
         ramps: rec.dynamicRamps,
         props: rec.props,
+        blocks: rec.blocks ?? [],
       })
     );
   }, [queueCommand, room.settings?.openWorldId]);
@@ -567,7 +596,8 @@ export default function OpenWorld3D({
         savedWorldRef.current = rec;
         const rampSig = rec.dynamicRamps.map((r) => `${r.x.toFixed(1)},${r.z.toFixed(1)},${r.yaw.toFixed(2)}`).join(';');
         const propSig = rec.props.map((pr) => `${pr.kind}:${pr.x.toFixed(1)},${pr.z.toFixed(1)},${pr.yaw.toFixed(2)}`).join(';');
-        lastSavedWorldSigRef.current = `${rec.timeMode === 'night' ? 1 : 0}|${rec.houseColor || ''}|${rec.phoneColor || ''}|${rampSig}|${propSig}`;
+        const blkSig = (rec.blocks ?? []).map((b) => `${b.kind}:${b.x},${b.y},${b.z}`).join(';');
+        lastSavedWorldSigRef.current = `${rec.timeMode === 'night' ? 1 : 0}|${rec.houseColor || ''}|${rec.phoneColor || ''}|${rampSig}|${propSig}|${blkSig}`;
         queueCommand(
           'hydrate_world',
           JSON.stringify({
@@ -576,6 +606,7 @@ export default function OpenWorld3D({
             phoneColor: rec.phoneColor,
             ramps: rec.dynamicRamps,
             props: rec.props,
+            blocks: rec.blocks ?? [],
           })
         );
       }
@@ -595,7 +626,8 @@ export default function OpenWorld3D({
     const propSig = snapshot.rgsProps
       .map((pr) => `${pr.kind === 'boostpad' ? 'boost_pad' : pr.kind}:${pr.x.toFixed(1)},${pr.z.toFixed(1)},${pr.rotY.toFixed(2)}`)
       .join(';');
-    const sig = `${snapshot.modifiers.nightMode ? 1 : 0}|${snapshot.modifiers.houseColor}|${snapshot.modifiers.phoneColor}|${rampSig}|${propSig}`;
+    const blkSig = (snapshot.blocks ?? []).map((b) => `${b.kind}:${b.x},${b.y},${b.z}`).join(';');
+    const sig = `${snapshot.modifiers.nightMode ? 1 : 0}|${snapshot.modifiers.houseColor}|${snapshot.modifiers.phoneColor}|${rampSig}|${propSig}|${blkSig}`;
     if (sig === lastSavedWorldSigRef.current) return;
     lastSavedWorldSigRef.current = sig;
 
@@ -1011,7 +1043,23 @@ export default function OpenWorld3D({
       460
     );
 
-    const studio = createStudioRenderer(container, scene);
+    let studio: ReturnType<typeof createStudioRenderer>;
+    try {
+      studio = createStudioRenderer(container, scene, {
+        onContextLost: () => {
+          if (!disposed) setWebglError('WebGL context lost — tap Retry to restore 3D graphics.');
+        },
+        onContextRestored: () => {
+          if (!disposed) setWebglError(null);
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start 3D WebGL renderer.';
+      queueMicrotask(() => {
+        if (!disposed) setWebglError(msg);
+      });
+      return;
+    }
     const applyGraphicsQuality = (q: GraphicsQuality) => {
       const baseDpr = window.devicePixelRatio || 1;
       if (!studio.isSoftwareGl) {
@@ -1267,17 +1315,26 @@ export default function OpenWorld3D({
 
     const trainGroup = createIndianExpressTrain();
     scene.add(trainGroup);
+    const freightTrainGroup = createFreightTrainMesh();
+    freightTrainGroup.visible = false;
+    scene.add(freightTrainGroup);
 
     // 5. All Iconic 3-Zone Landmarks
     let lastHouseColor = worldRef.current.modifiers.houseColor || '#F8FAFC';
+    const tvRig = createAnimatedTvRig();
     const safehouseCtrl = createIndianSafehouse(lastHouseColor);
     safehouseCtrl.group.position.set(0, 0, -2);
+    const house1Tv = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.35, 1.28)), tvRig.material);
+    house1Tv.position.set(1.2, 1.9, -8.78);
+    safehouseCtrl.group.add(house1Tv);
     scene.add(safehouseCtrl.group);
 
     const house2 = createVillaHouseMesh(0xfef3c7, 0x0f172a);
     house2.position.set(HOUSE2_POS.x, 0, HOUSE2_POS.z);
+    house2.add(createVillaInteriorExtras(tvRig.material));
     const house3 = createVillaHouseMesh(0xe0f2fe, 0x1e293b);
     house3.position.set(HOUSE3_POS.x, 0, HOUSE3_POS.z);
+    house3.add(createVillaInteriorExtras(tvRig.material));
     scene.add(house2, house3);
 
     const petrolPump = createPetrolPump();
@@ -1287,9 +1344,10 @@ export default function OpenWorld3D({
     const jetliner = createAirportJetliner();
     jetliner.position.set(166, 0, -82);
     jetliner.rotation.y = Math.PI * 0.22;
-    const airportTerm = createAirportTerminal();
-    airportTerm.position.set(184, 0, -20);
-    scene.add(jetliner, airportTerm);
+    const airportComplex = createEnterableAirportComplex();
+    airportComplex.terminal.position.set(184, 0, -20);
+    airportComplex.hangar.position.set(184, 0, 28);
+    scene.add(jetliner, airportComplex.terminal, airportComplex.hangar);
 
     const milBase = createMilitaryBaseCompound();
     milBase.position.set(MILITARY_BASE_CENTER.x, 0, MILITARY_BASE_CENTER.z);
@@ -1311,6 +1369,7 @@ export default function OpenWorld3D({
     showroom.position.set(42, 0, 42);
     scene.add(showroom);
 
+    let policeBuilt = false;
     for (const b of layout.buildings) {
       if (b.isStore) {
         const st = createWeaponStoreMesh();
@@ -1320,9 +1379,10 @@ export default function OpenWorld3D({
         const hosp = createCityHospital();
         hosp.position.set(b.x, 0, b.z);
         scene.add(hosp);
-      } else if (b.isPoliceStation) {
-        const ps = createPoliceStation();
-        ps.position.set(b.x, 0, b.z);
+      } else if (b.isPoliceStation && !policeBuilt) {
+        policeBuilt = true;
+        const ps = createEnterablePoliceStation();
+        ps.position.set(42, 0, -84);
         scene.add(ps);
       } else if (b.isConstruction) {
         const crane = createConstructionCrane();
@@ -1499,6 +1559,9 @@ export default function OpenWorld3D({
       number,
       { group: THREE.Group; mat: THREE.MeshStandardMaterial }
     >();
+    const missionCoinMeshes = new Map<number, THREE.Mesh>();
+    const blockMeshes = new Map<number, THREE.Group>();
+    const fx = new OpenWorldFxManager(scene);
 
     // Drift Skid Marks & Tire Smoke Particle Buffers (Circular InstancedMeshes)
     const MAX_SKIDS = 200;
@@ -1614,6 +1677,7 @@ export default function OpenWorld3D({
         kind: 'suv' | 'heli' | 'officer';
         vehHandle?: VehicleMeshHandle;
         charHandle?: ProceduralCharacterHandle;
+        lightbar?: { redMat: THREE.MeshBasicMaterial; blueMat: THREE.MeshBasicMaterial };
         root: THREE.Group;
         hbRoot: THREE.Group;
         hb: HealthBarRig;
@@ -1677,6 +1741,19 @@ export default function OpenWorld3D({
             entry.handle.rotors[0].rotation.y += rotorSpin * dt;
             if (entry.handle.rotors[1]) entry.handle.rotors[1].rotation.x += rotorSpin * 1.4 * dt;
           }
+        }
+
+        if (v.category === 'boat' && Math.abs(v.speed) > 2.2 && isInWaterZone(v.x, v.z) && Math.random() < dt * 14) {
+          fx.spawnBoatWake(v.x, v.z, v.rotY);
+        }
+        if (
+          isTwoWheelerCategory(v.category) &&
+          v.y < 0.35 &&
+          Math.abs(v.speed) > 8 &&
+          Math.abs(v.pitch) > 0.28 &&
+          Math.random() < dt * 16
+        ) {
+          fx.spawnWheelieSparks(v.x, v.y, v.z, v.rotY);
         }
 
         // Emit drift skid marks & tire smoke
@@ -1800,6 +1877,7 @@ export default function OpenWorld3D({
         kind: WorldCreature['kind'];
         creatureRig?: ProceduralCreatureRig;
         npcChar?: ProceduralCharacterHandle;
+        bossMesh?: THREE.Group;
         hb: HealthBarRig;
       }
     >();
@@ -1864,10 +1942,12 @@ export default function OpenWorld3D({
         .map((v) => `${v.id}:${v.mods!.finish}:${v.mods!.frontWheelScale}:${v.mods!.rearWheelScale}:${v.mods!.rimStyle}:${v.mods!.suspensionLift}`)
         .join(',');
       return `${w.vehicles.length}|${w.players.map((p) => `${p.id}:${p.vehicleId ?? ''}:${p.seatIndex ?? 0}`).join(',')}|${w.dynamicRamps.length}|${w.rgsProps.length}|${
-        w.glooWalls?.length ?? 0
-      }|${w.lootChests?.length ?? 0}|${w.destroyedBuildingIds?.length ?? 0}|${
+        w.blocks?.length ?? 0
+      }|${w.glooWalls?.length ?? 0}|${w.lootChests?.length ?? 0}|${w.destroyedBuildingIds?.length ?? 0}|${
         w.creatures.length
       }|${w.policeUnits.length}|${w.stars.filter((s) => s.active).length}|${
+        w.train.trainKind ?? 'express'
+      }|${w.modifiers.rampCourse ?? 1}|${w.modifiers.horrorMode ? 1 : 0}|${w.mission?.status ?? 'idle'}|${
         w.modifiers.nightMode ? 1 : 0
       }${w.modifiers.slowMotion ? 1 : 0}${w.modifiers.superJumpLevel}${w.modifiers.moonGravity ? 1 : 0}${w.modifiers.zombieMode ? 1 : 0}|${
         w.modifiers.houseColor
@@ -2100,13 +2180,18 @@ export default function OpenWorld3D({
         safehouseCtrl.setWallColor(lastHouseColor);
       }
 
-      // Smooth Day / Night Transition (Code 9)
-      const targetNight = world.modifiers.nightMode ? 1 : 0;
-      if (Math.abs(nightBlend - targetNight) > 0.002) {
+      tvRig.update(elapsedSec);
+
+      // Smooth Day / Night / Horror Transition (Code 9 & Mega Ramp 5)
+      const targetNight = world.modifiers.nightMode || world.modifiers.horrorMode ? 1 : 0;
+      if (Math.abs(nightBlend - targetNight) > 0.002 || world.modifiers.horrorMode) {
         nightBlend = studio.isSoftwareGl
           ? targetNight
           : THREE.MathUtils.damp(nightBlend, targetNight, 7.5, Math.min(0.35, rawDt));
         _currentSky.copy(_daySky).lerp(_nightSky, nightBlend);
+        if (world.modifiers.horrorMode) {
+          _currentSky.lerp(_horrorSky, 0.72);
+        }
         (scene.background as THREE.Color).copy(_currentSky);
         fog.color.copy(_currentSky);
         hemi.color.copy(_dayHemiSky).lerp(_nightHemiSky, nightBlend);
@@ -2238,6 +2323,7 @@ export default function OpenWorld3D({
       }
       for (const [pid, entry] of rgsPropMeshes.entries()) {
         if (!activePropIds.has(pid)) {
+          fx.spawnDebrisBurst(entry.group.position.x, entry.group.position.y, entry.group.position.z, 7);
           scene.remove(entry.group);
           rgsPropMeshes.delete(pid);
         }
@@ -2427,9 +2513,54 @@ export default function OpenWorld3D({
         }
       }
 
-      // Sync Express Train & Collectible Stars
+      // Sync Express & Freight Train + Mission Coins + Sandbox Blocks + Collectible Stars
+      const isFreight = world.train.trainKind === 'freight';
+      trainGroup.visible = !isFreight;
+      freightTrainGroup.visible = isFreight;
       trainGroup.position.set(world.train.x, 0, world.train.z);
       trainGroup.rotation.y = world.train.rotY;
+      freightTrainGroup.position.set(world.train.x, 0, world.train.z);
+      freightTrainGroup.rotation.y = world.train.rotY;
+
+      const activeCoinIds = new Set<number>();
+      if (world.mission?.status === 'active') {
+        for (const coin of world.mission.coins) {
+          if (coin.collected) continue;
+          activeCoinIds.add(coin.id);
+          let cm = missionCoinMeshes.get(coin.id);
+          if (!cm) {
+            cm = createMissionCoinMesh(coin);
+            scene.add(cm);
+            missionCoinMeshes.set(coin.id, cm);
+          }
+          cm.rotation.y += dt * 3.0;
+          cm.position.y = coin.y + Math.sin(now * 0.004 + coin.id) * 0.2;
+        }
+      }
+      for (const [cid, cm] of missionCoinMeshes.entries()) {
+        if (!activeCoinIds.has(cid)) {
+          scene.remove(cm);
+          missionCoinMeshes.delete(cid);
+        }
+      }
+
+      const activeBlockIds = new Set<number>();
+      for (const bk of world.blocks ?? []) {
+        activeBlockIds.add(bk.id);
+        let bm = blockMeshes.get(bk.id);
+        if (!bm) {
+          bm = createSandboxBlockMesh(bk.kind);
+          bm.position.set(bk.x, bk.y, bk.z);
+          scene.add(bm);
+          blockMeshes.set(bk.id, bm);
+        }
+      }
+      for (const [bid, bm] of blockMeshes.entries()) {
+        if (!activeBlockIds.has(bid)) {
+          scene.remove(bm);
+          blockMeshes.delete(bid);
+        }
+      }
 
       for (const s of world.stars) {
         const mesh = starMeshes.get(s.id);
@@ -2443,7 +2574,7 @@ export default function OpenWorld3D({
       // Sync Vehicles
       syncVehicleMeshes(world.vehicles, dt, elapsedSec);
 
-      // Sync Police Units (SUV, Helicopter, Officer)
+      // Sync Police Units (SUV, Helicopter, Officer + Strobe Lightbars)
       const activeCopIds = new Set<string>();
       for (const cop of world.policeUnits) {
         activeCopIds.add(cop.id);
@@ -2460,6 +2591,9 @@ export default function OpenWorld3D({
           hbRoot.add(hb.group);
           if (cop.kind === 'officer') {
             const charHandle = createProceduralHeroCharacter('police', true);
+            if (cop.gender === 'female') {
+              charHandle.root.scale.set(0.92, 0.96, 0.92);
+            }
             scene.add(charHandle.root, hbRoot);
             entry = { kind: cop.kind, charHandle, root: charHandle.root, hbRoot, hb };
           } else {
@@ -2469,8 +2603,9 @@ export default function OpenWorld3D({
               '#1D4ED8',
               'none'
             );
+            const lightbar = attachPoliceLightbarRig(vehHandle.root, cop.kind === 'heli');
             scene.add(vehHandle.root, hbRoot);
-            entry = { kind: cop.kind, vehHandle, root: vehHandle.root, hbRoot, hb };
+            entry = { kind: cop.kind, vehHandle, lightbar, root: vehHandle.root, hbRoot, hb };
           }
           policeHandles.set(cop.id, entry);
         }
@@ -2479,6 +2614,7 @@ export default function OpenWorld3D({
         if (entry.vehHandle) {
           for (const w of entry.vehHandle.wheels) w.rotation.x -= cop.speed * dt * 1.6;
           for (const rt of entry.vehHandle.rotors) rt.rotation.y += 22 * dt;
+          if (entry.lightbar) updatePoliceLightbarRig(entry.lightbar, elapsedSec);
         } else if (entry.charHandle) {
           entry.charHandle.update(dt, cop.speed > 1 ? 0.8 : 0, elapsedSec * 10);
         }
@@ -2495,13 +2631,14 @@ export default function OpenWorld3D({
         }
       }
 
-      // Sync Pure Procedural Creatures (Dinosaurs, Dragon 0701, Animals, NPCs, Zombies, Soldiers)
+      // Sync Pure Procedural Creatures (Dinosaurs, Dragon 0701, Godzilla Boss, Animals, NPCs, Zombies, Soldiers)
       const activeCreatureIds = new Set<string>();
       const phaseBase = now * 0.01;
       for (const c of world.creatures) {
         activeCreatureIds.add(c.id);
+        const isGodzilla = c.id.startsWith('godzilla_');
         let entry = creatureRigs.get(c.id);
-        if (!entry || entry.kind !== c.kind) {
+        if (!entry || entry.kind !== c.kind || (isGodzilla && !entry.bossMesh)) {
           if (entry) {
             scene.remove(entry.container);
             entry.hb.mat.dispose();
@@ -2509,22 +2646,28 @@ export default function OpenWorld3D({
             entry.npcChar?.dispose();
           }
           const grp = new THREE.Group();
-          const shadowSize =
-            c.kind === 'trex' || c.kind === 'spinosaurus' || c.kind === 'brachiosaurus' || c.kind === 'dragon'
-              ? 2.2
-              : 0.72;
+          const shadowSize = isGodzilla
+            ? 4.2
+            : c.kind === 'trex' || c.kind === 'spinosaurus' || c.kind === 'brachiosaurus' || c.kind === 'dragon'
+            ? 2.2
+            : 0.72;
           grp.add(createContactShadow(shadowSize));
-          const hbY =
-            c.kind === 'brachiosaurus'
-              ? 8.2
-              : c.kind === 'trex' || c.kind === 'spinosaurus' || c.kind === 'dragon'
-              ? 5.6
-              : 2.35;
+          const hbY = isGodzilla
+            ? 17.5
+            : c.kind === 'brachiosaurus'
+            ? 8.2
+            : c.kind === 'trex' || c.kind === 'spinosaurus' || c.kind === 'dragon'
+            ? 5.6
+            : 2.35;
           const hb = createHealthBarRig(hbY, shadowSize > 1.5 ? 1.7 : 0.9);
           grp.add(hb.group);
           scene.add(grp);
 
-          if (c.kind === 'npc') {
+          if (isGodzilla) {
+            const bossMesh = createGodzillaBossMesh();
+            grp.add(bossMesh);
+            entry = { container: grp, kind: c.kind, bossMesh, hb };
+          } else if (c.kind === 'npc') {
             const npcOutfits: OutfitId[] = ['casual', 'suit', 'swat', 'punk'];
             const npcChar = createProceduralHeroCharacter(
               npcOutfits[c.variant % npcOutfits.length],
@@ -2543,12 +2686,14 @@ export default function OpenWorld3D({
         entry.container.position.set(c.x, c.y, c.z);
         entry.container.rotation.y = c.rotY;
         const cDist = camera.position.distanceTo(entry.container.position);
-        const showCreatureHb = c.hp < c.maxHp || cDist < 34;
+        const showCreatureHb = c.hp < c.maxHp || cDist < 34 || isGodzilla;
         entry.hb.group.visible = showCreatureHb;
         if (showCreatureHb) {
           updateHealthBarRig(entry.hb, c.hp, c.maxHp);
         }
-        if (entry.npcChar) {
+        if (entry.bossMesh) {
+          entry.bossMesh.position.y = Math.sin(elapsedSec * 2.2) * 0.25;
+        } else if (entry.npcChar) {
           const spdNorm = c.state === 'idle' || c.state === 'dance' ? 0 : c.state === 'run' || c.state === 'flee' ? 0.95 : 0.45;
           entry.npcChar.update(dt, spdNorm, phaseBase + c.variant, {
             dancing: c.state === 'dance',
@@ -2556,6 +2701,9 @@ export default function OpenWorld3D({
           });
         } else if (entry.creatureRig) {
           entry.creatureRig.update(dt, c.state, phaseBase + c.variant);
+          if (c.kind === 'dragon' && Math.random() < dt * 10) {
+            fx.spawnDragonEmbers(c.x, c.y + 3.0, c.z);
+          }
         }
       }
       for (const [cid, entry] of creatureRigs.entries()) {
@@ -2643,6 +2791,9 @@ export default function OpenWorld3D({
         mesh.position.set(pr.x, pr.y, pr.z);
         const horizSpd = Math.hypot(pr.vx, pr.vz) || 0.001;
         mesh.rotation.set(-Math.atan2(pr.vy, horizSpd), Math.atan2(pr.vx, pr.vz), 0, 'YXZ');
+        if (pr.kind === 'firebreath' && Math.random() < dt * 24) {
+          fx.spawnDragonEmbers(pr.x, pr.y, pr.z);
+        }
       }
       if (muzzleFlashMesh.visible && now > muzzleFlashUntilRef.current) {
         muzzleFlashMesh.visible = false;
@@ -2788,6 +2939,9 @@ export default function OpenWorld3D({
             rgbMode: p.outfitId === 'rgb',
             elapsedSec,
           });
+          if (p.isSwimming && Math.abs(p.speed) > 1.2 && Math.random() < dt * 12) {
+            fx.spawnSplashBurst(p.x, isInHouse1Pool(p.x, p.y, p.z) ? 0.35 : 0.2, p.z, 3);
+          }
         }
       }
 
@@ -2942,13 +3096,22 @@ export default function OpenWorld3D({
         }
       }
 
+      fx.update(dt);
+
       if (now - lastUiSync > 100) {
         lastUiSync = now;
         setNitroPct(Math.round(nitroPctRef.current));
         setSnapshot(world);
       }
 
-      studio.renderer.render(scene, camera);
+      if (!studio.isContextLost()) {
+        try {
+          studio.renderer.render(scene, camera);
+        } catch (err) {
+          setWebglError(err instanceof Error ? err.message : 'WebGL render failed');
+          return;
+        }
+      }
       studio.scheduleNextFrame(animate);
     };
 
@@ -2997,12 +3160,16 @@ export default function OpenWorld3D({
       dynamicRampMeshes.clear();
       destroyedRubbleMeshes.clear();
       expMeshes.forEach((e) => e.mat.dispose());
+      missionCoinMeshes.clear();
+      blockMeshes.clear();
+      fx.dispose();
+      tvRig.dispose();
       ownedGeos.forEach((g) => g.dispose());
       ownedMats.forEach((m) => m.dispose());
       ownedTex.forEach((t) => t.dispose());
       studio.dispose();
     };
-  }, [buildLocalInputPayload, controller, isHost, localPlayerId, sampleAnalogControls, seed]);
+  }, [buildLocalInputPayload, controller, isHost, localPlayerId, retrySeq, sampleAnalogControls, seed]);
 
   // Nearest Vehicle / Mount Detection
   let nearestVeh: OpenWorldVehicle | null = null;
@@ -3088,11 +3255,12 @@ export default function OpenWorld3D({
           phoneColor: snapshot.modifiers.phoneColor,
           ramps: snapshot.dynamicRamps.map((r) => ({ x: r.x, z: r.z, yaw: r.rotY })),
           props: snapshot.rgsProps.map((p) => ({ kind: p.kind, x: p.x, z: p.z, yaw: p.rotY })),
+          blocks: (snapshot.blocks ?? []).map((b) => ({ kind: b.kind, x: b.x, y: b.y, z: b.z })),
         },
         null,
         2
       ),
-    [snapshot.dynamicRamps, snapshot.modifiers.houseColor, snapshot.modifiers.phoneColor, snapshot.rgsProps]
+    [snapshot.blocks, snapshot.dynamicRamps, snapshot.modifiers.houseColor, snapshot.modifiers.phoneColor, snapshot.rgsProps]
   );
 
   const otherPlayersWithDist = useMemo(() => {
@@ -3189,6 +3357,33 @@ export default function OpenWorld3D({
           onPointerCancel={onCanvasPointerEnd}
           className="h-full w-full touch-none select-none cursor-grab active:cursor-grabbing"
         />
+        {webglError && (
+          <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#0B1120]/96 p-6 text-center text-white">
+            <h3 className="font-display text-lg font-bold text-amber-300">
+              3D Graphics Context Unavailable
+            </h3>
+            <p className="mt-1.5 max-w-md text-xs text-slate-300">{webglError}</p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setWebglError(null);
+                  setRetrySeq((n) => n + 1);
+                }}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400"
+              >
+                Retry 3D View
+              </button>
+              <button
+                type="button"
+                onClick={onExitToLobby}
+                className="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+              >
+                Back to Lobby
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* SNIPER SCOPE OVERLAY OR TPS CROSSHAIR + RECOIL + RED X HIT MARKER */}
         {isSniperScoped ? (
@@ -3229,7 +3424,7 @@ export default function OpenWorld3D({
           </div>
         ) : null}
 
-        {/* STREET RACE COUNTDOWN / WINNER BANNER */}
+        {/* STREET RACE COUNTDOWN / MODE HUD OVERLAY */}
         {activeRace && activeRace.status === 'countdown' && (
           <div className="pointer-events-none fixed top-16 left-1/2 z-20 -translate-x-1/2 rounded-2xl border border-amber-400/60 bg-[#070D19]/92 px-5 py-2 text-center shadow-2xl">
             <p className="font-mono text-2xl font-black text-amber-400">
@@ -3237,6 +3432,21 @@ export default function OpenWorld3D({
             </p>
           </div>
         )}
+
+        <ModeHudOverlay
+          gameMode={snapshot.modifiers.gameMode}
+          rampCourse={snapshot.modifiers.rampCourse}
+          mission={snapshot.mission}
+          dragRace={snapshot.dragRace}
+          isSwimming={me?.isSwimming}
+          lastJumpDistM={me?.lastJumpDistM}
+          bestJumpDistM={me?.bestJumpDistM}
+          blockCount={snapshot.blocks?.length ?? 0}
+          onRetryDrag={() => queueCommand('start_drag', '1')}
+          onSelectRampCourse={(c: MegaRampCourseId) => queueCommand('select_ramp_course', String(c))}
+          onPlaceBlock={(k: BlockKind) => queueCommand('place_block', k)}
+          onRemoveBlock={() => queueCommand('remove_block', 'last')}
+        />
 
         {/* WASTED -> HOSPITAL OVERLAY */}
         {isWasted && (
@@ -3618,6 +3828,13 @@ export default function OpenWorld3D({
           onDetonateSticky={() => queueCommand('detonate_sticky', 'all')}
           onEquipStickyWeapon={() => queueCommand('weapon', 'stickybomb')}
           onStartRace={() => queueCommand('start_race', '1')}
+          rampCourse={snapshot.modifiers.rampCourse}
+          missionState={snapshot.mission}
+          dragRace={snapshot.dragRace}
+          onStartMission={(m: MissionType) => queueCommand('start_mission', m)}
+          onSelectRampCourse={(c: MegaRampCourseId) => queueCommand('select_ramp_course', String(c))}
+          onStartDrag={() => queueCommand('start_drag', '1')}
+          onChangeGameMode={(mode: GameModeId) => queueCommand('game_mode', mode)}
           onSelectOutfit={(outfit) => queueCommand('outfit', outfit)}
           onSelectScale={(scale: PlayerScaleMode) => queueCommand('scale', scale)}
           onToggleDrone={() => setCameraMode((m) => (m === 3 ? 0 : 3))}
@@ -3631,6 +3848,7 @@ export default function OpenWorld3D({
           controlLayout={controlLayout}
           sfxVolume={sfxVolume}
           gameMode={snapshot.modifiers.gameMode}
+          rampCourse={snapshot.modifiers.rampCourse}
           nightMode={snapshot.modifiers.nightMode}
           onClose={() => setSettingsOpen(false)}
           onChangeGraphics={setGraphicsQuality}
@@ -3638,6 +3856,7 @@ export default function OpenWorld3D({
           onChangeControlLayout={setControlLayout}
           onChangeVolume={setSfxVolume}
           onChangeGameMode={(mode: GameModeId) => queueCommand('game_mode', mode)}
+          onSelectRampCourse={(c: MegaRampCourseId) => queueCommand('select_ramp_course', String(c))}
           onToggleNight={() => queueCommand('cheat', '9')}
           onOpenFullMap={() => setMapOpen(true)}
           onExitToLobby={handleExit}

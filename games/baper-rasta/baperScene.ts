@@ -58,10 +58,10 @@ export function createBaperSceneRuntime(
 ): BaperSceneRuntime {
   const w = host.clientWidth || 960;
   const h = host.clientHeight || 540;
-  const studio = createStudioRenderer(host, w, h, { maxPixelRatio: 1.5 });
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#7dd3fc');
   scene.fog = new THREE.Fog('#bae6fd', 45, 220);
+  const studio = createStudioRenderer(host, scene, { maxPixelRatio: 1.5 });
 
   const camera = new THREE.PerspectiveCamera(58, w / h, 0.25, 340);
   const hemi = new THREE.HemisphereLight(0xfef9c3, 0x334155, 1.3);
@@ -359,7 +359,9 @@ export function createBaperSceneRuntime(
         camera.lookAt(localP.x, 1.35, rearGlance ? 14 : -8);
       }
 
-      studio.renderer.render(scene, camera);
+      if (!studio.isContextLost()) {
+        studio.renderer.render(scene, camera);
+      }
     },
     captureScreenshot() {
       try {

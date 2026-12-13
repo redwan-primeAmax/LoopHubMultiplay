@@ -13,13 +13,19 @@ import {
 } from './cheats';
 import {
   AiRaceOpponent,
+  BlockKind,
   CityBuilding,
   CityStar,
+  DragRaceState,
   ExplosiveProp,
+  GameModeId,
   GlooWall,
   HitEvent,
   LootChest,
   LootChestReward,
+  MegaRampCourseId,
+  MissionState,
+  MissionType,
   OpenWorldCommand,
   OpenWorldFastDelta,
   OpenWorldInput,
@@ -31,6 +37,7 @@ import {
   PoliceUnit,
   RgsProp,
   RgsPropKind,
+  SandboxBlock,
   StickyBomb,
   StreetRaceState,
   StuntRamp,
@@ -46,6 +53,17 @@ import {
   WorldExplosion,
   WorldProjectile,
 } from './types';
+import { buildEnterableInteriorData, isInHouse1Pool } from './worldInteriors';
+import {
+  buildMegaRampCourse,
+  createIdleDragState,
+  createIdleMissionState,
+  createSandboxBlockData,
+  sandboxBlocksToBuildings,
+  startMissionByType,
+  stepHighwayDragMode,
+  stepMissionState,
+} from './missionsAndModes';
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -126,7 +144,8 @@ export function sampleTrainTransform(
   progress: number,
   direction: -1 | 0 | 1 = 1,
   speedTier: 'slow' | 'express' | 'bullet' = 'express',
-  hornAtMs = 0
+  hornAtMs = 0,
+  trainKind: 'express' | 'freight' = 'express'
 ): TrainState {
   const p = ((progress % 1) + 1) % 1;
   const H = RAIL_TRACK_HALF;
@@ -190,7 +209,7 @@ export function sampleTrainTransform(
     tz = Math.cos(a);
   }
 
-  return { progress: p, x, z, rotY: Math.atan2(-tx, -tz), direction, speedTier, hornAtMs };
+  return { progress: p, x, z, rotY: Math.atan2(-tx, -tz), direction, speedTier, trainKind, hornAtMs };
 }
 
 export function generateCityLayout(seed: number): CityLayout {
@@ -270,7 +289,7 @@ export function generateCityLayout(seed: number): CityLayout {
     skipRender: true,
   });
 
-  // 4. International Airport Terminal, Control Tower & Hangar (City 3 East)
+  // 4. International Airport Control Tower (hollow Terminal & open Hangar added via worldInteriors)
   buildings.push({
     id: bId++,
     x: 184,
@@ -282,29 +301,9 @@ export function generateCityLayout(seed: number): CityLayout {
     roofAccent: 0x0284c7,
     isAirportTower: true,
   });
-  buildings.push({
-    id: bId++,
-    x: 184,
-    z: 28,
-    w: 16,
-    d: 26,
-    h: 10.5,
-    color: 0x64748b,
-    roofAccent: 0xf59e0b,
-    isHangar: true,
-  });
-  buildings.push({
-    id: bId++,
-    x: 184,
-    z: -20,
-    w: 16,
-    d: 34,
-    h: 9.0,
-    color: 0xe2e8f0,
-    roofAccent: 0x0f172a,
-    isAirportTerminal: true,
-    skipRender: true,
-  });
+  const enterableData = buildEnterableInteriorData(bId);
+  bId = enterableData.nextId;
+  buildings.push(...enterableData.buildings);
 
   // 5. Military Base Bunker & Walls (City 3 Northeast)
   buildings.push({
@@ -415,7 +414,10 @@ export function generateCityLayout(seed: number): CityLayout {
         glbVariant,
         rotY: hasFixedLandmarkMesh ? 0 : Math.floor(rng() * 4) * (Math.PI / 2),
         isHospital,
+        // Police Station uses hollow walkable colliders from worldInteriors; mark skipRender & zero solid wall here
         isPoliceStation,
+        skipRender: isPoliceStation ? true : undefined,
+        minY: isPoliceStation ? 50 : undefined,
         isConstruction,
       });
 
@@ -490,6 +492,7 @@ export function generateCityLayout(seed: number): CityLayout {
     { id: 8, x: -135, z: -48, w: 11, l: 22, h: 9.5, rotY: Math.PI, color: 0xec4899 },
     // Car Showroom Interior 2F Ramp
     { id: 9, x: 44.2, z: 48.2, w: 4.2, l: 10.5, h: 4.6, rotY: Math.PI / 2, color: 0x64748b },
+    ...enterableData.ramps,
   ];
 
   return { buildings, ramps, treeSpots, lampSpots };
@@ -762,16 +765,21 @@ export function createInitialOpenWorld(
     makeVehicleFromSpec('veh_scorpio', VEHICLE_CHEATS['333'], 21, -24, 0),
     makeVehicleFromSpec('veh_lambo', VEHICLE_CHEATS['3333'], -21, -62, 0),
     makeVehicleFromSpec('veh_police', VEHICLE_CHEATS['100'], 24, -84, -Math.PI / 2),
+    makeVehicleFromSpec('veh_police_2', VEHICLE_CHEATS['101'] || VEHICLE_CHEATS['100'], 34, -73, Math.PI),
+    makeVehicleFromSpec('veh_police_3', VEHICLE_CHEATS['101'] || VEHICLE_CHEATS['100'], 50, -73, Math.PI),
     makeVehicleFromSpec('veh_bugatti', VEHICLE_CHEATS['4444'], 146, 62, 0),
     makeVehicleFromSpec('veh_heli', VEHICLE_CHEATS['8000'], 162, 8, -Math.PI / 2),
-    makeVehicleFromSpec('veh_plane', VEHICLE_CHEATS['555'], 146, -18, 0),
+    makeVehicleFromSpec('veh_plane', VEHICLE_CHEATS['555'], 182, 28, Math.PI / 2),
     makeVehicleFromSpec('veh_jet', VEHICLE_CHEATS['8002'], 155, -140, 0),
     makeVehicleFromSpec('veh_tank', VEHICLE_CHEATS['4040'], 165, -142, 0),
     makeVehicleFromSpec('veh_boat', VEHICLE_CHEATS['3001'], 0, 178, Math.PI),
     makeVehicleFromSpec('veh_monster', monsterTharSpec, -135, 44, 0),
-    // Showroom display vehicles
-    makeVehicleFromSpec('veh_show_1', VEHICLE_CHEATS['4444'], 40, 38, -Math.PI / 2),
-    makeVehicleFromSpec('veh_show_2', VEHICLE_CHEATS['8811'], 40, 45, -Math.PI / 2),
+    // Stocked 2-Story Showroom Supercars & Superbikes (GF + 2F)
+    makeVehicleFromSpec('veh_show_1', VEHICLE_CHEATS['4444'], 37, 37, -Math.PI / 2),
+    makeVehicleFromSpec('veh_show_2', VEHICLE_CHEATS['8811'], 37, 44, -Math.PI / 2),
+    makeVehicleFromSpec('veh_show_3', VEHICLE_CHEATS['3333'], 42, 37, -Math.PI / 2),
+    { ...makeVehicleFromSpec('veh_show_4', VEHICLE_CHEATS['7000'], 39, 38, -Math.PI / 2), y: 4.7 },
+    { ...makeVehicleFromSpec('veh_show_5', VEHICLE_CHEATS['3000'], 44, 38, -Math.PI / 2), y: 4.7 },
   ];
 
   for (let t = 0; t < 14; t++) {
@@ -969,12 +977,15 @@ export function createInitialOpenWorld(
       houseColor: '#F8FAFC',
       phoneColor: '#0F172A',
       gameMode: 'freeroam',
+      rampCourse: 1,
+      horrorMode: false,
     },
     players: worldPlayers,
     vehicles,
     stars,
     dynamicRamps: [],
     rgsProps: [],
+    blocks: [],
     stickyBombs: [],
     explosiveProps,
     glooWalls: [],
@@ -988,7 +999,9 @@ export function createInitialOpenWorld(
     hitEvents: [],
     stuntRings,
     streetRace,
-    train: sampleTrainTransform(0.08, 1, 'express', 0),
+    missionState: createIdleMissionState(),
+    dragRace: createIdleDragState(),
+    train: sampleTrainTransform(0.08, 1, 'express', 0, 'express'),
     lastToast: null,
   };
 }
@@ -1379,6 +1392,11 @@ export function stepOpenWorld(
   const stars = world.stars.map((s) => ({ ...s }));
   const dynamicRamps = world.dynamicRamps.map((r) => ({ ...r }));
   const rgsProps = world.rgsProps.map((p) => ({ ...p }));
+  const blocks: SandboxBlock[] = (world.blocks ?? []).map((bk) => ({ ...bk }));
+  const missionState: MissionState = world.missionState
+    ? { ...world.missionState, coins: world.missionState.coins.map((c) => ({ ...c })) }
+    : createIdleMissionState();
+  const dragRace: DragRaceState = world.dragRace ? { ...world.dragRace } : createIdleDragState();
   const stickyBombs: StickyBomb[] = (world.stickyBombs ?? [])
     .map((sb) => ({ ...sb, ttl: sb.ttl - rawDt }))
     .filter((sb) => sb.ttl > 0);
@@ -1464,6 +1482,7 @@ export function stepOpenWorld(
 
   let trainDir: -1 | 0 | 1 = world.train.direction ?? 1;
   let trainSpeedTier: 'slow' | 'express' | 'bullet' = world.train.speedTier ?? 'express';
+  let trainKind: 'express' | 'freight' = world.train.trainKind ?? 'express';
   let trainHornAtMs = world.train.hornAtMs ?? 0;
 
   const nextElapsedMs = world.elapsedMs + rawDt * 1000;
@@ -1535,7 +1554,10 @@ export function stepOpenWorld(
   };
 
   let allRamps = buildAllRamps(layout, dynamicRamps, rgsProps, nextElapsedMs);
-  let rgsBuildings = buildCollisionBuildings(layout, destroyedSet, rgsProps, nextElapsedMs);
+  let rgsBuildings = [
+    ...buildCollisionBuildings(layout, destroyedSet, rgsProps, nextElapsedMs),
+    ...sandboxBlocksToBuildings(blocks),
+  ];
 
   const detachPlayerFromVehicle = (p: OpenWorldPlayer) => {
     if (p.mountCreatureId) {
@@ -1725,6 +1747,7 @@ export function stepOpenWorld(
               phoneColor?: string;
               ramps?: Array<{ x: number; z: number; yaw: number }>;
               props?: Array<{ kind: string; x: number; z: number; yaw: number }>;
+              blocks?: Array<{ kind: string; x: number; y: number; z: number }>;
             };
             if (parsed.timeMode === 'night') modifiers.nightMode = true;
             if (parsed.houseColor) modifiers.houseColor = parsed.houseColor;
@@ -1744,8 +1767,17 @@ export function stepOpenWorld(
                 }
               });
             }
+            if (Array.isArray(parsed.blocks)) {
+              blocks.length = 0;
+              parsed.blocks.slice(0, 120).forEach((bk, idx) => {
+                blocks.push({ id: 900 + idx, kind: (bk.kind as BlockKind) || 'block_concrete', x: bk.x, y: bk.y, z: bk.z });
+              });
+            }
             allRamps = buildAllRamps(layout, dynamicRamps, rgsProps, nextElapsedMs);
-            rgsBuildings = buildCollisionBuildings(layout, destroyedSet, rgsProps, nextElapsedMs);
+            rgsBuildings = [
+              ...buildCollisionBuildings(layout, destroyedSet, rgsProps, nextElapsedMs),
+              ...sandboxBlocksToBuildings(blocks),
+            ];
           } catch {
             // Ignore malformed hydration
           }
@@ -2053,9 +2085,15 @@ export function stepOpenWorld(
           else if (action === 'slow') trainSpeedTier = 'slow';
           else if (action === 'express') trainSpeedTier = 'express';
           else if (action === 'bullet') trainSpeedTier = 'bullet';
-          else if (action === 'horn') {
+          else if (action === 'express_train') {
+            trainKind = 'express';
+            setToast('Switched to Passenger Express Train', p.name);
+          } else if (action === 'freight_train') {
+            trainKind = 'freight';
+            setToast('Switched to Goods Freight Train', p.name);
+          } else if (action === 'horn') {
             trainHornAtMs = nextElapsedMs;
-            setToast('Express Train Horn Sounded!', p.name);
+            setToast(`${trainKind === 'freight' ? 'Freight' : 'Express'} Train Horn Sounded!`, p.name);
           }
         } else if (cmd.kind === 'detonate_sticky') {
           for (let si = stickyBombs.length - 1; si >= 0; si--) {
@@ -2069,8 +2107,12 @@ export function stepOpenWorld(
             setToast(`Detonated ${pendingStickyDetonations.length} Sticky Bomb(s)!`, p.name);
           }
         } else if (cmd.kind === 'game_mode') {
-          const mode = cmd.value as 'freeroam' | 'megaramp' | 'zombies' | 'race';
+          const mode = cmd.value as GameModeId;
           modifiers.gameMode = mode;
+          modifiers.horrorMode = false;
+          for (let vi = vehicles.length - 1; vi >= 0; vi--) {
+            if (vehicles[vi].id.startsWith('drag_tr_')) vehicles.splice(vi, 1);
+          }
           if (mode === 'zombies') {
             modifiers.zombieMode = true;
             setToast('Mode: Zombie Survival!', p.name);
@@ -2080,7 +2122,7 @@ export function stepOpenWorld(
               p.x = -135;
               p.z = 46;
               p.rotY = 0;
-              setToast('Mode: Mega Ramp Park!', p.name);
+              setToast(`Mode: Mega Ramp Course ${modifiers.rampCourse ?? 1}!`, p.name);
             } else if (mode === 'race') {
               p.x = RACE_START_POS.x;
               p.z = RACE_START_POS.z + 6;
@@ -2092,9 +2134,127 @@ export function stepOpenWorld(
               for (const rp of world.players) streetRace.checkpointByPlayer[rp.id] = 0;
               streetRace.aiRacers = spawnAiRaceOpponents(streetRace.checkpoints);
               setToast('Mode: Street Race 3-2-1!', p.name);
+            } else if (mode === 'mission') {
+              const started = startMissionByType('coin_run', creatures, nextElapsedMs);
+              Object.assign(missionState, started);
+              setToast('Mission Started: City Coin Run!', p.name);
+            } else if (mode === 'drag') {
+              const dragStartVeh = p.vehicleId ? vehicles.find((v) => v.id === p.vehicleId) : null;
+              if (dragStartVeh) {
+                dragStartVeh.x = 0;
+                dragStartVeh.z = 112;
+                dragStartVeh.rotY = 0;
+                dragStartVeh.speed = 0;
+              }
+              p.x = 0;
+              p.z = 112;
+              p.rotY = 0;
+              dragRace.status = 'countdown';
+              dragRace.countdownSec = 3.0;
+              dragRace.distanceM = 0;
+              dragRace.startZ = 112;
+              const laneOffsets = [-3.6, 0, 3.6];
+              for (let di = 0; di < 6; di++) {
+                const sp = VEHICLE_CHEATS[TRAFFIC_CHEAT_CODES[di % TRAFFIC_CHEAT_CODES.length]] || VEHICLE_CHEATS['333'];
+                vehicles.push(makeVehicleFromSpec(`drag_tr_${di}`, sp, laneOffsets[di % 3], 60 - di * 36, Math.PI, true));
+              }
+              setToast('Highway Drag Race — Avoid Oncoming Traffic!', p.name);
+            } else if (mode === 'sandbox') {
+              setToast('Block Sandbox Mode — Build with Concrete/Grass/Wood/Tree!', p.name);
             } else {
               setToast('Mode: Open World Free Roam', p.name);
             }
+          }
+        } else if (cmd.kind === 'select_ramp_course') {
+          const courseNum = Math.max(1, Math.min(5, Number(cmd.value) || 1)) as MegaRampCourseId;
+          modifiers.gameMode = 'megaramp';
+          modifiers.rampCourse = courseNum;
+          modifiers.zombieMode = false;
+          rgsProps.length = 0;
+          const course = buildMegaRampCourse(courseNum, nextElapsedMs);
+          rgsProps.push(...course.props);
+          modifiers.horrorMode = course.horrorMode;
+          modifiers.nightMode = course.horrorMode;
+          for (let ci = creatures.length - 1; ci >= 0; ci--) {
+            if (creatures[ci].id.startsWith('godzilla_')) creatures.splice(ci, 1);
+          }
+          if (course.spawnGodzilla) {
+            creatures.push({
+              id: `godzilla_${Math.floor(nextElapsedMs)}`,
+              kind: 'trex',
+              x: -135,
+              y: 0,
+              z: -62,
+              rotY: 0,
+              speed: 3.8,
+              hp: 1200,
+              maxHp: 1200,
+              homeX: -135,
+              homeZ: -62,
+              wanderAngle: 0,
+              state: 'walk',
+              variant: 9,
+            });
+          }
+          allRamps = buildAllRamps(layout, dynamicRamps, rgsProps, nextElapsedMs);
+          rgsBuildings = [
+            ...buildCollisionBuildings(layout, destroyedSet, rgsProps, nextElapsedMs),
+            ...sandboxBlocksToBuildings(blocks),
+          ];
+          p.x = -135;
+          p.z = 46;
+          p.y = 0.2;
+          p.rotY = 0;
+          setToast(`Mega Ramp Course ${courseNum} Loaded!`, p.name);
+          cheatTriggeredBy.push(p.id);
+        } else if (cmd.kind === 'start_mission') {
+          const mType = (cmd.value as MissionType) || 'coin_run';
+          modifiers.gameMode = 'mission';
+          const started = startMissionByType(mType, creatures, nextElapsedMs);
+          Object.assign(missionState, started);
+          setToast(`Mission: ${mType.replace('_', ' ').toUpperCase()} Started!`, p.name);
+          cheatTriggeredBy.push(p.id);
+        } else if (cmd.kind === 'start_drag') {
+          modifiers.gameMode = 'drag';
+          for (let vi = vehicles.length - 1; vi >= 0; vi--) {
+            if (vehicles[vi].id.startsWith('drag_tr_')) vehicles.splice(vi, 1);
+          }
+          const dragStartVeh = p.vehicleId ? vehicles.find((v) => v.id === p.vehicleId) : null;
+          if (dragStartVeh) {
+            dragStartVeh.x = 0;
+            dragStartVeh.z = 112;
+            dragStartVeh.rotY = 0;
+            dragStartVeh.speed = 0;
+          }
+          p.x = 0;
+          p.z = 112;
+          p.rotY = 0;
+          dragRace.status = 'countdown';
+          dragRace.countdownSec = 3.0;
+          dragRace.distanceM = 0;
+          dragRace.startZ = 112;
+          const laneOffsets = [-3.6, 0, 3.6];
+          for (let di = 0; di < 6; di++) {
+            const sp = VEHICLE_CHEATS[TRAFFIC_CHEAT_CODES[di % TRAFFIC_CHEAT_CODES.length]] || VEHICLE_CHEATS['333'];
+            vehicles.push(makeVehicleFromSpec(`drag_tr_${di}`, sp, laneOffsets[di % 3], 60 - di * 36, Math.PI, true));
+          }
+          setToast('Highway Drag Restarted!', p.name);
+        } else if (cmd.kind === 'place_block') {
+          const bkKind = (cmd.value as BlockKind) || 'block_concrete';
+          if (blocks.length >= 120) blocks.shift();
+          blocks.push(createSandboxBlockData(bkKind, p.x, p.y, p.z, p.rotY, blocks, nextElapsedMs));
+          rgsBuildings = [
+            ...buildCollisionBuildings(layout, destroyedSet, rgsProps, nextElapsedMs),
+            ...sandboxBlocksToBuildings(blocks),
+          ];
+          cheatTriggeredBy.push(p.id);
+        } else if (cmd.kind === 'remove_block') {
+          if (blocks.length > 0) {
+            blocks.pop();
+            rgsBuildings = [
+              ...buildCollisionBuildings(layout, destroyedSet, rgsProps, nextElapsedMs),
+              ...sandboxBlocksToBuildings(blocks),
+            ];
           }
         } else if (cmd.kind === 'start_race') {
           if (streetRace.status === 'idle' || streetRace.status === 'finished') {
@@ -2809,6 +2969,23 @@ export function stepOpenWorld(
       }
     }
 
+    // Swimming Pool (House 1) & Waterfront Water Buoyancy
+    const inPool = !activeVeh && !activeMount && isInHouse1Pool(p.x, p.y, p.z);
+    const inShallowWater = !activeVeh && !activeMount && p.y < 1.3 && isInWaterZone(p.x, p.z);
+    p.isSwimming = inPool || inShallowWater;
+    if (p.isSwimming && p.y < 0.35) {
+      p.y = 0.35;
+      p.vy = Math.max(0, p.vy);
+    }
+
+    // Track Big Ramp Jump Distance (Course 4 & Stunt Ramps)
+    if (activeVeh && isDriverOfVeh) {
+      if (activeVeh.y > 4.2 && activeVeh.vy > 1) {
+        p.lastJumpDistM = Math.max(p.lastJumpDistM ?? 0, Math.round(activeVeh.y * 2.2 + Math.abs(activeVeh.speed) * 0.65));
+        p.bestJumpDistM = Math.max(p.bestJumpDistM ?? 0, p.lastJumpDistM);
+      }
+    }
+
     // House 1 Entry Clears Wanted Stars + Bed/Hospital Healing
     const insideHouse1 = p.x > -9.5 && p.x < 5.5 && p.z > -11.0 && p.z < -0.1 && p.y < 4.2;
     if (insideHouse1 && p.wantedStars > 0) {
@@ -3375,6 +3552,8 @@ export function stepOpenWorld(
   const anyGunfireNearby = projectiles.length > 0;
   const isNpDance = modifiers.npdanceUntilMs > nextElapsedMs;
 
+  const killsThisTick = { zombies: 0, dinos: 0 };
+
   for (let i = creatures.length - 1; i >= 0; i--) {
     const c = creatures[i];
     if (c.riderId) continue;
@@ -3386,8 +3565,20 @@ export function stepOpenWorld(
 
     if (c.hp <= 0) {
       if (c.kind === 'zombie') {
+        killsThisTick.zombies += 1;
         creatures.splice(i, 1);
         continue;
+      } else if (c.kind === 'raptor' || c.kind === 'trex' || c.kind === 'spinosaurus') {
+        killsThisTick.dinos += 1;
+        if (c.id.startsWith('m_dino_') || c.id.startsWith('godzilla_')) {
+          creatures.splice(i, 1);
+          continue;
+        }
+        c.hp = c.maxHp;
+        c.x = c.homeX;
+        c.z = c.homeZ;
+        c.aggroTargetId = null;
+        c.aggroTimer = 0;
       } else if (c.ownerId) {
         creatures.splice(i, 1);
         continue;
@@ -3592,6 +3783,7 @@ export function stepOpenWorld(
     policeUnits.push({
       id: `cop_${Math.floor(world.elapsedMs)}_${policeUnits.length}`,
       kind: isHeli ? 'heli' : policeUnits.length % 2 === 0 ? 'suv' : 'officer',
+      gender: policeUnits.length % 2 === 0 ? 'male' : 'female',
       x: Math.max(-WORLD_BORDER + 14, Math.min(WORLD_BORDER - 14, target.x + Math.cos(angle) * 58)),
       y: isHeli ? 18 : 0,
       z: Math.max(-WORLD_BORDER + 14, Math.min(WORLD_BORDER - 14, target.z + Math.sin(angle) * 58)),
@@ -3758,10 +3950,18 @@ export function stepOpenWorld(
     for (const s of stars) s.active = true;
   }
 
+  const missionRes = stepMissionState(missionState, players, killsThisTick, dt);
+  if (missionRes.finishedText) setToast(missionRes.finishedText, 'Mission Control');
+
+  if (modifiers.gameMode === 'drag') {
+    const dragRes = stepHighwayDragMode(dragRace, players, vehicles, dt);
+    if (dragRes.toast) setToast(dragRes.toast, 'Highway Drag');
+  }
+
   const loopPerimeter = getRailwayLoopLength();
   const trainSpeed = trainDir === 0 ? 0 : trainSpeedTier === 'bullet' ? 46 : trainSpeedTier === 'slow' ? 12 : 24;
   const nextTrainProgress = (world.train.progress + ((trainSpeed * trainDir * dt) / loopPerimeter) + 1) % 1;
-  const train = sampleTrainTransform(nextTrainProgress, trainDir, trainSpeedTier, trainHornAtMs);
+  const train = sampleTrainTransform(nextTrainProgress, trainDir, trainSpeedTier, trainHornAtMs, trainKind);
 
   return {
     next: {
@@ -3773,6 +3973,7 @@ export function stepOpenWorld(
       stars,
       dynamicRamps,
       rgsProps,
+      blocks,
       stickyBombs,
       explosiveProps,
       glooWalls,
@@ -3786,6 +3987,8 @@ export function stepOpenWorld(
       hitEvents,
       stuntRings,
       streetRace,
+      missionState,
+      dragRace,
       train,
       lastToast,
     },
@@ -4242,6 +4445,7 @@ export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFast
     tr: Math.round(world.train.progress * 10000) / 10000,
     trDir: world.train.direction ?? 1,
     trSpd: world.train.speedTier ?? 'express',
+    trKind: world.train.trainKind ?? 'express',
     trHorn: world.train.hornAtMs ?? 0,
   };
 
@@ -4254,6 +4458,8 @@ export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFast
   if (world.lootChests && world.lootChests.length > 0) delta.lc = world.lootChests;
   if (world.hitEvents && world.hitEvents.length > 0) delta.hi = world.hitEvents;
   if (world.stuntRings && world.stuntRings.length > 0) delta.sr = world.stuntRings.map((sr) => r1(sr.cooldownSec));
+  if (world.missionState && world.missionState.status !== 'idle') delta.ms = world.missionState;
+  if (world.dragRace && world.dragRace.status !== 'idle') delta.dr = world.dragRace;
   if (world.streetRace) {
     delta.rc = {
       s: world.streetRace.status,
@@ -4397,7 +4603,9 @@ export function mergeOpenWorldFastDelta(
     hitEvents: delta.hi ?? [],
     stuntRings: nextRings,
     streetRace: nextRace,
-    train: sampleTrainTransform(delta.tr, delta.trDir, delta.trSpd, delta.trHorn),
+    missionState: delta.ms ?? prev.missionState,
+    dragRace: delta.dr ?? prev.dragRace,
+    train: sampleTrainTransform(delta.tr, delta.trDir, delta.trSpd, delta.trHorn, delta.trKind ?? prev.train.trainKind ?? 'express'),
     lastToast: delta.lt ?? prev.lastToast,
   };
 }

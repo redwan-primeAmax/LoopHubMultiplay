@@ -23,17 +23,21 @@ class BaperAudioEngine {
 
   private getCtx(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    } catch {
+      return null;
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
   }
 
   public setMuted(m: boolean) {
@@ -60,9 +64,10 @@ class BaperAudioEngine {
 
   public playSfx(kind: BaperSfxKind, speechLine?: string) {
     if (this.muted) return;
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
+    try {
+      const ctx = this.getCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
 
     if (kind === 'horn' || kind === 'airhorn' || kind === 'musical') {
       const freqs =
@@ -172,6 +177,9 @@ class BaperAudioEngine {
         osc.start(now + idx * 0.16);
         osc.stop(now + idx * 0.16 + 0.16);
       });
+    }
+    } catch {
+      // Ignore WebAudio playback failure in restricted environments
     }
   }
 

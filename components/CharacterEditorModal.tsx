@@ -14,6 +14,7 @@ import {
   SHIRT_COLORS,
   SKIN_TONES,
 } from '@/lib/character/characterProfile';
+import { createStudioRenderer } from '@/lib/three/sceneKit';
 import { createProceduralHeroCharacter, ProceduralCharacterHandle } from '@/games/open-world/characterMesh';
 
 interface CharacterEditorModalProps {
@@ -54,103 +55,121 @@ export default function CharacterEditorModal({
     };
   }, [open, initialProfile]);
 
+  const [webglFallback, setWebglFallback] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
+
   useEffect(() => {
     if (!open || !stageRef.current) return;
     const container = stageRef.current;
+    let disposed = false;
+    let rafId = 0;
+    let character: ProceduralCharacterHandle | null = null;
+    let pedestal: THREE.Mesh | null = null;
+    let ring: THREE.Mesh | null = null;
+    let studio: ReturnType<typeof createStudioRenderer> | null = null;
+    let onResize: (() => void) | null = null;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#0F172A');
 
-    const camera = new THREE.PerspectiveCamera(
-      36,
-      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-      0.1,
-      40
-    );
-    camera.position.set(0, 1.38, 3.6);
-    camera.lookAt(0, 1.02, 0);
+    try {
+      const camera = new THREE.PerspectiveCamera(
+        36,
+        Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+        0.1,
+        40
+      );
+      camera.position.set(0, 1.38, 3.6);
+      camera.lookAt(0, 1.02, 0);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(Math.max(200, container.clientWidth), Math.max(180, container.clientHeight), false);
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    renderer.domElement.style.display = 'block';
-    container.innerHTML = '';
-    container.appendChild(renderer.domElement);
+      studio = createStudioRenderer(container, scene, {
+        maxPixelRatio: 1.5,
+        onContextLost: () => { if (!disposed) setWebglFallback(true); },
+        onContextRestored: () => { if (!disposed) setWebglFallback(false); },
+      });
 
-    const ambient = new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 1.35);
-    const keyLight = new THREE.DirectionalLight(0xfffbeb, 1.5);
-    keyLight.position.set(2.5, 4.5, 3.5);
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
-    rimLight.position.set(-3, 2.5, -2.5);
-    scene.add(ambient, keyLight, rimLight);
+      const ambient = new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 1.35);
+      const keyLight = new THREE.DirectionalLight(0xfffbeb, 1.5);
+      keyLight.position.set(2.5, 4.5, 3.5);
+      const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
+      rimLight.position.set(-3, 2.5, -2.5);
+      scene.add(ambient, keyLight, rimLight);
 
-    // Pedestal disc
-    const pedestal = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.95, 1.08, 0.14, 24),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 })
-    );
-    pedestal.position.y = -0.07;
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.96, 0.03, 8, 32),
-      new THREE.MeshStandardMaterial({
-        color: 0xf59e0b,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.55,
-      })
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.01;
-    scene.add(pedestal, ring);
+      pedestal = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.95, 1.08, 0.14, 24),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 })
+      );
+      pedestal.position.y = -0.07;
+      ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.96, 0.03, 8, 32),
+        new THREE.MeshStandardMaterial({
+          color: 0xf59e0b,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.55,
+        })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.01;
+      scene.add(pedestal, ring);
 
-    const character = createProceduralHeroCharacter('casual', false, initialProfileRef.current);
-    character.root.rotation.y = Math.PI + dragRotRef.current.yaw;
-    scene.add(character.root);
-    charHandleRef.current = character;
-
-    let rafId = 0;
-    let lastTime = performance.now();
-    let stride = 0;
-
-    const animate = (now: number) => {
-      rafId = window.requestAnimationFrame(animate);
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-      stride += dt * 2.2;
-      if (!dragRotRef.current.dragging) {
-        dragRotRef.current.yaw += dt * 0.45;
-      }
+      character = createProceduralHeroCharacter('casual', false, initialProfileRef.current);
       character.root.rotation.y = Math.PI + dragRotRef.current.yaw;
-      character.update(dt, 0.25, stride);
-      renderer.render(scene, camera);
-    };
-    rafId = window.requestAnimationFrame(animate);
+      scene.add(character.root);
+      charHandleRef.current = character;
 
-    const onResize = () => {
-      const w = Math.max(200, container.clientWidth);
-      const h = Math.max(180, container.clientHeight);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
-    };
-    window.addEventListener('resize', onResize);
+      let lastTime = performance.now();
+      let stride = 0;
+
+      const animate = (now: number) => {
+        if (disposed || !studio) return;
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        stride += dt * 2.2;
+        if (!dragRotRef.current.dragging) {
+          dragRotRef.current.yaw += dt * 0.45;
+        }
+        if (character) {
+          character.root.rotation.y = Math.PI + dragRotRef.current.yaw;
+          character.update(dt, 0.25, stride);
+        }
+        if (!studio.isContextLost()) {
+          try {
+            studio.renderer.render(scene, camera);
+          } catch {
+            setWebglFallback(true);
+          }
+        }
+        rafId = window.requestAnimationFrame(animate);
+      };
+      rafId = window.requestAnimationFrame(animate);
+
+      onResize = () => {
+        if (!studio) return;
+        const w = Math.max(200, container.clientWidth);
+        const h = Math.max(180, container.clientHeight);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        studio.resize(w, h);
+      };
+      window.addEventListener('resize', onResize);
+      queueMicrotask(() => { if (!disposed) setWebglFallback(false); });
+    } catch {
+      queueMicrotask(() => { if (!disposed) setWebglFallback(true); });
+    }
 
     return () => {
-      window.removeEventListener('resize', onResize);
+      disposed = true;
+      if (onResize) window.removeEventListener('resize', onResize);
       window.cancelAnimationFrame(rafId);
       charHandleRef.current = null;
-      character.dispose();
-      pedestal.geometry.dispose();
-      (pedestal.material as THREE.Material).dispose();
-      ring.geometry.dispose();
-      (ring.material as THREE.Material).dispose();
-      renderer.dispose();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
+      character?.dispose();
+      pedestal?.geometry.dispose();
+      if (pedestal) (pedestal.material as THREE.Material).dispose();
+      ring?.geometry.dispose();
+      if (ring) (ring.material as THREE.Material).dispose();
+      studio?.dispose();
     };
-  }, [open]);
+  }, [open, retrySeq]);
 
   useEffect(() => {
     if (open && charHandleRef.current) {
@@ -229,9 +248,29 @@ export default function CharacterEditorModal({
               }}
               className="h-52 w-full cursor-grab active:cursor-grabbing md:h-full md:min-h-[320px] touch-none"
             />
-            <span className="pointer-events-none absolute bottom-2.5 rounded-md bg-slate-950/75 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-              Drag to rotate 360°
-            </span>
+            {webglFallback ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#0F172A] p-4 text-center">
+                <div className="flex flex-col items-center gap-1">
+                  <div className="h-9 w-9 rounded-full border-2 border-white/25" style={{ backgroundColor: draft.skinTone }} />
+                  <div className="h-11 w-12 rounded-xl border border-white/20" style={{ backgroundColor: draft.shirtColor }} />
+                  <div className="h-9 w-9 rounded-lg border border-white/20" style={{ backgroundColor: draft.pantsColor }} />
+                </div>
+                <p className="text-[11px] text-slate-300">
+                  3D preview unavailable on this WebGL context — swatches still save live!
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setRetrySeq((n) => n + 1)}
+                  className="rounded-lg bg-amber-500/20 px-3 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/30"
+                >
+                  Retry 3D Preview
+                </button>
+              </div>
+            ) : (
+              <span className="pointer-events-none absolute bottom-2.5 rounded-md bg-slate-950/75 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                Drag to rotate 360°
+              </span>
+            )}
           </div>
 
           {/* Right Controls Column */}

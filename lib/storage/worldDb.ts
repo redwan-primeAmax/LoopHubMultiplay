@@ -34,6 +34,7 @@ export interface SavedOpenWorld {
   updatedAt: number;
   dynamicRamps: SavedWorldRamp[];
   props: SavedWorldProp[];
+  blocks?: Array<{ kind: string; x: number; y: number; z: number }>;
   houseColor?: string;
   phoneColor?: string;
 }
@@ -44,20 +45,24 @@ const STORE_NAME = 'worlds';
 
 function openWorldDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof window === 'undefined' || !('indexedDB' in window)) {
-      reject(new Error('IndexedDB unavailable'));
-      return;
-    }
-    const req = window.indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-        store.createIndex('updatedAt', 'updatedAt', { unique: false });
+    try {
+      if (typeof window === 'undefined' || !window.indexedDB) {
+        reject(new Error('IndexedDB unavailable'));
+        return;
       }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed to open world database'));
+      const req = window.indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          store.createIndex('updatedAt', 'updatedAt', { unique: false });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Failed to open world database'));
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error('IndexedDB blocked'));
+    }
   });
 }
 

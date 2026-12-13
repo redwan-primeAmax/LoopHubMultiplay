@@ -54,7 +54,10 @@ export type PlayerScaleMode = 'normal' | 'small' | 'giant';
 export type CameraMode = 0 | 1 | 2 | 3; // 0: TPP Follow, 1: Far/Cinematic, 2: FPP Cockpit/Hands, 3: Free-Fly Drone
 export type ControlLayoutMode = 'buttons' | 'wheel' | 'tilt';
 export type GraphicsQuality = 'low' | 'medium' | 'high';
-export type GameModeId = 'freeroam' | 'megaramp' | 'zombies' | 'race';
+export type GameModeId = 'freeroam' | 'megaramp' | 'zombies' | 'race' | 'mission' | 'drag' | 'sandbox';
+export type MegaRampCourseId = 1 | 2 | 3 | 4 | 5;
+export type MissionType = 'coin_run' | 'zombie_wave' | 'dino_hunt';
+export type BlockKind = 'block_concrete' | 'block_grass' | 'block_wood' | 'block_tree';
 
 export type RgsPropKind =
   | 'ramp'
@@ -163,6 +166,8 @@ export interface WorldModifiers {
   houseColor: string;
   phoneColor: string;
   gameMode: GameModeId;
+  rampCourse?: MegaRampCourseId;
+  horrorMode?: boolean;
 }
 
 export interface OpenWorldCommand {
@@ -183,6 +188,11 @@ export interface OpenWorldCommand {
     | 'train_ctrl'
     | 'detonate_sticky'
     | 'game_mode'
+    | 'start_mission'
+    | 'select_ramp_course'
+    | 'start_drag'
+    | 'place_block'
+    | 'remove_block'
     | 'hydrate_world';
   value: string;
   seq: number;
@@ -394,6 +404,7 @@ export interface WorldCreature {
 export interface PoliceUnit {
   id: string;
   kind: 'suv' | 'heli' | 'officer';
+  gender?: 'male' | 'female';
   x: number;
   y: number;
   z: number;
@@ -512,6 +523,9 @@ export interface OpenWorldPlayer {
   fireCooldown: number;
   stars: number;
   stuntScore: number;
+  isSwimming?: boolean;
+  lastJumpDistM?: number;
+  bestJumpDistM?: number;
   avatar?: CharacterProfile;
 }
 
@@ -530,6 +544,7 @@ export interface TrainState {
   rotY: number;
   direction: -1 | 0 | 1;
   speedTier: 'slow' | 'express' | 'bullet';
+  trainKind?: 'express' | 'freight';
   hornAtMs: number;
 }
 
@@ -537,6 +552,41 @@ export interface CheatToast {
   id: number;
   text: string;
   byName: string;
+}
+
+export interface MissionCoin {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  collected: boolean;
+}
+
+export interface MissionState {
+  type: MissionType;
+  status: 'idle' | 'active' | 'completed' | 'failed';
+  collected: number;
+  target: number;
+  timeLeftSec: number;
+  rewardCash: number;
+  coins: MissionCoin[];
+}
+
+export interface DragRaceState {
+  status: 'idle' | 'countdown' | 'active' | 'wrecked' | 'won';
+  countdownSec: number;
+  distanceM: number;
+  targetDistM: number;
+  startZ: number;
+  bestDistM: number;
+}
+
+export interface SandboxBlock {
+  id: number;
+  kind: BlockKind;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface OpenWorldSnapshot {
@@ -549,6 +599,7 @@ export interface OpenWorldSnapshot {
   stars: CityStar[];
   dynamicRamps: StuntRamp[];
   rgsProps: RgsProp[];
+  blocks?: SandboxBlock[];
   stickyBombs: StickyBomb[];
   explosiveProps: ExplosiveProp[];
   glooWalls: GlooWall[];
@@ -562,6 +613,8 @@ export interface OpenWorldSnapshot {
   hitEvents?: HitEvent[];
   stuntRings?: StuntRing[];
   streetRace?: StreetRaceState;
+  missionState?: MissionState;
+  dragRace?: DragRaceState;
   train: TrainState;
   lastToast: CheatToast | null;
 }
@@ -645,6 +698,9 @@ export interface OpenWorldFastDelta {
   tr: number;
   trDir: -1 | 0 | 1;
   trSpd: 'slow' | 'express' | 'bullet';
+  trKind?: 'express' | 'freight';
   trHorn: number;
+  ms?: MissionState;
+  dr?: DragRaceState;
   lt?: CheatToast | null;
 }

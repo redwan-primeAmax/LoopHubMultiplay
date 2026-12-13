@@ -26,34 +26,84 @@ export function detectSoftwareWebGL(): boolean {
   }
 }
 
+export interface StudioRendererOptions {
+  maxPixelRatio?: number;
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
+}
+
 export interface StudioRendererBundle {
   renderer: THREE.WebGLRenderer;
   isSoftwareGl: boolean;
+  isContextLost: () => boolean;
+  resize: (width: number, height: number) => void;
   scheduleNextFrame: (cb: () => void) => void;
   cancelPendingFrame: () => void;
   dispose: () => void;
 }
 
+function createWebGLRendererWithFallback(
+  isSoftwareGl: boolean,
+  isTouchMobile: boolean
+): THREE.WebGLRenderer {
+  const attempts: THREE.WebGLRendererParameters[] = [
+    {
+      antialias: !isSoftwareGl && !isTouchMobile,
+      powerPreference: isSoftwareGl ? 'default' : 'high-performance',
+      preserveDrawingBuffer: true,
+      failIfMajorPerformanceCaveat: false,
+    },
+    {
+      antialias: false,
+      powerPreference: 'default',
+      preserveDrawingBuffer: true,
+      failIfMajorPerformanceCaveat: false,
+    },
+    {
+      antialias: false,
+      powerPreference: 'low-power',
+      alpha: false,
+      failIfMajorPerformanceCaveat: false,
+    },
+  ];
+  let lastErr: unknown = null;
+  for (const params of attempts) {
+    try {
+      const r = new THREE.WebGLRenderer(params);
+      const gl = r.getContext();
+      if (gl) return r;
+      r.dispose();
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  const msg = lastErr instanceof Error ? lastErr.message : 'WebGL context creation failed';
+  throw new Error(`WebGL unavailable: ${msg}`);
+}
+
 export function createStudioRenderer(
   container: HTMLElement,
-  scene: THREE.Scene
+  scene: THREE.Scene,
+  options?: StudioRendererOptions
 ): StudioRendererBundle {
   const isSoftwareGl = detectSoftwareWebGL();
   const isTouchMobile =
     typeof window !== 'undefined' &&
     (window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth < 900);
-  const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl && !isTouchMobile,
-    powerPreference: 'high-performance',
-    preserveDrawingBuffer: true,
-  });
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
-  renderer.setPixelRatio(
-    isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isTouchMobile ? 1.25 : 1.5)
-  );
-  renderer.shadowMap.enabled = false;
+  const renderer = createWebGLRendererWithFallback(isSoftwareGl, isTouchMobile);
+
+  try {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    const maxDpr = options?.maxPixelRatio ?? (isTouchMobile ? 1.25 : 1.5);
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr)
+    );
+    renderer.shadowMap.enabled = false;
+  } catch {
+    // Ignore optional renderer configuration issues on constrained WebGL contexts
+  }
 
   const width = Math.max(320, container.clientWidth);
   const height = Math.max(240, container.clientHeight);
@@ -68,39 +118,68 @@ export function createStudioRenderer(
   // Zero-dependency procedural studio environment map on hardware GPUs
   let envTex: THREE.Texture | null = null;
   if (!isSoftwareGl) {
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmremGenerator.dispose();
+    try {
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTex;
+      pmremGenerator.dispose();
+    } catch {
+      envTex = null;
+    }
   }
 
   let frameId = 0;
   let timerId = 0;
   let disposed = false;
+  let contextLost = false;
+
+  const handleContextLost = (ev: Event) => {
+    ev.preventDefault();
+    contextLost = true;
+    options?.onContextLost?.();
+  };
+
+  const handleContextRestored = () => {
+    contextLost = false;
+    options?.onContextRestored?.();
+  };
+
+  renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
+  renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored, false);
 
   const afterDraw = (cb: () => void) => {
     if (disposed) return;
-    const gl = renderer.getContext() as WebGL2RenderingContext | null;
-    if (gl && typeof gl.fenceSync === 'function') {
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (disposed) {
-          if (sync) gl.deleteSync(sync);
-          return;
-        }
-        const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
-        if (state === gl.UNSIGNALED) {
-          timerId = window.setTimeout(poll, 5);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          timerId = window.setTimeout(cb, 80);
-        }
-      };
-      timerId = window.setTimeout(poll, 5);
-    } else {
-      timerId = window.setTimeout(cb, 80);
+    try {
+      const gl = renderer.getContext() as WebGL2RenderingContext | null;
+      if (gl && typeof gl.fenceSync === 'function') {
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          if (disposed) {
+            if (sync) {
+              try { gl.deleteSync(sync); } catch { /* ignore */ }
+            }
+            return;
+          }
+          try {
+            const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+            if (state === gl.UNSIGNALED) {
+              timerId = window.setTimeout(poll, 5);
+            } else {
+              if (sync) gl.deleteSync(sync);
+              timerId = window.setTimeout(cb, 80);
+            }
+          } catch {
+            timerId = window.setTimeout(cb, 80);
+          }
+        };
+        timerId = window.setTimeout(poll, 5);
+        return;
+      }
+    } catch {
+      // Fallback to timer delay when fenceSync is unsupported
     }
+    timerId = window.setTimeout(cb, 80);
   };
 
   const scheduleNextFrame = (cb: () => void) => {
@@ -119,11 +198,24 @@ export function createStudioRenderer(
     timerId = 0;
   };
 
+  const resize = (nextW: number, nextH: number) => {
+    if (disposed || contextLost) return;
+    const safeW = Math.max(200, Math.round(nextW));
+    const safeH = Math.max(160, Math.round(nextH));
+    renderer.setSize(safeW, safeH, false);
+  };
+
   const dispose = () => {
     disposed = true;
     cancelPendingFrame();
+    renderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
+    renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored, false);
     envTex?.dispose();
-    renderer.dispose();
+    try {
+      renderer.dispose();
+    } catch {
+      // Ignore WebGL dispose issues after context loss
+    }
     if (renderer.domElement.parentNode === container) {
       container.removeChild(renderer.domElement);
     }
@@ -132,6 +224,8 @@ export function createStudioRenderer(
   return {
     renderer,
     isSoftwareGl,
+    isContextLost: () => contextLost,
+    resize,
     scheduleNextFrame,
     cancelPendingFrame,
     dispose,

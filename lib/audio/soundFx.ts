@@ -8,17 +8,21 @@ class SoundEngine {
 
   private getContext(): AudioContext | null {
     if (this.muted || this.volume <= 0.01 || typeof window === 'undefined') return null;
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    } catch {
+      return null;
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
   }
 
   private playTone(
@@ -28,24 +32,28 @@ class SoundEngine {
     type: OscillatorType = 'triangle',
     gainPeak = 0.08
   ) {
-    const ctx = this.getContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    const scaledPeak = gainPeak * this.volume;
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (endFreq !== freq) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + durationSec);
+    try {
+      const ctx = this.getContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const scaledPeak = gainPeak * this.volume;
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== freq) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + durationSec);
+      }
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(Math.max(0.002, scaledPeak), now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + durationSec + 0.02);
+    } catch {
+      // Ignore AudioContext failure in restricted browsers
     }
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(Math.max(0.002, scaledPeak), now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + durationSec + 0.02);
   }
 
   playJump() {
@@ -117,33 +125,37 @@ class SoundEngine {
   }
 
   private playNoiseBurst(durationSec: number, filterFreq: number, gainPeak: number) {
-    const ctx = this.getContext();
-    if (!ctx) return;
-    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
-    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < sampleCount; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp((-i / sampleCount) * 4.5);
+    try {
+      const ctx = this.getContext();
+      if (!ctx) return;
+      const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
+      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp((-i / sampleCount) * 4.5);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(filterFreq, ctx.currentTime);
+      filter.frequency.exponentialRampToValueAtTime(
+        Math.max(120, filterFreq * 0.22),
+        ctx.currentTime + durationSec
+      );
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(Math.max(0.002, gainPeak * this.volume), ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationSec);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(ctx.currentTime);
+    } catch {
+      // Ignore WebAudio buffer errors
     }
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(filterFreq, ctx.currentTime);
-    filter.frequency.exponentialRampToValueAtTime(
-      Math.max(120, filterFreq * 0.22),
-      ctx.currentTime + durationSec
-    );
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(Math.max(0.002, gainPeak * this.volume), ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationSec);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    src.start(ctx.currentTime);
   }
 
   playGunshot(kind: 'pistol' | 'shotgun' | 'ak47' | 'sniper' | 'minigun' | 'rpg' | 'missile' = 'pistol') {

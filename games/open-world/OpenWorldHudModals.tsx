@@ -3,6 +3,7 @@
 import React, { useRef, useState } from 'react';
 import {
   Bomb,
+  Box,
   Compass,
   Crosshair,
   Flag,
@@ -13,20 +14,27 @@ import {
   MapPin,
   Moon,
   Rocket,
+  RotateCcw,
   Settings,
   Shield,
   ShoppingBag,
   Sliders,
   Sun,
+  Target,
+  Undo2,
   Volume2,
   VolumeX,
+  Waves,
   X,
 } from 'lucide-react';
 import { MAP_TELEPORTS, STORE_ITEMS, WEAPON_CATALOG } from './cheats';
+import { MEGA_RAMP_COURSES } from './missionsAndModes';
 import {
+  BlockKind,
   ControlLayoutMode,
   GameModeId,
   GraphicsQuality,
+  MegaRampCourseId,
   OpenWorldSnapshot,
   WeaponId,
   WORLD_HALF_SIZE,
@@ -47,6 +55,7 @@ interface SettingsModalProps {
   controlLayout: ControlLayoutMode;
   sfxVolume: number;
   gameMode: GameModeId;
+  rampCourse?: MegaRampCourseId;
   nightMode: boolean;
   onClose: () => void;
   onChangeGraphics: (q: GraphicsQuality) => void;
@@ -54,6 +63,7 @@ interface SettingsModalProps {
   onChangeControlLayout: (mode: ControlLayoutMode) => void;
   onChangeVolume: (vol: number) => void;
   onChangeGameMode: (mode: GameModeId) => void;
+  onSelectRampCourse?: (course: MegaRampCourseId) => void;
   onToggleNight: () => void;
   onOpenFullMap: () => void;
   onExitToLobby: () => void;
@@ -66,6 +76,7 @@ export function SettingsAndModeModal({
   controlLayout,
   sfxVolume,
   gameMode,
+  rampCourse = 1,
   nightMode,
   onClose,
   onChangeGraphics,
@@ -73,6 +84,7 @@ export function SettingsAndModeModal({
   onChangeControlLayout,
   onChangeVolume,
   onChangeGameMode,
+  onSelectRampCourse,
   onToggleNight,
   onOpenFullMap,
   onExitToLobby,
@@ -111,6 +123,9 @@ export function SettingsAndModeModal({
                 { id: 'megaramp', label: 'Mega Ramp Stunts' },
                 { id: 'zombies', label: 'Zombie Survival' },
                 { id: 'race', label: 'Street Race' },
+                { id: 'mission', label: 'City Missions' },
+                { id: 'drag', label: 'Highway Drag' },
+                { id: 'sandbox', label: 'Block Sandbox' },
               ] as const
             ).map((m) => (
               <button
@@ -119,7 +134,7 @@ export function SettingsAndModeModal({
                 tabIndex={-1}
                 onClick={() => {
                   onChangeGameMode(m.id);
-                  onClose();
+                  if (m.id !== 'megaramp') onClose();
                 }}
                 className={`rounded-xl border py-2 text-xs font-bold ${
                   gameMode === m.id
@@ -131,6 +146,33 @@ export function SettingsAndModeModal({
               </button>
             ))}
           </div>
+
+          {onSelectRampCourse && (
+            <div className="space-y-1 pt-1">
+              <p className="text-[10px] font-bold text-rose-300">Mega Ramp Course (1–5)</p>
+              <div className="grid grid-cols-5 gap-1">
+                {MEGA_RAMP_COURSES.map((rc) => (
+                  <button
+                    key={rc.id}
+                    type="button"
+                    tabIndex={-1}
+                    title={rc.title}
+                    onClick={() => {
+                      onSelectRampCourse(rc.id);
+                      onClose();
+                    }}
+                    className={`rounded-lg border py-1.5 text-[10px] font-black ${
+                      rampCourse === rc.id && gameMode === 'megaramp'
+                        ? 'border-rose-400 bg-rose-500 text-white'
+                        : 'border-white/10 bg-[#131C31] text-slate-300 hover:border-rose-400/50'
+                    }`}
+                  >
+                    #{rc.id}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Control Layout Selector */}
@@ -684,3 +726,151 @@ export const HUD_ICON_BADGE_MAP = {
   storePos: WEAPON_STORE_POS,
   racePos: RACE_START_POS,
 };
+
+interface ModeHudOverlayProps {
+  gameMode: GameModeId;
+  rampCourse?: MegaRampCourseId;
+  mission?: OpenWorldSnapshot['mission'];
+  dragRace?: OpenWorldSnapshot['dragRace'];
+  isSwimming?: boolean;
+  lastJumpDistM?: number;
+  bestJumpDistM?: number;
+  blockCount?: number;
+  onRetryDrag: () => void;
+  onSelectRampCourse: (c: MegaRampCourseId) => void;
+  onPlaceBlock: (kind: BlockKind) => void;
+  onRemoveBlock: () => void;
+}
+
+export function ModeHudOverlay({
+  gameMode,
+  rampCourse = 1,
+  mission,
+  dragRace,
+  isSwimming,
+  lastJumpDistM = 0,
+  bestJumpDistM = 0,
+  blockCount = 0,
+  onRetryDrag,
+  onSelectRampCourse,
+  onPlaceBlock,
+  onRemoveBlock,
+}: ModeHudOverlayProps) {
+  const showMission = mission && mission.status === 'active';
+  const showDrag = gameMode === 'drag' || (dragRace && dragRace.status !== 'idle');
+  const showRampBar = gameMode === 'megaramp';
+  const showJump = showRampBar || lastJumpDistM >= 8;
+
+  return (
+    <>
+      {(showMission || showDrag || showRampBar || showJump || isSwimming) && (
+        <div className="pointer-events-none fixed top-16 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 max-w-[92vw]">
+          {showMission && mission && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-400/55 bg-[#070D19]/92 px-3 py-1 text-xs font-bold text-white shadow-xl">
+              <Target className="h-3.5 w-3.5 text-amber-400" />
+              <span className="uppercase text-amber-300">{mission.type.replace('_', ' ')}</span>
+              <span className="font-mono text-emerald-300">
+                {mission.collected}/{mission.target}
+              </span>
+              <span className="font-mono text-rose-300">{Math.ceil(mission.timeLeftSec)}s</span>
+            </div>
+          )}
+
+          {showDrag && dragRace && (
+            <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-sky-400/55 bg-[#070D19]/92 px-3 py-1 text-xs font-bold text-white shadow-xl">
+              <Flag className="h-3.5 w-3.5 text-sky-400" />
+              {dragRace.status === 'countdown' ? (
+                <span className="font-mono text-amber-300">
+                  DRAG IN {Math.max(1, Math.ceil(dragRace.countdownSec))}
+                </span>
+              ) : (
+                <span className="font-mono text-sky-300">
+                  {dragRace.distanceM}/{dragRace.targetDistM}m
+                </span>
+              )}
+              {(dragRace.status === 'wrecked' || dragRace.status === 'won') && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={onRetryDrag}
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2 py-0.5 text-[10px] font-black text-slate-950 hover:bg-amber-400"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          {showJump && (
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-[#070D19]/92 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300 shadow-lg">
+              <span>JUMP {lastJumpDistM}m</span>
+              {bestJumpDistM > 0 && <span className="text-amber-300">BEST {bestJumpDistM}m</span>}
+            </div>
+          )}
+
+          {showRampBar && (
+            <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-rose-400/45 bg-[#070D19]/92 p-1 shadow-lg">
+              {([1, 2, 3, 4, 5] as const).map((cid) => (
+                <button
+                  key={cid}
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => onSelectRampCourse(cid)}
+                  className={`rounded-lg px-2 py-0.5 text-[10px] font-black ${
+                    rampCourse === cid
+                      ? 'bg-rose-500 text-white'
+                      : 'text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  R{cid}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {isSwimming && (
+            <div className="flex items-center gap-1 rounded-xl border border-cyan-400/55 bg-[#070D19]/92 px-2.5 py-1 text-[11px] font-bold text-cyan-300 shadow-lg">
+              <Waves className="h-3.5 w-3.5" />
+              Swimming
+            </div>
+          )}
+        </div>
+      )}
+
+      {gameMode === 'sandbox' && (
+        <div className="pointer-events-auto fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-violet-400/55 bg-[#070D19]/92 p-1.5 shadow-2xl">
+          {(
+            [
+              { kind: 'block_concrete', label: 'Concrete' },
+              { kind: 'block_grass', label: 'Grass' },
+              { kind: 'block_wood', label: 'Wood' },
+              { kind: 'block_tree', label: 'Tree' },
+            ] as const
+          ).map((b) => (
+            <button
+              key={b.kind}
+              type="button"
+              tabIndex={-1}
+              onClick={() => onPlaceBlock(b.kind)}
+              className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-[#131C31] px-2.5 py-1.5 text-[11px] font-bold text-white hover:border-violet-400 hover:bg-violet-500/25 active:scale-95 touch-none select-none"
+            >
+              <Box className="h-3.5 w-3.5 text-violet-300" />
+              {b.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            tabIndex={-1}
+            disabled={blockCount === 0}
+            onClick={onRemoveBlock}
+            className="inline-flex items-center gap-1 rounded-xl border border-rose-400/45 bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-bold text-rose-200 disabled:opacity-40 touch-none select-none"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+            Undo ({blockCount})
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

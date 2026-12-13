@@ -39,6 +39,7 @@ import { QrCodeDisplay, QrScannerModal } from './QrPairWidgets';
 import GameChatInbox from './GameChatInbox';
 import GameActivityLog from './GameActivityLog';
 import CharacterEditorModal from './CharacterEditorModal';
+import WebGLErrorBoundary from './WebGLErrorBoundary';
 
 const STORAGE_PLAYER_NAME = 'lanplay_player_name';
 const STORAGE_LAST_ROOM_CODE = 'lanplay_last_room_code';
@@ -365,55 +366,60 @@ export default function ArcadeHub({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
             >
-              {room.gameId === 'open-world' ? (
-                <OpenWorld3D
-                  key={activeSeed}
-                  controller={controller}
-                  room={room}
-                  localPlayerId={localPlayerId}
-                  isHost={isHost}
-                  seed={activeSeed}
-                  onExitToLobby={() => setActiveView('lobby')}
-                />
-              ) : room.gameId === 'baper-rasta' ? (
-                <BaperRasta3D
-                  key={activeSeed}
-                  controller={controller}
-                  room={room}
-                  localPlayerId={localPlayerId}
-                  isHost={isHost}
-                  seed={activeSeed}
-                  onExitToLobby={() => setActiveView('lobby')}
-                />
-              ) : room.gameId === 'turbo-circuit' ? (
-                <TurboCircuit3D
-                  key={activeSeed}
-                  controller={controller}
-                  room={room}
-                  localPlayerId={localPlayerId}
-                  isHost={isHost}
-                  onExitToLobby={() => setActiveView('lobby')}
-                />
-              ) : room.gameId === 'bumper-ring' ? (
-                <BumperRing3D
-                  key={activeSeed}
-                  controller={controller}
-                  room={room}
-                  localPlayerId={localPlayerId}
-                  isHost={isHost}
-                  onExitToLobby={() => setActiveView('lobby')}
-                />
-              ) : (
-                <SubwayDash3D
-                  key={activeSeed}
-                  controller={controller}
-                  room={room}
-                  localPlayerId={localPlayerId}
-                  isHost={isHost}
-                  seed={activeSeed}
-                  onExitToLobby={() => setActiveView('lobby')}
-                />
-              )}
+              <WebGLErrorBoundary
+                title="3D Game Renderer Interrupted"
+                onExit={() => setActiveView('lobby')}
+              >
+                {room.gameId === 'open-world' ? (
+                  <OpenWorld3D
+                    key={activeSeed}
+                    controller={controller}
+                    room={room}
+                    localPlayerId={localPlayerId}
+                    isHost={isHost}
+                    seed={activeSeed}
+                    onExitToLobby={() => setActiveView('lobby')}
+                  />
+                ) : room.gameId === 'baper-rasta' ? (
+                  <BaperRasta3D
+                    key={activeSeed}
+                    controller={controller}
+                    room={room}
+                    localPlayerId={localPlayerId}
+                    isHost={isHost}
+                    seed={activeSeed}
+                    onExitToLobby={() => setActiveView('lobby')}
+                  />
+                ) : room.gameId === 'turbo-circuit' ? (
+                  <TurboCircuit3D
+                    key={activeSeed}
+                    controller={controller}
+                    room={room}
+                    localPlayerId={localPlayerId}
+                    isHost={isHost}
+                    onExitToLobby={() => setActiveView('lobby')}
+                  />
+                ) : room.gameId === 'bumper-ring' ? (
+                  <BumperRing3D
+                    key={activeSeed}
+                    controller={controller}
+                    room={room}
+                    localPlayerId={localPlayerId}
+                    isHost={isHost}
+                    onExitToLobby={() => setActiveView('lobby')}
+                  />
+                ) : (
+                  <SubwayDash3D
+                    key={activeSeed}
+                    controller={controller}
+                    room={room}
+                    localPlayerId={localPlayerId}
+                    isHost={isHost}
+                    seed={activeSeed}
+                    onExitToLobby={() => setActiveView('lobby')}
+                  />
+                )}
+              </WebGLErrorBoundary>
               <GameActivityLog controller={controller} />
               {room.gameId !== 'open-world' && (
                 <GameChatInbox
@@ -779,13 +785,19 @@ export default function ArcadeHub({
         </AnimatePresence>
       </main>
 
-      <CharacterEditorModal
-        open={characterModalOpen}
-        initialProfile={characterProfile}
-        playerName={playerName}
-        onSave={handleSaveCharacter}
-        onClose={() => setCharacterModalOpen(false)}
-      />
+      <WebGLErrorBoundary
+        title="Character Editor 3D Fallback"
+        exitLabel="Close Editor"
+        onExit={() => setCharacterModalOpen(false)}
+      >
+        <CharacterEditorModal
+          open={characterModalOpen}
+          initialProfile={characterProfile}
+          playerName={playerName}
+          onSave={handleSaveCharacter}
+          onClose={() => setCharacterModalOpen(false)}
+        />
+      </WebGLErrorBoundary>
 
       {scannerOpen && (
         <QrScannerModal

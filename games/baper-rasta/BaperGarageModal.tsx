@@ -38,70 +38,97 @@ export default function BaperGarageModal({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const dragRotRef = useRef({ active: false, lastX: 0, rotY: 0.55 });
 
+  const [previewError, setPreviewError] = useState(false);
+
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
-    const w = host.clientWidth || 320;
-    const h = host.clientHeight || 220;
-    const studio = createStudioRenderer(host, w, h, { maxPixelRatio: 1.6 });
+    let disposed = false;
+    let raf = 0;
+    let ro: ResizeObserver | null = null;
+    let studio: ReturnType<typeof createStudioRenderer> | null = null;
+    let pool: ReturnType<typeof createBaperModelPool> | null = null;
+    let floorGeo: THREE.CylinderGeometry | null = null;
+    let floorMat: THREE.MeshStandardMaterial | null = null;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#0b1322');
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
-    camera.position.set(3.9, 2.35, 4.5);
-    camera.lookAt(0, 0.85, 0);
+    try {
+      const w = host.clientWidth || 320;
+      const h = host.clientHeight || 220;
+      studio = createStudioRenderer(host, scene, {
+        maxPixelRatio: 1.6,
+        onContextLost: () => { if (!disposed) setPreviewError(true); },
+        onContextRestored: () => { if (!disposed) setPreviewError(false); },
+      });
 
-    scene.add(new THREE.HemisphereLight(0xfef3c7, 0x1e293b, 1.35));
-    const dir = new THREE.DirectionalLight(0xffffff, 1.65);
-    dir.position.set(5, 8, 6);
-    scene.add(dir);
+      const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
+      camera.position.set(3.9, 2.35, 4.5);
+      camera.lookAt(0, 0.85, 0);
 
-    const floorGeo = new THREE.CylinderGeometry(2.7, 2.9, 0.2, 32);
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.position.y = -0.1;
-    scene.add(floor);
+      scene.add(new THREE.HemisphereLight(0xfef3c7, 0x1e293b, 1.35));
+      const dir = new THREE.DirectionalLight(0xffffff, 1.65);
+      dir.position.set(5, 8, 6);
+      scene.add(dir);
 
-    const pool = createBaperModelPool();
-    poolRef.current = pool;
+      floorGeo = new THREE.CylinderGeometry(2.7, 2.9, 0.2, 32);
+      floorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
+      const floor = new THREE.Mesh(floorGeo, floorMat);
+      floor.position.y = -0.1;
+      scene.add(floor);
 
-    let raf = 0;
-    const startMs = performance.now();
-    const tick = (now: number) => {
-      if (autoHandleRef.current) {
-        if (!dragRotRef.current.active) {
-          dragRotRef.current.rotY += 0.0045;
+      pool = createBaperModelPool();
+      poolRef.current = pool;
+
+      const startMs = performance.now();
+      const tick = (now: number) => {
+        if (disposed || !studio) return;
+        if (!studio.isContextLost()) {
+          if (autoHandleRef.current) {
+            if (!dragRotRef.current.active) {
+              dragRotRef.current.rotY += 0.0045;
+            }
+            autoHandleRef.current.group.rotation.y = dragRotRef.current.rotY;
+            autoHandleRef.current.updateLights(now - startMs);
+          }
+          try {
+            studio.renderer.render(scene, camera);
+          } catch {
+            setPreviewError(true);
+          }
         }
-        autoHandleRef.current.group.rotation.y = dragRotRef.current.rotY;
-        autoHandleRef.current.updateLights(now - startMs);
-      }
-      studio.renderer.render(scene, camera);
+        raf = requestAnimationFrame(tick);
+      };
       raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
 
-    const ro = new ResizeObserver(() => {
-      const nw = host.clientWidth || 320;
-      const nh = host.clientHeight || 220;
-      camera.aspect = nw / nh;
-      camera.updateProjectionMatrix();
-      studio.resize(nw, nh);
-    });
-    ro.observe(host);
+      ro = new ResizeObserver(() => {
+        if (!studio) return;
+        const nw = host.clientWidth || 320;
+        const nh = host.clientHeight || 220;
+        camera.aspect = nw / nh;
+        camera.updateProjectionMatrix();
+        studio.resize(nw, nh);
+      });
+      ro.observe(host);
+    } catch {
+      queueMicrotask(() => { if (!disposed) setPreviewError(true); });
+    }
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(raf);
-      ro.disconnect();
+      ro?.disconnect();
       if (autoHandleRef.current) {
         scene.remove(autoHandleRef.current.group);
         autoHandleRef.current.dispose();
         autoHandleRef.current = null;
       }
-      floorGeo.dispose();
-      floorMat.dispose();
-      pool.dispose();
-      studio.dispose();
+      floorGeo?.dispose();
+      floorMat?.dispose();
+      pool?.dispose();
+      poolRef.current = null;
+      studio?.dispose();
     };
   }, []);
 
@@ -188,18 +215,26 @@ export default function BaperGarageModal({
 
         <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-12">
           <div className="flex flex-col border-b border-white/10 bg-slate-950/60 p-3 md:col-span-5 md:border-b-0 md:border-r">
-            <div
-              ref={canvasHostRef}
-              onPointerDown={(e) => { dragRotRef.current.active = true; dragRotRef.current.lastX = e.clientX; }}
-              onPointerMove={(e) => {
-                if (!dragRotRef.current.active) return;
-                dragRotRef.current.rotY += (e.clientX - dragRotRef.current.lastX) * 0.012;
-                dragRotRef.current.lastX = e.clientX;
-              }}
-              onPointerUp={() => { dragRotRef.current.active = false; }}
-              onPointerLeave={() => { dragRotRef.current.active = false; }}
-              className="h-52 w-full cursor-grab overflow-hidden rounded-xl border border-white/10 bg-[#070b14] md:h-72 touch-none"
-            />
+            <div className="relative h-52 w-full overflow-hidden rounded-xl border border-white/10 bg-[#070b14] md:h-72">
+              <div
+                ref={canvasHostRef}
+                onPointerDown={(e) => { dragRotRef.current.active = true; dragRotRef.current.lastX = e.clientX; }}
+                onPointerMove={(e) => {
+                  if (!dragRotRef.current.active) return;
+                  dragRotRef.current.rotY += (e.clientX - dragRotRef.current.lastX) * 0.012;
+                  dragRotRef.current.lastX = e.clientX;
+                }}
+                onPointerUp={() => { dragRotRef.current.active = false; }}
+                onPointerLeave={() => { dragRotRef.current.active = false; }}
+                className="h-full w-full cursor-grab touch-none"
+              />
+              {previewError && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#070b14] p-4 text-center">
+                  <p className="text-sm font-bold text-amber-300">{BAPER_VEHICLES[profile.selectedVehicle].bnName}</p>
+                  <p className="mt-1 text-[11px] text-slate-400">3D preview unavailable in this browser context. You can still customize and equip upgrades here.</p>
+                </div>
+              )}
+            </div>
             <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-400">
               <span>{lang === 'bn' ? 'ঘুরিয়ে দেখতে ড্র্যাগ করুন' : 'Drag 3D preview to rotate'}</span>
               <button type="button" onClick={resetDefaults} className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-white/10">

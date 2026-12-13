@@ -84,6 +84,8 @@ export default function BaperRasta3D({
   const [timeOfDay, setTimeOfDay] = useState<DhakaTimeOfDay>('noon');
   const [weatherKind, setWeatherKind] = useState<DhakaWeatherKind>('clear');
   const [crashSnapshotUrl, setCrashSnapshotUrl] = useState<string | null>(null);
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [retrySeq, setRetrySeq] = useState(0);
 
   const profileRef = useRef(profile);
   const cameraModeRef = useRef(cameraMode);
@@ -188,8 +190,15 @@ export default function BaperRasta3D({
   useEffect(() => {
     const hostEl = hostRef.current;
     if (!hostEl) return;
-    const runtime = createBaperSceneRuntime(hostEl, worldRef.current);
-    sceneRef.current = runtime;
+    let runtime: BaperSceneRuntime | null = null;
+    try {
+      runtime = createBaperSceneRuntime(hostEl, worldRef.current);
+      sceneRef.current = runtime;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WebGL initialization failed';
+      queueMicrotask(() => setWebglError(msg));
+      return;
+    }
 
     let raf = 0;
     let lastMs = performance.now();
@@ -198,6 +207,7 @@ export default function BaperRasta3D({
     const startMs = lastMs;
 
     const frame = (now: number) => {
+      if (!runtime) return;
       const dt = Math.min(0.05, Math.max(0.008, (now - lastMs) / 1000));
       lastMs = now;
       const inp = buildCurrentInput();
@@ -230,7 +240,12 @@ export default function BaperRasta3D({
         controller.sendGameInput(inp);
       }
 
-      runtime.update(worldRef.current, localPlayerId, profileRef.current.loadout, cameraModeRef.current, rearGlanceRef.current, showNamesRef.current, orbitRef.current.yaw, orbitRef.current.pitch, now - startMs);
+      try {
+        runtime.update(worldRef.current, localPlayerId, profileRef.current.loadout, cameraModeRef.current, rearGlanceRef.current, showNamesRef.current, orbitRef.current.yaw, orbitRef.current.pitch, now - startMs);
+      } catch (err) {
+        setWebglError(err instanceof Error ? err.message : 'WebGL frame error');
+        return;
+      }
 
       const lp = worldRef.current.players.find((pl) => pl.id === localPlayerId);
       if ((worldRef.current.phase === 'FINISHED' || lp?.wrecked) && !coinsCommittedRef.current) {
@@ -278,10 +293,10 @@ export default function BaperRasta3D({
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
-      runtime.dispose();
+      runtime?.dispose();
       sceneRef.current = null;
     };
-  }, [buildCurrentInput, controller, isHost, localPlayerId]);
+  }, [buildCurrentInput, controller, isHost, localPlayerId, retrySeq]);
 
   const localPlayer = snap.players.find((pl) => pl.id === localPlayerId) || snap.players[0];
   const zoneInfo = getDhakaZoneForZ(localPlayer?.z ?? 1640);
@@ -312,6 +327,28 @@ export default function BaperRasta3D({
         onPointerUp={() => { orbitRef.current.active = false; }}
       >
         <div ref={hostRef} className="h-full w-full" />
+        {webglError && (
+          <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-slate-950/95 p-6 text-center text-white">
+            <h3 className="font-display text-lg font-bold text-amber-300">3D Graphics Context Unavailable</h3>
+            <p className="mt-1.5 max-w-md text-xs text-slate-300">{webglError}</p>
+            <div className="mt-4 flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => { setWebglError(null); setRetrySeq((n) => n + 1); }}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400"
+              >
+                Retry 3D View
+              </button>
+              <button
+                type="button"
+                onClick={onExitToLobby}
+                className="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+              >
+                Back to Lobby
+              </button>
+            </div>
+          </div>
+        )}
 
         <BaperHudOverlay
           snap={snap}

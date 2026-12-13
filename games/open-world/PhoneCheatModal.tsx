@@ -42,7 +42,13 @@ import {
   RGS_QUICK_CHIPS,
   SCALE_CATALOG,
 } from './cheats';
+import { MEGA_RAMP_COURSES, MISSION_CATALOG } from './missionsAndModes';
 import {
+  DragRaceState,
+  GameModeId,
+  MegaRampCourseId,
+  MissionState,
+  MissionType,
   OpenWorldVehicle,
   OutfitId,
   PlayerScaleMode,
@@ -86,10 +92,28 @@ interface PhoneCheatModalProps {
   onLoadWorld: () => void;
   onImportRgsJson: (jsonText: string) => boolean;
   onModVehicle: (patch: Partial<VehicleModState> & { color?: string }) => void;
-  onTrainControl: (action: 'forward' | 'reverse' | 'stop' | 'slow' | 'express' | 'bullet' | 'horn') => void;
+  onTrainControl: (
+    action:
+      | 'forward'
+      | 'reverse'
+      | 'stop'
+      | 'slow'
+      | 'express'
+      | 'bullet'
+      | 'horn'
+      | 'express_train'
+      | 'freight_train'
+  ) => void;
   onDetonateSticky: () => void;
   onEquipStickyWeapon: () => void;
   onStartRace: () => void;
+  rampCourse?: MegaRampCourseId;
+  missionState?: MissionState;
+  dragRace?: DragRaceState;
+  onStartMission?: (mission: MissionType) => void;
+  onSelectRampCourse?: (course: MegaRampCourseId) => void;
+  onStartDrag?: () => void;
+  onChangeGameMode?: (mode: GameModeId) => void;
   onSelectOutfit: (outfit: OutfitId) => void;
   onSelectScale: (scale: PlayerScaleMode) => void;
   onToggleDrone: () => void;
@@ -141,6 +165,13 @@ export default function PhoneCheatModal({
   onDetonateSticky,
   onEquipStickyWeapon,
   onStartRace,
+  rampCourse = 1,
+  missionState,
+  dragRace,
+  onStartMission,
+  onSelectRampCourse,
+  onStartDrag,
+  onChangeGameMode,
   onSelectOutfit,
   onSelectScale,
   onToggleDrone,
@@ -831,12 +862,14 @@ export default function PhoneCheatModal({
           </div>
         )}
 
-        {/* === APP 4: EXPRESS TRAIN REMOTE CONTROLLER === */}
+        {/* === APP 4: EXPRESS & FREIGHT TRAIN REMOTE CONTROLLER === */}
         {activeApp === 'train' && (
           <div className="space-y-3">
             <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-3 text-center">
               <TrainFront className="mx-auto mb-1 h-7 w-7 text-cyan-300" />
-              <p className="text-xs font-bold text-white">Bangladesh Express Remote</p>
+              <p className="text-xs font-bold text-white">
+                {train.trainKind === 'freight' ? 'Goods Freight Train' : 'Bangladesh Express Remote'}
+              </p>
               <p className="text-[10px] text-cyan-200">
                 Direction:{' '}
                 {train.direction === 1
@@ -846,6 +879,33 @@ export default function PhoneCheatModal({
                   : 'STOPPED'}{' '}
                 · {train.speedTier.toUpperCase()}
               </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => onTrainControl('express_train')}
+                className={`rounded-xl border py-1.5 text-[11px] font-bold ${
+                  (train.trainKind ?? 'express') === 'express'
+                    ? 'border-cyan-300 bg-cyan-500 text-slate-950'
+                    : 'border-white/10 bg-[#131C31] text-slate-300'
+                }`}
+              >
+                Express Coach
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => onTrainControl('freight_train')}
+                className={`rounded-xl border py-1.5 text-[11px] font-bold ${
+                  train.trainKind === 'freight'
+                    ? 'border-orange-300 bg-orange-500 text-slate-950'
+                    : 'border-white/10 bg-[#131C31] text-slate-300'
+                }`}
+              >
+                Goods Freight
+              </button>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5">
@@ -968,31 +1028,107 @@ export default function PhoneCheatModal({
           </div>
         )}
 
-        {/* === APP 6: STREET RACE / CHALLENGE LAUNCHER === */}
+        {/* === APP 6: RACES, MISSIONS, 5 MEGA RAMPS & SANDBOX === */}
         {activeApp === 'race' && (
-          <div className="space-y-3 text-center">
-            <div className="rounded-xl border border-orange-400/35 bg-orange-500/10 p-3">
-              <Flag className="mx-auto mb-1 h-7 w-7 text-orange-400" />
-              <p className="text-xs font-bold text-white">City Street Circuit</p>
-              <p className="mt-1 text-[10px] text-slate-300">
-                Race against 4 AI supercars across 6 checkpoints for ৳400 prize!
-              </p>
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                tabIndex={-1}
+                disabled={streetRaceStatus === 'countdown' || streetRaceStatus === 'active'}
+                onClick={() => {
+                  onStartRace();
+                  onClose();
+                }}
+                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-emerald-400/60 bg-emerald-500/20 py-2 text-[11px] font-black text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-40"
+              >
+                <Flag className="h-4 w-4" />
+                Street Race
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => {
+                  onStartDrag?.();
+                  onClose();
+                }}
+                className="flex flex-col items-center justify-center gap-1 rounded-xl border border-sky-400/60 bg-sky-500/20 py-2 text-[11px] font-black text-sky-300 hover:bg-sky-500/30"
+              >
+                <Zap className="h-4 w-4" />
+                Highway Drag
+              </button>
             </div>
-            <p className="font-mono text-xs font-bold text-amber-300">
-              Status: {streetRaceStatus.toUpperCase()}
-            </p>
+            {(dragRace && dragRace.bestDistM > 0) || (missionState && missionState.status !== 'idle') ? (
+              <p className="text-center font-mono text-[10px] font-bold text-amber-300">
+                {missionState && missionState.status !== 'idle'
+                  ? `Mission: ${missionState.collected}/${missionState.target} (${missionState.status})`
+                  : `Best Drag: ${dragRace?.bestDistM ?? 0}m`}
+              </p>
+            ) : null}
+
+            {/* 3 Missions */}
+            <div className="space-y-1 border-t border-white/10 pt-2">
+              <p className="text-[10px] font-bold text-amber-300">Action Missions</p>
+              {MISSION_CATALOG.map((m) => (
+                <button
+                  key={m.type}
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => {
+                    onStartMission?.(m.type);
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-[#131C31] px-2.5 py-1.5 text-left hover:border-amber-400/50"
+                >
+                  <div className="min-w-0 pr-2">
+                    <p className="truncate text-[11px] font-bold text-white">{m.label}</p>
+                    <p className="truncate text-[9px] text-slate-400">{m.desc}</p>
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] font-bold text-emerald-300">
+                    +৳{m.reward}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* 5 Mega Ramp Challenges */}
+            <div className="space-y-1 border-t border-white/10 pt-2">
+              <p className="text-[10px] font-bold text-rose-300">5 Mega Ramp Courses</p>
+              <div className="space-y-1">
+                {MEGA_RAMP_COURSES.map((rc) => (
+                  <button
+                    key={rc.id}
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => {
+                      onSelectRampCourse?.(rc.id);
+                      onClose();
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl border px-2.5 py-1.5 text-left ${
+                      rampCourse === rc.id
+                        ? 'border-rose-400 bg-rose-500/20 text-white'
+                        : 'border-white/10 bg-[#131C31] text-slate-200 hover:border-rose-400/50'
+                    }`}
+                  >
+                    <div className="min-w-0 pr-1">
+                      <p className="truncate text-[11px] font-bold">{rc.title}</p>
+                      <p className="truncate text-[9px] text-slate-400">{rc.desc}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               type="button"
               tabIndex={-1}
-              disabled={streetRaceStatus === 'countdown' || streetRaceStatus === 'active'}
               onClick={() => {
-                onStartRace();
+                onChangeGameMode?.('sandbox');
                 onClose();
               }}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-emerald-300 bg-emerald-500 py-3 text-xs font-black text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+              className="w-full rounded-xl border border-violet-400/50 bg-violet-500/20 py-2 text-[11px] font-black text-violet-200 hover:bg-violet-500/30"
             >
-              <Flag className="h-4 w-4" />
-              Start Instant Street Race
+              Open Block Sandbox Mode
             </button>
           </div>
         )}
