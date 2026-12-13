@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Bot,
@@ -34,6 +35,7 @@ interface GameChatInboxProps {
 }
 
 const MAX_VOICE_SEC = 35;
+const subscribeClientNoop = () => () => {};
 
 function pickSupportedAudioMime(): string {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -116,9 +118,13 @@ export default function GameChatInbox({
   const activePanelRef = useRef(activePanel);
   const autoPlayRef = useRef(autoPlayVoice);
   const listEndRef = useRef<HTMLDivElement | null>(null);
+  const isClient = useSyncExternalStore(
+    subscribeClientNoop,
+    () => true,
+    () => false
+  );
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const playbackCtxRef = useRef<AudioContext | null>(null);
-  const recordCtxRef = useRef<AudioContext | null>(null);
   const blobUrlCacheRef = useRef<Map<string, string>>(new Map());
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -177,7 +183,7 @@ export default function GameChatInbox({
         audio.volume = 1.0;
         audio.src = src;
 
-        // Boost quiet voice recordings with Web Audio GainNode + DynamicsCompressor for crystal clarity
+        // Boost voice recordings 3.0x cleanly via highpass -> pre-compressor -> 3x gain -> brickwall limiter
         try {
           const AudioCtx =
             window.AudioContext ||
@@ -191,19 +197,33 @@ export default function GameChatInbox({
               void ctx.resume();
             }
             const source = ctx.createMediaElementSource(audio);
+
+            const highpass = ctx.createBiquadFilter();
+            highpass.type = 'highpass';
+            highpass.frequency.value = 85;
+
             const compressor = ctx.createDynamicsCompressor();
-            compressor.threshold.value = -24;
-            compressor.knee.value = 20;
-            compressor.ratio.value = 5;
+            compressor.threshold.value = -28;
+            compressor.knee.value = 24;
+            compressor.ratio.value = 4;
             compressor.attack.value = 0.004;
             compressor.release.value = 0.14;
 
             const gainNode = ctx.createGain();
-            gainNode.gain.value = 2.25;
+            gainNode.gain.value = 3.0;
 
-            source.connect(compressor);
+            const limiter = ctx.createDynamicsCompressor();
+            limiter.threshold.value = -1.5;
+            limiter.knee.value = 0;
+            limiter.ratio.value = 20;
+            limiter.attack.value = 0.001;
+            limiter.release.value = 0.045;
+
+            source.connect(highpass);
+            highpass.connect(compressor);
             compressor.connect(gainNode);
-            gainNode.connect(ctx.destination);
+            gainNode.connect(limiter);
+            limiter.connect(ctx.destination);
           }
         } catch {
           // Safe fallback to native HTMLAudioElement playback at full volume
@@ -287,14 +307,6 @@ export default function GameChatInbox({
       mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       mediaStreamRef.current = null;
     }
-    if (recordCtxRef.current) {
-      try {
-        void recordCtxRef.current.close();
-      } catch {
-        // Ignore
-      }
-      recordCtxRef.current = null;
-    }
     setRecording(false);
     setFinishingRec(false);
     setRecordSec(0);
@@ -323,7 +335,7 @@ export default function GameChatInbox({
     };
   }, [stopRecordingStream]);
 
-  // Tail-padding flush prevents the last ~2 seconds from ever being cut off or muted
+  // Clean tail-padding flush prevents cutoff while letting MediaRecorder finish encoding smoothly
   const stopAndSendVoice = useCallback(() => {
     const rec = mediaRecorderRef.current;
     if (finishingRec) return;
@@ -333,10 +345,12 @@ export default function GameChatInbox({
         window.clearInterval(recordTimerRef.current);
         recordTimerRef.current = null;
       }
-      // Keep mic open for 450ms to capture trailing words, request final buffer, then stop cleanly
+      // Keep mic open for 250ms to capture trailing words, request final buffer, then stop cleanly
       stopDelayTimerRef.current = window.setTimeout(() => {
         try {
-          rec.requestData?.();
+          if (rec.state === 'recording') {
+            rec.requestData?.();
+          }
         } catch {
           // Ignore
         }
@@ -348,8 +362,8 @@ export default function GameChatInbox({
           } catch {
             stopRecordingStream();
           }
-        }, 180);
-      }, 450);
+        }, 110);
+      }, 250);
     } else {
       stopRecordingStream();
     }
@@ -374,54 +388,24 @@ export default function GameChatInbox({
       const rawStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
+          noiseSuppression: false,
+          autoGainControl: false,
           channelCount: 1,
-          sampleRate: 48000,
         },
       });
       mediaStreamRef.current = rawStream;
 
-      // Boost microphone capture via Web Audio DynamicsCompressor + GainNode so quiet voices sound crisp & loud
-      let recordStream: MediaStream = rawStream;
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          recordCtxRef.current = ctx;
-          const src = ctx.createMediaStreamSource(rawStream);
-          const comp = ctx.createDynamicsCompressor();
-          comp.threshold.value = -28;
-          comp.knee.value = 24;
-          comp.ratio.value = 6;
-          comp.attack.value = 0.005;
-          comp.release.value = 0.15;
-
-          const gain = ctx.createGain();
-          gain.gain.value = 2.35;
-
-          const dest = ctx.createMediaStreamDestination();
-          src.connect(comp);
-          comp.connect(gain);
-          gain.connect(dest);
-          recordStream = dest.stream;
-        }
-      } catch {
-        recordStream = rawStream;
-      }
-
+      // Capture directly from rawStream so heavy 3D frame renders never drop Web Audio quanta
       recordChunksRef.current = [];
       const mimeType = pickSupportedAudioMime();
       let recorder: MediaRecorder;
       try {
         const options: MediaRecorderOptions = mimeType
-          ? { mimeType, audioBitsPerSecond: 32000 }
-          : { audioBitsPerSecond: 32000 };
-        recorder = new MediaRecorder(recordStream, options);
+          ? { mimeType, audioBitsPerSecond: 48000 }
+          : { audioBitsPerSecond: 48000 };
+        recorder = new MediaRecorder(rawStream, options);
       } catch {
-        recorder = new MediaRecorder(recordStream);
+        recorder = new MediaRecorder(rawStream);
       }
       mediaRecorderRef.current = recorder;
       recordStartRef.current = Date.now();
@@ -466,8 +450,8 @@ export default function GameChatInbox({
           });
       };
 
-      // 200ms timeslice ensures smooth streaming flush on all mobile & desktop browsers
-      recorder.start(200);
+      // 250ms timeslice ensures continuous chunk capture without mobile encoder stalls
+      recorder.start(250);
       setRecording(true);
       setFinishingRec(false);
       setRecordSec(1);
@@ -640,7 +624,7 @@ export default function GameChatInbox({
   const popupOverlay =
     activePanel === 'none' ? null : (
       <div
-        className={`pointer-events-none fixed z-[85] flex flex-col gap-1.5 ${
+        className={`pointer-events-none fixed z-[120] flex flex-col gap-1.5 ${
           isInlineHud
             ? 'top-12 left-2.5 items-start'
             : isInlineHeader
@@ -1130,11 +1114,14 @@ export default function GameChatInbox({
       </div>
     );
 
+  const portaledOverlay =
+    isClient && popupOverlay ? createPortal(popupOverlay, document.body) : null;
+
   if (isInlineHud || isInlineHeader) {
     return (
       <>
         {triggerGroup}
-        {popupOverlay}
+        {portaledOverlay}
       </>
     );
   }
@@ -1144,7 +1131,7 @@ export default function GameChatInbox({
       <div className="pointer-events-none fixed top-2 left-1/2 z-[65] flex -translate-x-1/2 flex-col items-center gap-1.5">
         {triggerGroup}
       </div>
-      {popupOverlay}
+      {portaledOverlay}
     </>
   );
 }

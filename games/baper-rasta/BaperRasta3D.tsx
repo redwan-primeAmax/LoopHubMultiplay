@@ -538,6 +538,14 @@ export default function BaperRasta3D({
         if (!isHost && payload && typeof payload === 'object') {
           const maybeDelta = payload as BaperFastDelta | BaperSnapshot;
           if (maybeDelta.__full === false) {
+            const curElapsed = remoteTargetRef.current.elapsed;
+            if (
+              maybeDelta.phase === remoteTargetRef.current.phase &&
+              maybeDelta.elapsed < curElapsed &&
+              curElapsed - maybeDelta.elapsed < 3
+            ) {
+              return;
+            }
             remoteTargetRef.current = mergeBaperFastDelta(remoteTargetRef.current, maybeDelta);
           } else {
             remoteTargetRef.current = maybeDelta as BaperSnapshot;
@@ -817,6 +825,8 @@ export default function BaperRasta3D({
     let lastTime = performance.now();
     let lastNetSend = 0;
     let lastFullSync = 0;
+    let lastSyncedPhase: BaperSnapshot['phase'] | '' = '';
+    let lastSyncedPlayers = 0;
     let lastUiSync = 0;
 
     const runPhysicsStep = (dt: number) => {
@@ -846,11 +856,16 @@ export default function BaperRasta3D({
           }
         }
 
-        if (now - lastNetSend > 55) {
+        const syncIntervalMs = controller.getRecommendedSyncIntervalMs();
+        if (now - lastNetSend >= syncIntervalMs) {
           lastNetSend = now;
           tickRef.current += 1;
-          if (lastFullSync === 0 || now - lastFullSync > 1400 || worldRef.current.phase === 'FINISHED') {
+          const phaseChanged = worldRef.current.phase !== lastSyncedPhase;
+          const playerCountChanged = worldRef.current.players.length !== lastSyncedPlayers;
+          if (lastFullSync === 0 || phaseChanged || playerCountChanged) {
             lastFullSync = now;
+            lastSyncedPhase = worldRef.current.phase;
+            lastSyncedPlayers = worldRef.current.players.length;
             controller.broadcastGameState(
               tickRef.current,
               { ...worldRef.current, __full: true },
@@ -860,7 +875,7 @@ export default function BaperRasta3D({
             controller.broadcastGameState(tickRef.current, buildBaperFastDelta(worldRef.current));
           }
         }
-      } else if (now - lastNetSend > 40) {
+      } else if (now - lastNetSend >= 33) {
         lastNetSend = now;
         controller.sendGameInput(myInput);
       }

@@ -68,6 +68,7 @@ export interface OpenWorldCommand {
     | 'teleport'
     | 'weapon'
     | 'buy_item'
+    | 'start_race'
     | 'hydrate_world';
   value: string;
   seq: number;
@@ -103,6 +104,7 @@ export interface OpenWorldInput {
   throwGrenade?: boolean; // Quick Grenade toss
   deployGloo?: boolean; // Deploy protective Gloo Wall (5s recharge)
   toggleVehicle?: boolean;
+  startRace?: boolean;
   command?: OpenWorldCommand;
   clientPose?: OpenWorldClientPose;
 }
@@ -171,6 +173,26 @@ export interface LootChest {
   reward: LootChestReward;
   amount: number;
   ttl: number;
+  isAirdrop?: boolean;
+}
+
+export interface StuntRing {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  radius: number;
+  cooldownSec: number;
+}
+
+export interface StreetRaceState {
+  status: 'idle' | 'active' | 'finished';
+  raceId: number;
+  checkpoints: Array<{ x: number; z: number }>;
+  checkpointByPlayer: Record<string, number>;
+  winnerName?: string | null;
+  cooldownSec: number;
 }
 
 export interface WorldCreature {
@@ -267,6 +289,11 @@ export interface OpenWorldVehicle {
   steerAngle?: number;
   spawnedByCheat?: boolean;
   brakeHoldSec?: number; // Smooth brake-to-stop before engaging reverse
+  isTrafficNpc?: boolean;
+  trafficAxis?: 'x' | 'z';
+  trafficDir?: 1 | -1;
+  trafficLaneCoord?: number;
+  trafficSpeed?: number;
 }
 
 export interface OpenWorldPlayer {
@@ -344,6 +371,8 @@ export interface OpenWorldSnapshot {
   explosions: WorldExplosion[];
   destroyedBuildingIds?: number[];
   hitEvents?: HitEvent[];
+  stuntRings?: StuntRing[];
+  streetRace?: StreetRaceState;
   train: TrainState;
   lastToast: CheatToast | null;
 }
@@ -405,6 +434,14 @@ export interface OpenWorldFastDelta {
   gw?: GlooWall[];
   lc?: LootChest[];
   hi?: HitEvent[];
+  sr?: number[]; // StuntRing cooldownSec list
+  rc?: {
+    s: 'idle' | 'active' | 'finished';
+    id: number;
+    cp: Record<string, number>;
+    w?: string | null;
+    cd: number;
+  };
   tr: number; // trainProgress
   lt?: CheatToast | null;
 }

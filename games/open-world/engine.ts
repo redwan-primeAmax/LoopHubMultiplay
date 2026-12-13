@@ -24,7 +24,9 @@ import {
   PoliceUnit,
   RgsProp,
   RgsPropKind,
+  StreetRaceState,
   StuntRamp,
+  StuntRing,
   TrainState,
   VehicleCategory,
   VehicleSpec,
@@ -60,12 +62,25 @@ export const DINO_PARK_CENTER = { x: -130, z: -112 };
 export const WEAPON_STORE_POS = { x: -30, z: 42 };
 export const OWN_HOUSE_BED_POS = { x: -5.8, z: -8.2 };
 
-const MAX_WORLD_VEHICLES = 22;
+const MAX_WORLD_VEHICLES = 36;
+const TARGET_TRAFFIC_NPCS = 14;
 const MAX_DYNAMIC_RAMPS = 16;
 const MAX_RGS_PROPS = 28;
 const MAX_CREATURES = 20;
 const MAX_LOOT_CHESTS = 5;
 const CHEST_SPAWN_INTERVAL_MS = 20000;
+
+export const AVENUE_X = [-63, -21, 0, 21, 63];
+export const AVENUE_Z = [-105, -63, -21, 21, 63, 105];
+export const RACE_START_POS = { x: 0, z: 63 };
+export const STREET_RACE_CHECKPOINTS: Array<{ x: number; z: number }> = [
+  { x: 63, z: 63 },
+  { x: 63, z: -63 },
+  { x: 0, z: -63 },
+  { x: -63, z: -63 },
+  { x: -63, z: 63 },
+  { x: 0, z: 63 },
+];
 
 export function getRailwayLoopLength(): number {
   const straightLen = (RAIL_TRACK_HALF - RAIL_CORNER_RADIUS) * 2;
@@ -287,6 +302,8 @@ export function generateCityLayout(seed: number): CityLayout {
         ? 10.5
         : 14 + rng() * 14;
 
+      const hasFixedLandmarkMesh =
+        isShowroom || isHospital || isPoliceStation || isConstruction;
       buildings.push({
         id: bId++,
         x: bx,
@@ -297,7 +314,7 @@ export function generateCityLayout(seed: number): CityLayout {
         color: wallPalette[Math.floor(rng() * wallPalette.length)],
         roofAccent: accentPalette[Math.floor(rng() * accentPalette.length)],
         glbVariant,
-        rotY: Math.floor(rng() * 4) * (Math.PI / 2),
+        rotY: hasFixedLandmarkMesh ? 0 : Math.floor(rng() * 4) * (Math.PI / 2),
         isShowroom,
         isHospital,
         isPoliceStation,
@@ -315,11 +332,22 @@ export function generateCityLayout(seed: number): CityLayout {
     }
   }
 
-  for (let i = -130; i <= 130; i += 36) {
-    if (Math.abs(i) < 22) continue;
-    lampSpots.push({ x: -10.5, z: i, rotY: Math.PI / 2 });
-    lampSpots.push({ x: 10.5, z: i, rotY: -Math.PI / 2 });
-    lampSpots.push({ x: i, z: -69, rotY: 0 });
+  // Dense streetlights along both curbs of city avenues (skip intersections & Safehouse driveway)
+  for (const ax of AVENUE_X) {
+    for (let z = -120; z <= 120; z += 24) {
+      if (AVENUE_Z.some((az) => Math.abs(z - az) < 8.5)) continue;
+      if (Math.abs(ax) < 2 && z > -18 && z < 8) continue;
+      lampSpots.push({ x: ax - 7.6, z, rotY: Math.PI / 2 });
+      lampSpots.push({ x: ax + 7.6, z, rotY: -Math.PI / 2 });
+    }
+  }
+  for (const az of AVENUE_Z) {
+    for (let x = -114; x <= 114; x += 28) {
+      if (AVENUE_X.some((ax) => Math.abs(x - ax) < 8.5)) continue;
+      if (x > 110) continue;
+      lampSpots.push({ x, z: az - 7.6, rotY: 0 });
+      lampSpots.push({ x, z: az + 7.6, rotY: Math.PI });
+    }
   }
 
   for (let i = 0; i < 16; i++) {
@@ -416,10 +444,16 @@ function makeVehicleFromSpec(
   };
 }
 
-function createLootChestEntity(id: number, x: number, z: number, rngVal: number): LootChest {
+function createLootChestEntity(
+  id: number,
+  x: number,
+  z: number,
+  rngVal: number,
+  isAirdrop = false
+): LootChest {
   const roll = rngVal % 5;
   let reward: LootChestReward = 'cash';
-  let amount = 300;
+  let amount = isAirdrop ? 350 : 240;
   if (roll === 0) {
     reward = 'ak47';
     amount = 1;
@@ -428,12 +462,78 @@ function createLootChestEntity(id: number, x: number, z: number, rngVal: number)
     amount = 1;
   } else if (roll === 2) {
     reward = 'grenades';
-    amount = 3;
+    amount = isAirdrop ? 5 : 3;
   } else if (roll === 3) {
     reward = 'medkit';
-    amount = 45;
+    amount = isAirdrop ? 65 : 45;
   }
-  return { id, x, y: 0.4, z, reward, amount, ttl: 55 };
+  return {
+    id,
+    x,
+    y: isAirdrop ? 46 : 0.4,
+    z,
+    reward,
+    amount,
+    ttl: isAirdrop ? 65 : 55,
+    isAirdrop,
+  };
+}
+
+const TRAFFIC_CHEAT_CODES = [
+  '9000',
+  '0000',
+  '5000',
+  '333',
+  '1000',
+  '9191',
+  '2244',
+  '8811',
+  '3000',
+  '6666',
+  '9999',
+  '444',
+  '1212',
+  '8888',
+];
+
+function makeTrafficNpcVehicle(index: number, uniqueTag: number | string): OpenWorldVehicle {
+  const code = TRAFFIC_CHEAT_CODES[index % TRAFFIC_CHEAT_CODES.length];
+  const spec = VEHICLE_CHEATS[code] || VEHICLE_CHEATS['333'];
+  const useXAxis = index % 2 === 1;
+  const dir: 1 | -1 = index % 4 < 2 ? 1 : -1;
+  let x = 0;
+  let z = 0;
+  let rotY = 0;
+  let laneCoord = 0;
+
+  if (!useXAxis) {
+    // Driving along an avenueX (North/South)
+    laneCoord = AVENUE_X[index % AVENUE_X.length];
+    const progress = -110 + ((index * 37) % 210);
+    // dir = 1 => North (-z, rotY=0), right lane is laneCoord + 3.1
+    // dir = -1 => South (+z, rotY=PI), right lane is laneCoord - 3.1
+    rotY = dir === 1 ? 0 : Math.PI;
+    x = laneCoord + (dir === 1 ? 3.1 : -3.1);
+    z = progress;
+  } else {
+    // Driving along an avenueZ (East/West)
+    laneCoord = AVENUE_Z[index % AVENUE_Z.length];
+    const progress = -100 + ((index * 43) % 200);
+    // dir = 1 => East (+x, rotY=-PI/2), right lane is laneCoord + 3.1
+    // dir = -1 => West (-x, rotY=+PI/2), right lane is laneCoord - 3.1
+    rotY = dir === 1 ? -Math.PI / 2 : Math.PI / 2;
+    x = progress;
+    z = laneCoord + (dir === 1 ? 3.1 : -3.1);
+  }
+
+  const veh = makeVehicleFromSpec(`traffic_${uniqueTag}_${index}`, spec, x, z, rotY, false);
+  veh.isTrafficNpc = true;
+  veh.trafficAxis = useXAxis ? 'x' : 'z';
+  veh.trafficDir = dir;
+  veh.trafficLaneCoord = laneCoord;
+  veh.trafficSpeed = 11 + (index % 5) * 1.1;
+  veh.speed = veh.trafficSpeed;
+  return veh;
 }
 
 const CHEST_SPAWN_ZONES: Array<[number, number]> = [
@@ -498,7 +598,7 @@ export function createInitialOpenWorld(
       weapon: 'pistol',
       unlockedWeapons: ['fists', 'pistol', 'grenade'],
       grenades: 5,
-      cash: 500,
+      cash: 50,
       glooCooldown: 0,
       punchTimer: 0,
       outfitId: p.avatar ? 'casual' : outfitCycle[idx % outfitCycle.length],
@@ -517,15 +617,17 @@ export function createInitialOpenWorld(
     makeVehicleFromSpec('veh_duke', VEHICLE_CHEATS['8888'], 8.5, 19.5, -Math.PI * 0.85),
     makeVehicleFromSpec('veh_scorpio', VEHICLE_CHEATS['333'], 21, -24, 0),
     makeVehicleFromSpec('veh_lambo', VEHICLE_CHEATS['3333'], -21, -62, 0),
-    makeVehicleFromSpec('veh_tank', VEHICLE_CHEATS['4040'], 21, 56, 0),
     makeVehicleFromSpec('veh_police', VEHICLE_CHEATS['100'], 24, -84, -Math.PI / 2),
     makeVehicleFromSpec('veh_bugatti', VEHICLE_CHEATS['4444'], 140, 62, 0),
     makeVehicleFromSpec('veh_heli', VEHICLE_CHEATS['8000'], 142, 32, -Math.PI / 2),
-    makeVehicleFromSpec('veh_apache', VEHICLE_CHEATS['777'], 132, 10, -Math.PI / 2),
     makeVehicleFromSpec('veh_plane', VEHICLE_CHEATS['555'], 140, -18, 0),
-    makeVehicleFromSpec('veh_jet', VEHICLE_CHEATS['666'], 140, -48, 0),
     makeVehicleFromSpec('veh_monster', monsterTharSpec, -124, 34, 0),
   ];
+
+  // Populate 14 moving autonomous AI traffic vehicles across city avenues
+  for (let t = 0; t < TARGET_TRAFFIC_NPCS; t++) {
+    vehicles.push(makeTrafficNpcVehicle(t, 'init'));
+  }
 
   const creatures: WorldCreature[] = [
     {
@@ -621,6 +723,25 @@ export function createInitialOpenWorld(
     active: true,
   }));
 
+  const stuntRings: StuntRing[] = [
+    { id: 1, x: 0, y: 5.8, z: -50, rotY: 0, radius: 3.8, cooldownSec: 0 },
+    { id: 2, x: 75, y: 5.4, z: -21, rotY: Math.PI / 2, radius: 3.8, cooldownSec: 0 },
+    { id: 3, x: -75, y: 5.4, z: 21, rotY: -Math.PI / 2, radius: 3.8, cooldownSec: 0 },
+    { id: 4, x: 140, y: 10.2, z: -108, rotY: 0, radius: 4.5, cooldownSec: 0 },
+    { id: 5, x: -128, y: 12.8, z: -28, rotY: 0, radius: 4.5, cooldownSec: 0 },
+    { id: 6, x: -146, y: 7.4, z: 9, rotY: 0, radius: 3.8, cooldownSec: 0 },
+    { id: 7, x: -112, y: 7.4, z: 35, rotY: Math.PI, radius: 3.8, cooldownSec: 0 },
+  ];
+
+  const streetRace: StreetRaceState = {
+    status: 'idle',
+    raceId: 1,
+    checkpoints: STREET_RACE_CHECKPOINTS.map((c) => ({ ...c })),
+    checkpointByPlayer: {},
+    winnerName: null,
+    cooldownSec: 0,
+  };
+
   return {
     elapsedMs: 0,
     seed,
@@ -635,7 +756,7 @@ export function createInitialOpenWorld(
     dynamicRamps: [],
     rgsProps: [],
     glooWalls: [],
-    lootChests: [createLootChestEntity(1, -21, 52, seed)],
+    lootChests: [createLootChestEntity(1, -21, 52, seed, false)],
     nextChestAtMs: CHEST_SPAWN_INTERVAL_MS,
     creatures,
     policeUnits: [],
@@ -643,6 +764,8 @@ export function createInitialOpenWorld(
     explosions: [],
     destroyedBuildingIds: [],
     hitEvents: [],
+    stuntRings,
+    streetRace,
     train: sampleTrainTransform(0.08),
     lastToast: null,
   };
@@ -763,7 +886,9 @@ function resolveRampInteraction(
   y: number,
   z: number,
   radius: number,
-  ramps: StuntRamp[]
+  ramps: StuntRamp[],
+  prevX?: number,
+  prevZ?: number
 ): { x: number; z: number; height: number; slope: number; hitWall: boolean } {
   let nx = x;
   let nz = z;
@@ -789,7 +914,22 @@ function resolveRampInteraction(
       const t = (halfL - clampedLz) / r.l;
       const surfaceH = Math.max(0, Math.min(1, t)) * r.h;
 
-      if (surfaceH > 0.72 && y < surfaceH - 0.85) {
+      let prevLz = lz;
+      if (typeof prevX === 'number' && typeof prevZ === 'number') {
+        const pdx = prevX - r.x;
+        const pdz = prevZ - r.z;
+        prevLz = pdx * sin + pdz * cos;
+      }
+
+      // Allow smooth climb from front slope (+halfL side) even at high vehicle speed;
+      // only collide solidly against the vertical back wall (-halfL) or outer sides.
+      const onEntryWidth = Math.abs(lx) <= halfW + radius * 0.35;
+      const enteringFromFront =
+        onEntryWidth &&
+        lz > -halfL + 1.2 &&
+        (prevLz >= halfL - 2.6 || surfaceH <= y + 2.45);
+
+      if (surfaceH > 0.72 && y < surfaceH - 0.95 && !enteringFromFront) {
         hitWall = true;
         const penLeft = extW + lx;
         const penRight = extW - lx;
@@ -809,7 +949,7 @@ function resolveRampInteraction(
         const wSin = Math.sin(r.rotY);
         nx = r.x + (pushLx * wCos - pushLz * wSin);
         nz = r.z + (pushLx * wSin + pushLz * wCos);
-      } else if (Math.abs(lx) <= halfW + 0.2 && Math.abs(lz) <= halfL + 0.2) {
+      } else if (Math.abs(lx) <= halfW + 0.3 && Math.abs(lz) <= halfL + 0.25) {
         if (surfaceH > maxY) {
           maxY = surfaceH;
           slope = Math.atan2(r.h, r.l);
@@ -949,9 +1089,40 @@ export function stepOpenWorld(
     .map((gw) => ({ ...gw, ttl: gw.ttl - rawDt }))
     .filter((gw) => gw.ttl > 0 && gw.hp > 0);
   const lootChests = (world.lootChests ?? [])
-    .map((lc) => ({ ...lc, ttl: lc.ttl - rawDt }))
+    .map((lc) => ({
+      ...lc,
+      y: lc.isAirdrop && lc.y > 0.4 ? Math.max(0.4, lc.y - 8.5 * rawDt) : lc.y,
+      ttl: lc.ttl - rawDt,
+    }))
     .filter((lc) => lc.ttl > 0);
   let nextChestAtMs = world.nextChestAtMs ?? CHEST_SPAWN_INTERVAL_MS;
+
+  const stuntRings = (world.stuntRings ?? []).map((sr) => ({
+    ...sr,
+    cooldownSec: Math.max(0, sr.cooldownSec - rawDt),
+  }));
+
+  const prevRace = world.streetRace ?? {
+    status: 'idle' as const,
+    raceId: 1,
+    checkpoints: STREET_RACE_CHECKPOINTS.map((c) => ({ ...c })),
+    checkpointByPlayer: {},
+    winnerName: null,
+    cooldownSec: 0,
+  };
+  const streetRace: StreetRaceState = {
+    status: prevRace.status,
+    raceId: prevRace.raceId,
+    checkpoints: prevRace.checkpoints.map((c) => ({ ...c })),
+    checkpointByPlayer: { ...prevRace.checkpointByPlayer },
+    winnerName: prevRace.winnerName ?? null,
+    cooldownSec: Math.max(0, prevRace.cooldownSec - rawDt),
+  };
+  if (streetRace.status === 'finished' && streetRace.cooldownSec <= 0) {
+    streetRace.status = 'idle';
+    streetRace.checkpointByPlayer = {};
+    streetRace.winnerName = null;
+  }
 
   const creatures = world.creatures.map((c) => ({ ...c }));
   const policeUnits = world.policeUnits.map((u) => ({ ...u }));
@@ -975,7 +1146,7 @@ export function stepOpenWorld(
     lastToast = { id: toastSeq, text, byName };
   };
 
-  // Spawn a random Loot Chest every 20 seconds
+  // Spawn a random Loot Chest or Sky Supply Airdrop every 20 seconds
   const nextElapsedMs = world.elapsedMs + rawDt * 1000;
   if (nextElapsedMs >= nextChestAtMs) {
     nextChestAtMs = nextElapsedMs + CHEST_SPAWN_INTERVAL_MS;
@@ -984,14 +1155,19 @@ export function stepOpenWorld(
       const [cx, cz] = CHEST_SPAWN_ZONES[idx];
       const jitterX = Math.sin(nextElapsedMs * 0.013) * 4;
       const jitterZ = Math.cos(nextElapsedMs * 0.017) * 4;
+      const spawnAsAirdrop = Math.floor(nextElapsedMs / CHEST_SPAWN_INTERVAL_MS) % 2 === 0;
       lootChests.push(
         createLootChestEntity(
           Math.floor(nextElapsedMs) + lootChests.length + 1,
           cx + jitterX,
           cz + jitterZ,
-          Math.floor(nextElapsedMs / 100)
+          Math.floor(nextElapsedMs / 100),
+          spawnAsAirdrop
         )
       );
+      if (spawnAsAirdrop) {
+        setToast('Supply Airdrop Inbound!', 'City Air Drop');
+      }
     }
   }
 
@@ -1389,8 +1565,33 @@ export function stepOpenWorld(
             setToast(`Teleported to ${spot.label}`, p.name);
             cheatTriggeredBy.push(p.id);
           }
+        } else if (cmd.kind === 'start_race') {
+          if (streetRace.status !== 'active') {
+            streetRace.status = 'active';
+            streetRace.raceId += 1;
+            streetRace.checkpointByPlayer = {};
+            for (const rp of world.players) {
+              streetRace.checkpointByPlayer[rp.id] = 0;
+            }
+            streetRace.winnerName = null;
+            streetRace.cooldownSec = 0;
+            setToast('City Street Race Started!', p.name);
+            cheatTriggeredBy.push(p.id);
+          }
         }
       }
+    }
+
+    if (inp.startRace && streetRace.status === 'idle' && streetRace.cooldownSec <= 0) {
+      streetRace.status = 'active';
+      streetRace.raceId += 1;
+      streetRace.checkpointByPlayer = {};
+      for (const rp of world.players) {
+        streetRace.checkpointByPlayer[rp.id] = 0;
+      }
+      streetRace.winnerName = null;
+      setToast('City Street Race Started!', p.name);
+      cheatTriggeredBy.push(p.id);
     }
 
     // 2. Enter / Exit Vehicle toggle
@@ -1413,6 +1614,7 @@ export function stepOpenWorld(
         if (bestVeh) {
           if (!bestVeh.driverId) {
             bestVeh.driverId = p.id;
+            bestVeh.isTrafficNpc = false;
             p.seatIndex = 0;
           } else {
             bestVeh.passengerIds = [...(bestVeh.passengerIds || []), p.id];
@@ -1436,7 +1638,7 @@ export function stepOpenWorld(
       activeVeh && (vehOccupants <= 1 ? isDriverOfVeh : !isDriverOfVeh)
     );
 
-    if (!activeVeh && inp.aiming && typeof inp.cameraYaw === 'number') {
+    if (!activeVeh && typeof inp.cameraYaw === 'number') {
       p.rotY = lerpAngleShortest(p.rotY, inp.cameraYaw, 18 * dt);
     }
 
@@ -1872,7 +2074,15 @@ export function stepOpenWorld(
             : 1.75;
 
         const col = resolveBuildingCollision(nextX, veh.y, nextZ, colRadius, rgsBuildings, glooWalls);
-        const rampRes = resolveRampInteraction(col.x, veh.y, col.z, colRadius, allRamps);
+        const rampRes = resolveRampInteraction(
+          col.x,
+          veh.y,
+          col.z,
+          colRadius,
+          allRamps,
+          veh.x,
+          veh.z
+        );
         veh.x = rampRes.x;
         veh.z = rampRes.z;
         if (col.hit || rampRes.hitWall) {
@@ -1961,9 +2171,8 @@ export function stepOpenWorld(
             const clampedMag = Math.min(1, mag);
             moveX /= mag;
             moveZ /= mag;
-            if (!inp.aiming) {
-              const desiredYaw = Math.atan2(-moveX, -moveZ);
-              p.rotY = lerpAngleShortest(p.rotY, desiredYaw, 13.0 * dt);
+            if (typeof inp.cameraYaw === 'number') {
+              p.rotY = lerpAngleShortest(p.rotY, inp.cameraYaw, 18 * dt);
             }
             const targetSpd = clampedMag * maxWalkSpeed;
             p.speed += (targetSpd - p.speed) * Math.min(1, dt * 12);
@@ -1981,7 +2190,7 @@ export function stepOpenWorld(
         const nextX = p.x + moveX * p.speed * dt;
         const nextZ = p.z + moveZ * p.speed * dt;
         const col = resolveBuildingCollision(nextX, p.y, nextZ, 0.52, rgsBuildings, glooWalls);
-        const floor = resolveRampInteraction(col.x, p.y, col.z, 0.52, allRamps);
+        const floor = resolveRampInteraction(col.x, p.y, col.z, 0.52, allRamps, p.x, p.z);
         p.x = floor.x;
         p.z = floor.z;
 
@@ -2041,30 +2250,80 @@ export function stepOpenWorld(
       }
     }
 
-    // Collect Random Map Loot Chests
+    // Collect Glowing Stunt Rings (+৳150 & +200 Stunt Points!)
+    for (const sr of stuntRings) {
+      if (sr.cooldownSec > 0) continue;
+      const dXZ = Math.hypot(sr.x - p.x, sr.z - p.z);
+      if (dXZ < sr.radius + 1.5 && Math.abs(sr.y - (p.y + 1.2)) < sr.radius + 2.2) {
+        sr.cooldownSec = 20;
+        p.cash += 150;
+        p.stuntScore += 200;
+        p.stars += 1;
+        starCollectedBy.push(p.id);
+        setToast('Stunt Ring Cleared! +৳150', p.name);
+      }
+    }
+
+    // Street Race Proximity Auto-Start & Checkpoint Progression
+    if (streetRace.status === 'idle' && streetRace.cooldownSec <= 0) {
+      if (Math.hypot(RACE_START_POS.x - p.x, RACE_START_POS.z - p.z) < 5.5 && p.vehicleId) {
+        streetRace.status = 'active';
+        streetRace.raceId += 1;
+        streetRace.checkpointByPlayer = {};
+        for (const rp of world.players) {
+          streetRace.checkpointByPlayer[rp.id] = 0;
+        }
+        streetRace.winnerName = null;
+        setToast('Street Race Started! Follow Checkpoints!', p.name);
+      }
+    } else if (streetRace.status === 'active') {
+      const cpIdx = streetRace.checkpointByPlayer[p.id] ?? 0;
+      const targetCp = streetRace.checkpoints[cpIdx];
+      if (targetCp && Math.hypot(targetCp.x - p.x, targetCp.z - p.z) < 8.5) {
+        const nextIdx = cpIdx + 1;
+        if (nextIdx >= streetRace.checkpoints.length) {
+          p.cash += 400;
+          p.stuntScore += 500;
+          streetRace.status = 'finished';
+          streetRace.winnerName = p.name;
+          streetRace.cooldownSec = 8;
+          starCollectedBy.push(p.id);
+          setToast('RACE WINNER! +৳400 Cash!', p.name);
+        } else {
+          streetRace.checkpointByPlayer[p.id] = nextIdx;
+          p.cash += 40;
+          p.stuntScore += 60;
+          starCollectedBy.push(p.id);
+        }
+      }
+    }
+
+    // Collect Random Map Loot Chests & Landed Supply Airdrops
     for (let ci = lootChests.length - 1; ci >= 0; ci--) {
       const ch = lootChests[ci];
+      if (ch.y > 3.2) continue;
       if (Math.hypot(ch.x - p.x, ch.z - p.z) < (p.vehicleId ? 4.2 : 2.8)) {
+        const prefix = ch.isAirdrop ? 'Airdrop Loot' : 'Chest Loot';
         if (ch.reward === 'ak47') {
           if (!p.unlockedWeapons.includes('ak47')) p.unlockedWeapons.push('ak47');
           p.weapon = 'ak47';
-          setToast('Chest Loot: AK-47 Rifle!', p.name);
+          setToast(`${prefix}: AK-47 Rifle!`, p.name);
         } else if (ch.reward === 'rpg') {
           if (!p.unlockedWeapons.includes('rpg')) p.unlockedWeapons.push('rpg');
           p.weapon = 'rpg';
-          setToast('Chest Loot: RPG Launcher!', p.name);
+          setToast(`${prefix}: RPG Launcher!`, p.name);
         } else if (ch.reward === 'grenades') {
           p.grenades += ch.amount;
-          setToast(`Chest Loot: +${ch.amount} Grenades!`, p.name);
+          setToast(`${prefix}: +${ch.amount} Grenades!`, p.name);
         } else if (ch.reward === 'medkit') {
           p.health = Math.min(100, p.health + ch.amount);
-          p.armor = Math.min(100, p.armor + 25);
-          setToast('Chest Loot: Medkit & Armor!', p.name);
+          p.armor = Math.min(100, p.armor + 35);
+          setToast(`${prefix}: Medkit & Armor!`, p.name);
         } else {
           p.cash += ch.amount;
-          setToast(`Chest Loot: +৳${ch.amount} Cash!`, p.name);
+          setToast(`${prefix}: +৳${ch.amount} Cash!`, p.name);
         }
-        p.stuntScore += 150;
+        p.stuntScore += ch.isAirdrop ? 250 : 150;
         pushHit(p.id, 'chest');
         starCollectedBy.push(p.id);
         lootChests.splice(ci, 1);
@@ -2618,6 +2877,93 @@ export function stepOpenWorld(
 
   for (const veh of vehicles) {
     if (!veh.driverId) {
+      if (veh.isTrafficNpc) {
+        // Autonomous City Avenue Traffic Driver (lane keeping, intersection turns, obstacle braking)
+        const fwdX = -Math.sin(veh.rotY);
+        const fwdZ = -Math.cos(veh.rotY);
+        let blocked = false;
+
+        for (const other of vehicles) {
+          if (other.id === veh.id || Math.abs(other.y - veh.y) > 2.5) continue;
+          const dx = other.x - veh.x;
+          const dz = other.z - veh.z;
+          const along = dx * fwdX + dz * fwdZ;
+          if (along > 0 && along < 11.5) {
+            const lat = Math.abs(-dx * fwdZ + dz * fwdX);
+            if (lat < 3.4) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+        if (!blocked) {
+          for (const pl of players) {
+            if (pl.vehicleId) continue;
+            const dx = pl.x - veh.x;
+            const dz = pl.z - veh.z;
+            const along = dx * fwdX + dz * fwdZ;
+            if (along > 0 && along < 9.5) {
+              const lat = Math.abs(-dx * fwdZ + dz * fwdX);
+              if (lat < 3.0) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+        }
+
+        const cruise = veh.trafficSpeed ?? 12.5;
+        const targetSpd = blocked ? 0 : cruise;
+        veh.speed += (targetSpd - veh.speed) * Math.min(1, dt * (blocked ? 7.0 : 3.0));
+
+        const nx = veh.x + fwdX * veh.speed * dt;
+        const nz = veh.z + fwdZ * veh.speed * dt;
+        const col = resolveBuildingCollision(nx, veh.y, nz, 1.5, rgsBuildings, glooWalls);
+        veh.x = col.x;
+        veh.z = col.z;
+        if (col.hit) {
+          veh.trafficDir = veh.trafficDir === -1 ? 1 : -1;
+          veh.rotY =
+            veh.trafficAxis === 'z'
+              ? veh.trafficDir === 1
+                ? 0
+                : Math.PI
+              : veh.trafficDir === 1
+              ? -Math.PI / 2
+              : Math.PI / 2;
+          veh.speed = 3;
+        }
+
+        // Wrap cleanly around city outer avenues & keep right-hand lane center
+        if (veh.trafficAxis === 'x') {
+          if (veh.x > 128) veh.x = -124;
+          else if (veh.x < -128) veh.x = 124;
+          const laneTargetZ =
+            (veh.trafficLaneCoord ?? 21) + (veh.trafficDir === 1 ? 3.1 : -3.1);
+          veh.z += (laneTargetZ - veh.z) * Math.min(1, dt * 4.5);
+          veh.rotY = lerpAngleShortest(
+            veh.rotY,
+            veh.trafficDir === 1 ? -Math.PI / 2 : Math.PI / 2,
+            6 * dt
+          );
+        } else {
+          if (veh.z > 136) veh.z = -132;
+          else if (veh.z < -136) veh.z = 132;
+          const laneTargetX =
+            (veh.trafficLaneCoord ?? 21) + (veh.trafficDir === 1 ? 3.1 : -3.1);
+          veh.x += (laneTargetX - veh.x) * Math.min(1, dt * 4.5);
+          veh.rotY = lerpAngleShortest(
+            veh.rotY,
+            veh.trafficDir === 1 ? 0 : Math.PI,
+            6 * dt
+          );
+        }
+        veh.steerAngle = 0;
+        veh.pitch *= Math.max(0, 1 - dt * 5);
+        veh.roll *= Math.max(0, 1 - dt * 5);
+        continue;
+      }
+
       if (Math.abs(veh.speed) > 0.05) {
         veh.speed *= Math.max(0, 1 - dt * 3.5);
         veh.x = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, veh.x - Math.sin(veh.rotY) * veh.speed * dt));
@@ -2634,6 +2980,17 @@ export function stepOpenWorld(
       veh.roll *= Math.max(0, 1 - dt * 5);
       veh.steerAngle = (veh.steerAngle ?? 0) * Math.max(0, 1 - dt * 6);
       veh.brakeHoldSec = 0;
+    }
+  }
+
+  // Keep steady living city traffic (14 active AI vehicles)
+  const currentTrafficCount = vehicles.filter((v) => v.isTrafficNpc && !v.driverId).length;
+  if (currentTrafficCount < TARGET_TRAFFIC_NPCS && vehicles.length < MAX_WORLD_VEHICLES) {
+    const slotIdx = Math.floor(nextElapsedMs / 350) + currentTrafficCount;
+    const spawnedTraffic = makeTrafficNpcVehicle(slotIdx, Math.floor(nextElapsedMs));
+    const tooClose = vehicles.some((v) => Math.hypot(v.x - spawnedTraffic.x, v.z - spawnedTraffic.z) < 10);
+    if (!tooClose) {
+      vehicles.push(spawnedTraffic);
     }
   }
 
@@ -2664,6 +3021,8 @@ export function stepOpenWorld(
       explosions,
       destroyedBuildingIds,
       hitEvents,
+      stuntRings,
+      streetRace,
       train,
       lastToast,
     },
@@ -2826,7 +3185,15 @@ export function stepLocalOpenWorldMovement(
           : 1.75;
 
       const col = resolveBuildingCollision(nextX, veh.y, nextZ, colRadius, rgsBuildings, glooWalls);
-      const rampRes = resolveRampInteraction(col.x, veh.y, col.z, colRadius, allRamps);
+      const rampRes = resolveRampInteraction(
+        col.x,
+        veh.y,
+        col.z,
+        colRadius,
+        allRamps,
+        veh.x,
+        veh.z
+      );
       veh.x = rampRes.x;
       veh.z = rampRes.z;
       if (col.hit || rampRes.hitWall) {
@@ -2895,7 +3262,7 @@ export function stepLocalOpenWorldMovement(
     p.rotY = veh.rotY;
     p.speed = veh.speed;
   } else if (!activeVeh) {
-    if (inp.aiming && typeof inp.cameraYaw === 'number') {
+    if (typeof inp.cameraYaw === 'number') {
       p.rotY = lerpAngleShortest(p.rotY, inp.cameraYaw, 18 * dt);
     }
 
@@ -2915,10 +3282,6 @@ export function stepLocalOpenWorldMovement(
         const clampedMag = Math.min(1, mag);
         moveX /= mag;
         moveZ /= mag;
-        if (!inp.aiming) {
-          const desiredYaw = Math.atan2(-moveX, -moveZ);
-          p.rotY = lerpAngleShortest(p.rotY, desiredYaw, 13.0 * dt);
-        }
         const targetSpd = clampedMag * maxWalkSpeed;
         p.speed += (targetSpd - p.speed) * Math.min(1, dt * 12);
       } else {
@@ -2935,7 +3298,7 @@ export function stepLocalOpenWorldMovement(
     const nextX = p.x + moveX * p.speed * dt;
     const nextZ = p.z + moveZ * p.speed * dt;
     const col = resolveBuildingCollision(nextX, p.y, nextZ, 0.52, rgsBuildings, glooWalls);
-    const floor = resolveRampInteraction(col.x, p.y, col.z, 0.52, allRamps);
+    const floor = resolveRampInteraction(col.x, p.y, col.z, 0.52, allRamps, p.x, p.z);
     p.x = floor.x;
     p.z = floor.z;
 
@@ -3044,7 +3407,7 @@ export function syncOpenWorldRoomPlayers(
         weapon: 'pistol',
         unlockedWeapons: ['fists', 'pistol', 'grenade'],
         grenades: 5,
-        cash: 500,
+        cash: 50,
         glooCooldown: 0,
         punchTimer: 0,
         outfitId: 'casual',
@@ -3153,6 +3516,18 @@ export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFast
   if (world.glooWalls && world.glooWalls.length > 0) delta.gw = world.glooWalls;
   if (world.lootChests && world.lootChests.length > 0) delta.lc = world.lootChests;
   if (world.hitEvents && world.hitEvents.length > 0) delta.hi = world.hitEvents;
+  if (world.stuntRings && world.stuntRings.length > 0) {
+    delta.sr = world.stuntRings.map((sr) => r1(sr.cooldownSec));
+  }
+  if (world.streetRace) {
+    delta.rc = {
+      s: world.streetRace.status,
+      id: world.streetRace.raceId,
+      cp: world.streetRace.checkpointByPlayer,
+      w: world.streetRace.winnerName ?? null,
+      cd: r1(world.streetRace.cooldownSec),
+    };
+  }
   if (world.lastToast) delta.lt = world.lastToast;
 
   return delta;
@@ -3223,6 +3598,26 @@ export function mergeOpenWorldFastDelta(
     };
   });
 
+  const nextRings =
+    delta.sr && prev.stuntRings
+      ? prev.stuntRings.map((sr, i) => ({
+          ...sr,
+          cooldownSec: delta.sr?.[i] ?? sr.cooldownSec,
+        }))
+      : prev.stuntRings;
+
+  const nextRace =
+    delta.rc && prev.streetRace
+      ? {
+          ...prev.streetRace,
+          status: delta.rc.s,
+          raceId: delta.rc.id,
+          checkpointByPlayer: delta.rc.cp,
+          winnerName: delta.rc.w ?? null,
+          cooldownSec: delta.rc.cd,
+        }
+      : prev.streetRace;
+
   return {
     ...prev,
     elapsedMs: delta.t,
@@ -3234,6 +3629,8 @@ export function mergeOpenWorldFastDelta(
     glooWalls: delta.gw ?? [],
     lootChests: delta.lc ?? [],
     hitEvents: delta.hi ?? [],
+    stuntRings: nextRings,
+    streetRace: nextRace,
     train: sampleTrainTransform(delta.tr),
     lastToast: delta.lt ?? prev.lastToast,
   };

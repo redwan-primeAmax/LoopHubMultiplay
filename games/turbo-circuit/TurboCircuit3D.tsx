@@ -489,6 +489,13 @@ export default function TurboCircuit3D({
       onGameState: (_tick, payload) => {
         if (!isHost && payload && typeof payload === 'object') {
           const next = payload as TurboWorldSnapshot;
+          if (
+            next.phase === 'RACING' &&
+            remoteTargetRef.current.phase === 'RACING' &&
+            next.elapsed < remoteTargetRef.current.elapsed
+          ) {
+            return;
+          }
           remoteTargetRef.current = next;
           lastRemoteSnapAtRef.current = performance.now();
           if (next.phase === 'GARAGE' || worldRef.current.phase === 'GARAGE') {
@@ -779,11 +786,12 @@ export default function TurboCircuit3D({
       }
 
       netAcc += dt;
-      if (isHost && netAcc >= 0.055) {
+      const hostSyncSec = controller.getRecommendedSyncIntervalMs() / 1000;
+      if (isHost && netAcc >= hostSyncSec) {
         netAcc = 0;
         tickRef.current += 1;
         controller.broadcastGameState(tickRef.current, worldRef.current);
-      } else if (!isHost && netAcc >= 0.04) {
+      } else if (!isHost && netAcc >= 0.033) {
         netAcc = 0;
         const myCar = worldRef.current.racers.find((r) => r.id === localPlayerId);
         const activeBoost = localInputRef.current.boost || performance.now() < boostBurstUntilRef.current;

@@ -83,7 +83,7 @@ interface PlayerTelemetry {
   floodWarnings: number;
 }
 
-const VOICE_CHUNK_CHARS = 9500; // Strictly under 16KB WebRTC SCTP safe frame limit across Android/iOS/DuckDuckGo
+const VOICE_CHUNK_CHARS = 8500; // Strictly under 16KB WebRTC SCTP safe frame limit across mobile/iOS/Android browsers
 const MAX_VOICE_BASE64_CHARS = 560_000; // Comfortably supports 35-40s Opus/AAC voice notes
 
 // Verified fast STUN servers (including port 80 for strict WiFi firewalls) alongside direct LAN host candidates.
@@ -198,6 +198,11 @@ const DISCRETE_INPUT_KEYS = new Set([
   'vehicleAction',
   'switchWeapon',
   'missile',
+  'throwGrenade',
+  'placeGloo',
+  'startRace',
+  'punch',
+  'repairVehicle',
   'type',
 ]);
 
@@ -252,6 +257,7 @@ export class LocalMultiplayerController {
   private lastGameStateTick = -1;
   private lastSentInputKey = '';
   private lastSentInputAt = 0;
+  private lastLobbyPingEmitAt = 0;
 
   // Human-only Chat + Chunked Voice
   private chatHistory: ChatMessage[] = [];
@@ -287,13 +293,13 @@ export class LocalMultiplayerController {
   }
 
   /**
-   * Adaptive tick interval optimized so 10 simultaneous phones stay fluid and low-heat.
+   * Adaptive high-frequency sync interval for fluid low-latency WebRTC LAN play.
    */
   public getRecommendedSyncIntervalMs(): number {
     const count = this.peers.size;
-    if (count <= 2) return 42;
-    if (count <= 5) return 52;
-    return 65;
+    if (count <= 2) return 25;
+    if (count <= 5) return 33;
+    return 45;
   }
 
   private bindUnloadLeave() {
@@ -1158,9 +1164,11 @@ export class LocalMultiplayerController {
         bindToPeer(msg.playerId);
         return;
       }
-      if (msg.type === 'GAME_INPUT') {
-        if (!boundId && msg.playerId) {
-          bindToPeer(msg.playerId);
+      if (msg.type === 'GAME_INPUT' || msg.type === 'PING' || msg.type === 'PONG') {
+        const msgSenderId =
+          msg.type === 'GAME_INPUT' ? msg.playerId : msg.senderId;
+        if (!boundId && msgSenderId) {
+          bindToPeer(msgSenderId);
         } else if (boundId) {
           const existing = this.peers.get(boundId);
           if (existing && existing.fastPeerConn !== conn) {
@@ -1252,12 +1260,13 @@ export class LocalMultiplayerController {
         this.removePlayer(pid, false);
       }
 
+      // 5 Hz (200ms) ultra-light PING over the unordered fast channel
       this.broadcastFromHost({
         type: 'PING',
         ts: now,
         senderId: this.localId,
       });
-    }, 1500);
+    }, 200);
   }
 
   public async createWebRtcInvite(options?: WebRtcGatherOptions): Promise<{
@@ -1315,7 +1324,7 @@ export class LocalMultiplayerController {
       fastChannel.onmessage = (ev: MessageEvent<string>) => {
         const msg = parseIncomingPayload(ev.data);
         if (!msg) return;
-        if (msg.type === 'GAME_INPUT') {
+        if (msg.type === 'GAME_INPUT' || msg.type === 'PING' || msg.type === 'PONG') {
           this.handleHostIncomingMessage(msg, 'webrtc', channel, invite.pc);
         }
       };
@@ -1629,10 +1638,24 @@ export class LocalMultiplayerController {
     });
   }
 
-  private sendToTarget(playerId: string, msg: P2PMessage) {
+  private sendToTarget(playerId: string, msg: P2PMessage, preferFast = false) {
     const peer = this.peers.get(playerId);
     if (!peer) return;
     this.bumpSent();
+    if (preferFast && peer.fastPeerConn && peer.fastPeerConn.open) {
+      const fastDc = (peer.fastPeerConn as unknown as { dataChannel?: RTCDataChannel })
+        .dataChannel;
+      if (!this.isChannelCongested(fastDc, true)) {
+        peer.fastPeerConn.send(msg);
+        return;
+      }
+    }
+    if (preferFast && peer.transport === 'webrtc' && peer.fastDc && peer.fastDc.readyState === 'open') {
+      if (!this.isChannelCongested(peer.fastDc, true)) {
+        peer.fastDc.send(JSON.stringify(msg));
+        return;
+      }
+    }
     if (peer.peerConn) {
       if (peer.peerConn.open) {
         peer.peerConn.send(msg);
@@ -1662,7 +1685,7 @@ export class LocalMultiplayerController {
       if (serialized === null) serialized = JSON.stringify(msg);
       return serialized;
     };
-    let preferFast = msg.type === 'GAME_STATE' && !forceReliable;
+    let preferFast = (msg.type === 'GAME_STATE' || msg.type === 'PING') && !forceReliable;
     if (preferFast && this.peers.size > 0) {
       const hasWebRtcPeer = Array.from(this.peers.values()).some((p) => p.transport === 'webrtc');
       if (hasWebRtcPeer && getSerialized().length > 8500) {
@@ -1945,7 +1968,7 @@ export class LocalMultiplayerController {
       if (idx === 0) {
         sendNow();
       } else if (typeof window !== 'undefined') {
-        window.setTimeout(sendNow, idx * 8);
+        window.setTimeout(sendNow, idx * 14);
       } else {
         sendNow();
       }
@@ -2221,11 +2244,15 @@ export class LocalMultiplayerController {
         break;
       }
       case 'PING': {
-        this.sendToTarget(msg.senderId, {
-          type: 'PONG',
-          ts: msg.ts,
-          senderId: this.localId,
-        });
+        this.sendToTarget(
+          msg.senderId,
+          {
+            type: 'PONG',
+            ts: msg.ts,
+            senderId: this.localId,
+          },
+          true
+        );
         break;
       }
       case 'DEMOCRATIC_REQUEST': {
@@ -2284,13 +2311,16 @@ export class LocalMultiplayerController {
         break;
       }
       case 'PONG': {
-        const rtt = Math.max(1, Date.now() - msg.ts);
+        const now = Date.now();
+        const rtt = Math.max(1, now - msg.ts);
         const link = this.peers.get(msg.senderId);
-        if (link) link.lastPongAt = Date.now();
+        if (link) link.lastPongAt = now;
         const player = this.room.players.find((p) => p.id === msg.senderId);
         if (player) {
-          player.pingMs = rtt;
-          if (this.room.phase !== 'PLAYING') {
+          player.pingMs =
+            player.pingMs > 0 ? Math.round(player.pingMs * 0.65 + rtt * 0.35) : rtt;
+          if (this.room.phase !== 'PLAYING' && now - this.lastLobbyPingEmitAt >= 550) {
+            this.lastLobbyPingEmitAt = now;
             this.emitRoom();
           }
         }
@@ -2808,11 +2838,14 @@ export class LocalMultiplayerController {
         break;
       }
       case 'PING': {
-        this.sendFromGuest({
-          type: 'PONG',
-          ts: msg.ts,
-          senderId: this.localId,
-        });
+        this.sendFromGuest(
+          {
+            type: 'PONG',
+            ts: msg.ts,
+            senderId: this.localId,
+          },
+          true
+        );
         break;
       }
       default:
@@ -2820,7 +2853,7 @@ export class LocalMultiplayerController {
     }
   }
 
-  public sendGameInput(payload: unknown) {
+  public sendGameInput(payload: unknown, options?: { forceReliable?: boolean }) {
     this.inputSeq++;
     if (this.role === 'host') {
       this.callbacks.onGameInput?.(this.localId, payload, this.inputSeq);
@@ -2828,7 +2861,7 @@ export class LocalMultiplayerController {
     }
     if (this.role === 'guest') {
       const compactPayload = compactFloats(payload);
-      const discrete = hasDiscreteInputEvent(compactPayload);
+      const discrete = Boolean(options?.forceReliable) || hasDiscreteInputEvent(compactPayload);
       if (!discrete) {
         const now = Date.now();
         let key = '';

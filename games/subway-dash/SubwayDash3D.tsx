@@ -255,6 +255,13 @@ export default function SubwayDash3D({
         if (isHost) return;
         const remote = payload as SubwayWorldSnapshot;
         if (remote && Array.isArray(remote.runners)) {
+          if (
+            remote.phase === 'RACING' &&
+            remoteTargetRef.current.phase === 'RACING' &&
+            remote.elapsedMs < remoteTargetRef.current.elapsedMs
+          ) {
+            return;
+          }
           remoteTargetRef.current = remote;
           lastRemoteSnapAtRef.current = performance.now();
           if (remote.phase === 'FINISHED' && worldRef.current.phase !== 'FINISHED') {
@@ -265,7 +272,7 @@ export default function SubwayDash3D({
     });
   }, [controller, isHost]);
 
-  // Guest 20Hz lightweight pose heartbeat so Host always sees Guest's exact lane/jump/roll
+  // Guest 30Hz lightweight pose heartbeat so Host always sees Guest's exact lane/jump/roll
   useEffect(() => {
     if (isHost) return;
     const timer = window.setInterval(() => {
@@ -284,7 +291,7 @@ export default function SubwayDash3D({
           rollTimer: me.rollTimer,
         },
       });
-    }, 50);
+    }, 33);
     return () => window.clearInterval(timer);
   }, [controller, isHost, localPlayerId]);
 
@@ -292,6 +299,7 @@ export default function SubwayDash3D({
   useEffect(() => {
     if (!isHost) return;
     let lastTime = performance.now();
+    let lastBroadcast = 0;
     let tick = 0;
 
     const timer = window.setInterval(() => {
@@ -317,8 +325,9 @@ export default function SubwayDash3D({
       }
 
       tick++;
-      // Broadcast at 15Hz (every 2nd tick) or immediately on discrete events to keep guest WiFi butter-smooth
-      if (tick % 2 === 0 || events.length > 0 || next.phase !== 'RACING') {
+      const syncMs = controller.getRecommendedSyncIntervalMs();
+      if (now - lastBroadcast >= syncMs || events.length > 0 || next.phase !== 'RACING') {
+        lastBroadcast = now;
         controller.broadcastGameState(tick, next);
       }
     }, 33);

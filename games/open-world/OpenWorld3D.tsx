@@ -11,9 +11,12 @@ import {
   Bomb,
   Camera,
   Car,
+  ChevronsDown,
   ChevronsUp,
   Crosshair,
+  Flag,
   Flame,
+  Footprints,
   Hand,
   Heart,
   LogOut,
@@ -30,7 +33,6 @@ import {
   TrendingUp,
   Users,
   X,
-  Zap,
 } from 'lucide-react';
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
@@ -65,6 +67,7 @@ import {
   DINO_PARK_CENTER,
   generateCityLayout,
   mergeOpenWorldFastDelta,
+  RACE_START_POS,
   RAIL_TRACK_HALF,
   sampleTrainTransform,
   stepLocalOpenWorldMovement,
@@ -273,7 +276,13 @@ export default function OpenWorld3D({
     if (p) camYawRef.current = p.rotY;
   }, [inVehicle, localPlayerId]);
 
+  const lastToggleVehAtRef = useRef(0);
+  const flushReliableInputRef = useRef<(() => void) | null>(null);
+
   const triggerToggleVehicle = useCallback(() => {
+    const now = performance.now();
+    if (now - lastToggleVehAtRef.current < 220) return;
+    lastToggleVehAtRef.current = now;
     // Also immediately clear joystick before vehicle mount happens on the next physics frame!
     joystickRef.current = { x: 0, y: 0 };
     turretJoystickRef.current = { x: 0, y: 0 };
@@ -283,6 +292,7 @@ export default function OpenWorld3D({
     localInputRef.current.toggleVehicleQueued = true;
     setAimActive(false);
     soundFx.playDash();
+    flushReliableInputRef.current?.();
   }, []);
 
   const triggerJump = useCallback(() => {
@@ -294,16 +304,19 @@ export default function OpenWorld3D({
   const triggerPunch = useCallback(() => {
     localInputRef.current.punchQueued = true;
     soundFx.playDash();
+    flushReliableInputRef.current?.();
   }, []);
 
   const triggerThrowGrenade = useCallback(() => {
     localInputRef.current.throwGrenadeQueued = true;
     soundFx.playDash();
+    flushReliableInputRef.current?.();
   }, []);
 
   const triggerDeployGloo = useCallback(() => {
     localInputRef.current.deployGlooQueued = true;
     soundFx.playOrb();
+    flushReliableInputRef.current?.();
   }, []);
 
   const triggerHorn = useCallback(() => {
@@ -327,6 +340,7 @@ export default function OpenWorld3D({
       seq: localCmdSeqRef.current,
     };
     if (kind !== 'weapon' && kind !== 'hydrate_world') soundFx.playCheatSuccess();
+    flushReliableInputRef.current?.();
   }, []);
 
   // Subscribe to Room-Wide Player Name Visibility & Multiplayer Horn Audio
@@ -495,7 +509,7 @@ export default function OpenWorld3D({
         localInputRef.current.right = true;
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || key === 'shift') {
         localInputRef.current.boost = true;
-        if (!e.repeat && !isFlyingAirRef.current) {
+        if (!e.repeat && inVehicleRef.current && !isFlyingAirRef.current) {
           nitroBurstUntilRef.current = performance.now() + 1800;
         }
       } else if (e.code === 'Space' || key === ' ') {
@@ -606,6 +620,11 @@ export default function OpenWorld3D({
         if (!payload || typeof payload !== 'object') return;
         const maybeDelta = payload as OpenWorldFastDelta | OpenWorldSnapshot;
         if (maybeDelta.__full === false) {
+          const curElapsed = remoteTargetRef.current.elapsedMs;
+          // Drop stale unordered fast deltas whose simulation timestamp lags behind
+          if (maybeDelta.t < curElapsed && curElapsed - maybeDelta.t < 4000) {
+            return;
+          }
           remoteTargetRef.current = mergeOpenWorldFastDelta(
             remoteTargetRef.current,
             maybeDelta
@@ -641,9 +660,10 @@ export default function OpenWorld3D({
       smoothSteerRef.current = 0;
     }
 
-    const burstActive = !isFlyingAirRef.current && performance.now() < nitroBurstUntilRef.current;
-    const nitroAvailable = nitroPctRef.current > 0.5;
-    const boostActive = (li.boost || burstActive) && (isFlyingAirRef.current || nitroAvailable);
+    const onFoot = !driving;
+    const burstActive = driving && !isFlyingAirRef.current && performance.now() < nitroBurstUntilRef.current;
+    const nitroAvailable = onFoot || nitroPctRef.current > 0.5;
+    const boostActive = (li.boost || burstActive) && (onFoot || isFlyingAirRef.current || nitroAvailable);
     // 1-Tap Nitro in a land vehicle auto-propels forward super fast unless player hits brake!
     const rawForward = Math.max(-1, Math.min(1, keyForward + joy.y));
     const forward =
@@ -731,13 +751,27 @@ export default function OpenWorld3D({
     return payload;
   }, [isHost, localPlayerId, sampleAnalogControls]);
 
-  // Guests transmit local input + compact pose at 25Hz over fast unordered UDP channel
+  // Guests transmit local input + compact pose dynamically at recommended WebRTC P2P cadence
   useEffect(() => {
+    flushReliableInputRef.current = () => {
+      if (!isHost) {
+        controller.sendGameInput(buildLocalInputPayload(), { forceReliable: true });
+      }
+    };
     if (isHost) return;
-    const timer = window.setInterval(() => {
+    let active = true;
+    let timer = 0;
+    const tickSend = () => {
+      if (!active) return;
       controller.sendGameInput(buildLocalInputPayload());
-    }, 40);
-    return () => window.clearInterval(timer);
+      timer = window.setTimeout(tickSend, Math.max(25, controller.getRecommendedSyncIntervalMs()));
+    };
+    timer = window.setTimeout(tickSend, Math.max(25, controller.getRecommendedSyncIntervalMs()));
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      flushReliableInputRef.current = null;
+    };
   }, [buildLocalInputPayload, controller, isHost]);
 
   // Fast 60fps Three.js City Scene with Pure Three.js Character Rig, Clear-Glass Multi-Seat Vehicles & Landmarks!
@@ -1039,13 +1073,14 @@ export default function OpenWorld3D({
       bldgIndexById.set(b.id, idx);
       cityBuildingById.set(b.id, b);
       dummy.position.set(b.x, b.h / 2, b.z);
-      dummy.rotation.set(0, 0, 0);
+      dummy.rotation.set(0, b.rotY ?? 0, 0);
       dummy.scale.set(b.w, b.h, b.d);
       dummy.updateMatrix();
       bldgInst.setMatrixAt(idx, dummy.matrix);
       bldgInst.setColorAt(idx, tmpColor.setHex(b.color));
 
       dummy.position.set(b.x, b.h + 0.35, b.z);
+      dummy.rotation.set(0, b.rotY ?? 0, 0);
       dummy.scale.set(b.w + 0.3, 0.7, b.d + 0.3);
       dummy.updateMatrix();
       bldgRoofInst.setMatrixAt(idx, dummy.matrix);
@@ -1178,7 +1213,75 @@ export default function OpenWorld3D({
     const dynamicRampMeshes = new Map<number, THREE.Group>();
     const rgsPropMeshes = new Map<number, THREE.Group>();
     const glooWallMeshes = new Map<number, THREE.Group>();
-    const lootChestMeshes = new Map<number, THREE.Group>();
+    const lootChestMeshes = new Map<
+      number,
+      { group: THREE.Group; chute: THREE.Group | null; beam: THREE.Mesh | null }
+    >();
+    const stuntRingMeshes = new Map<
+      number,
+      { group: THREE.Group; mat: THREE.MeshStandardMaterial }
+    >();
+
+    // Street Race Start Pad + Active Checkpoint Beacon
+    const raceStartGroup = new THREE.Group();
+    const raceStartRing = new THREE.Mesh(
+      trackGeo(new THREE.RingGeometry(3.2, 4.2, 28)),
+      trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x10b981,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.85,
+        })
+      )
+    );
+    raceStartRing.rotation.x = -Math.PI / 2;
+    const raceStartBeam = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(1.1, 1.5, 16, 14, 1, true)),
+      trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x34d399,
+          transparent: true,
+          opacity: 0.22,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      )
+    );
+    raceStartBeam.position.y = 8;
+    raceStartGroup.add(raceStartRing, raceStartBeam);
+    raceStartGroup.position.set(RACE_START_POS.x, 0.12, RACE_START_POS.z);
+    scene.add(raceStartGroup);
+
+    const raceCpGroup = new THREE.Group();
+    const raceCpRing = new THREE.Mesh(
+      trackGeo(new THREE.RingGeometry(3.8, 5.1, 28)),
+      trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.9,
+        })
+      )
+    );
+    raceCpRing.rotation.x = -Math.PI / 2;
+    const raceCpBeam = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(1.8, 2.2, 34, 16, 1, true)),
+      trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x0ea5e9,
+          transparent: true,
+          opacity: 0.28,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      )
+    );
+    raceCpBeam.position.y = 17;
+    raceCpGroup.add(raceCpRing, raceCpBeam);
+    raceCpGroup.visible = false;
+    scene.add(raceCpGroup);
 
     // Shared 3D Floating Health Bar Rig for NPCs, Police Cars, and Vehicles
     const hbBackGeo = trackGeo(new THREE.PlaneGeometry(1.2, 0.16));
@@ -1437,7 +1540,7 @@ export default function OpenWorld3D({
     let nightBlend = 0;
 
     const getStructSig = (w: OpenWorldSnapshot) =>
-      `${w.vehicles.length}|${w.dynamicRamps.length}|${w.rgsProps.length}|${
+      `${w.vehicles.length}|${w.players.map((p) => `${p.id}:${p.vehicleId ?? ''}:${p.seatIndex ?? 0}`).join(',')}|${w.dynamicRamps.length}|${w.rgsProps.length}|${
         w.glooWalls?.length ?? 0
       }|${w.lootChests?.length ?? 0}|${w.destroyedBuildingIds?.length ?? 0}|${
         w.creatures.length
@@ -1469,6 +1572,7 @@ export default function OpenWorld3D({
           v.throwGrenade = false;
           v.deployGloo = false;
           v.toggleVehicle = false;
+          v.startRace = false;
         });
         worldRef.current = next;
 
@@ -1481,9 +1585,8 @@ export default function OpenWorld3D({
       if (now - lastNetBroadcast >= syncIntervalMs) {
         lastNetBroadcast = now;
         netTick++;
-        const sig = `${worldRef.current.players.length}|${getStructSig(worldRef.current)}`;
-        const needFull =
-          lastFullSyncAt === 0 || now - lastFullSyncAt >= 900 || sig !== lastStructSig;
+        const sig = getStructSig(worldRef.current);
+        const needFull = lastFullSyncAt === 0 || sig !== lastStructSig;
         if (needFull) {
           lastFullSyncAt = now;
           lastStructSig = sig;
@@ -1833,24 +1936,124 @@ export default function OpenWorld3D({
         }
       }
 
-      // Sync Golden-Cyan Loot Chests (Spin & Bob every frame)
+      // Sync Golden-Cyan Loot Chests & Sky Supply Airdrops (Parachute + Beacon!)
       const activeChestIds = new Set<number>();
       for (const lc of world.lootChests ?? []) {
         activeChestIds.add(lc.id);
-        let mesh = lootChestMeshes.get(lc.id);
-        if (!mesh) {
-          mesh = createLootChestMesh();
-          scene.add(mesh);
-          lootChestMeshes.set(lc.id, mesh);
+        let entry = lootChestMeshes.get(lc.id);
+        if (!entry) {
+          const group = new THREE.Group();
+          const chest = createLootChestMesh();
+          group.add(chest);
+          let chute: THREE.Group | null = null;
+          let beam: THREE.Mesh | null = null;
+          if (lc.isAirdrop) {
+            beam = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.45, 0.45, 42, 10, 1, true),
+              new THREE.MeshBasicMaterial({
+                color: 0x34d399,
+                transparent: true,
+                opacity: 0.25,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+              })
+            );
+            beam.position.y = 21;
+            group.add(beam);
+
+            chute = new THREE.Group();
+            const canopy = new THREE.Mesh(
+              new THREE.SphereGeometry(1.9, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+              new THREE.MeshLambertMaterial({ color: 0xf97316, side: THREE.DoubleSide })
+            );
+            canopy.position.y = 2.6;
+            const cordGeo = new THREE.CylinderGeometry(0.03, 0.03, 2.6, 4);
+            const cordMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+            for (const [cx, cz] of [
+              [-1.1, 0],
+              [1.1, 0],
+              [0, -1.1],
+              [0, 1.1],
+            ]) {
+              const cord = new THREE.Mesh(cordGeo, cordMat);
+              cord.position.set(cx * 0.55, 1.4, cz * 0.55);
+              cord.rotation.z = cx * 0.35;
+              cord.rotation.x = -cz * 0.35;
+              chute.add(cord);
+            }
+            chute.add(canopy);
+            group.add(chute);
+          }
+          scene.add(group);
+          entry = { group, chute, beam };
+          lootChestMeshes.set(lc.id, entry);
         }
-        mesh.position.set(lc.x, lc.y + Math.sin(now * 0.004 + lc.id) * 0.14, lc.z);
-        mesh.rotation.y += dt * 1.6;
+        const bob = lc.y <= 0.7 ? Math.sin(now * 0.004 + lc.id) * 0.14 : 0;
+        entry.group.position.set(lc.x, lc.y + bob, lc.z);
+        entry.group.rotation.y += dt * 1.4;
+        if (entry.chute) entry.chute.visible = lc.y > 0.75;
+        if (entry.beam) entry.beam.visible = true;
       }
-      for (const [cid, mesh] of lootChestMeshes.entries()) {
+      for (const [cid, entry] of lootChestMeshes.entries()) {
         if (!activeChestIds.has(cid)) {
-          scene.remove(mesh);
+          scene.remove(entry.group);
           lootChestMeshes.delete(cid);
         }
+      }
+
+      // Sync Stunt Rings
+      const activeRingIds = new Set<number>();
+      for (const sr of world.stuntRings ?? []) {
+        activeRingIds.add(sr.id);
+        let entry = stuntRingMeshes.get(sr.id);
+        if (!entry) {
+          const group = new THREE.Group();
+          const mat = new THREE.MeshStandardMaterial({
+            color: 0xfbbf24,
+            emissive: 0xf59e0b,
+            emissiveIntensity: 0.9,
+            transparent: true,
+            opacity: 0.92,
+            roughness: 0.25,
+          });
+          const torus = new THREE.Mesh(new THREE.TorusGeometry(sr.radius, 0.34, 10, 28), mat);
+          group.add(torus);
+          group.position.set(sr.x, sr.y, sr.z);
+          group.rotation.y = sr.rotY;
+          scene.add(group);
+          entry = { group, mat };
+          stuntRingMeshes.set(sr.id, entry);
+        }
+        const ready = sr.cooldownSec <= 0;
+        entry.mat.opacity = ready ? 0.92 : 0.25;
+        entry.mat.emissiveIntensity = ready ? 0.95 : 0.12;
+        entry.mat.color.setHex(ready ? 0xfbbf24 : 0x64748b);
+      }
+      for (const [rid, entry] of stuntRingMeshes.entries()) {
+        if (!activeRingIds.has(rid)) {
+          scene.remove(entry.group);
+          entry.mat.dispose();
+          stuntRingMeshes.delete(rid);
+        }
+      }
+
+      // Sync Street Race Start Ring & Active Checkpoint Beacon
+      const race = world.streetRace;
+      if (race && race.status === 'active') {
+        raceStartGroup.visible = false;
+        const cpIdx = race.checkpointByPlayer[localPlayerId] ?? 0;
+        const cp = race.checkpoints[Math.min(cpIdx, race.checkpoints.length - 1)];
+        if (cp) {
+          raceCpGroup.visible = true;
+          raceCpGroup.position.set(cp.x, 0.14, cp.z);
+          const pulse = 1 + Math.sin(now * 0.008) * 0.08;
+          raceCpRing.scale.set(pulse, pulse, 1);
+        } else {
+          raceCpGroup.visible = false;
+        }
+      } else {
+        raceStartGroup.visible = !race || race.cooldownSec <= 0;
+        raceCpGroup.visible = false;
       }
 
       // Sync Express Train & Collectible Stars
@@ -2191,8 +2394,8 @@ export default function OpenWorld3D({
         const isAimingOnFoot = !myVeh && aimActiveRef.current;
 
         const isLandBoosting =
+          Boolean(myVeh) &&
           !isAir &&
-          !localP.hasJetpack &&
           (localInputRef.current.boost || now < nitroBurstUntilRef.current) &&
           nitroPctRef.current > 0.5;
         if (isLandBoosting) {
@@ -2318,6 +2521,8 @@ export default function OpenWorld3D({
       creatureRigs.clear();
       glooWallMeshes.clear();
       lootChestMeshes.clear();
+      stuntRingMeshes.forEach((e) => e.mat.dispose());
+      stuntRingMeshes.clear();
       rgsPropMeshes.clear();
       dynamicRampMeshes.clear();
       destroyedRubbleMeshes.clear();
@@ -2347,6 +2552,19 @@ export default function OpenWorld3D({
   const nearStore = Boolean(
     me && Math.hypot(me.x - WEAPON_STORE_POS.x, me.z - (WEAPON_STORE_POS.z + 8)) < 17.5
   );
+  const nearRaceStart = Boolean(
+    me &&
+      snapshot.streetRace?.status !== 'active' &&
+      (snapshot.streetRace?.cooldownSec ?? 0) <= 0 &&
+      Math.hypot(me.x - RACE_START_POS.x, me.z - RACE_START_POS.z) < 13
+  );
+  const activeRace = snapshot.streetRace?.status === 'active' ? snapshot.streetRace : null;
+  const myRaceCpIdx = activeRace ? activeRace.checkpointByPlayer[localPlayerId] ?? 0 : 0;
+  const activeRaceCp =
+    activeRace && activeRace.checkpoints[Math.min(myRaceCpIdx, activeRace.checkpoints.length - 1)]
+      ? activeRace.checkpoints[Math.min(myRaceCpIdx, activeRace.checkpoints.length - 1)]
+      : null;
+  const isDrivingHeli = Boolean(isDriver && currentVehicle?.category === 'helicopter');
   const speedKmh = Math.round(Math.abs(me?.speed ?? 0) * 3.8);
   const altitudeM = Math.max(0, Math.round(me?.y ?? 0));
   const hpVal = me?.infinityHealth ? 100 : Math.max(0, Math.round(me?.health ?? 100));
@@ -2499,10 +2717,14 @@ export default function OpenWorld3D({
                 <button
                   type="button"
                   tabIndex={-1}
-                  onClick={handleExit}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleExit();
+                  }}
                   aria-label="Back to Lobby"
                   title="Back to Lobby"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/5 text-slate-200 hover:text-amber-400"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/5 text-slate-200 hover:text-amber-400 touch-none select-none"
                 >
                   <ArrowLeft className="h-4 w-4" />
                 </button>
@@ -2592,6 +2814,27 @@ export default function OpenWorld3D({
                   <ShoppingBag className="h-3 w-3" />
                   Store
                 </button>
+              )}
+              {nearRaceStart && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    queueCommand('start_race', '1');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-300/70 bg-sky-500 px-2 py-1 text-[10px] font-black text-slate-950 shadow hover:bg-sky-400 touch-none select-none"
+                >
+                  <Flag className="h-3 w-3" />
+                  Street Race
+                </button>
+              )}
+              {activeRace && (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-500/20 px-2 py-1 font-mono text-[10px] font-bold text-amber-300">
+                  <Flag className="h-3 w-3" />
+                  CP {Math.min(myRaceCpIdx + 1, activeRace.checkpoints.length)}/{activeRace.checkpoints.length} · ৳400
+                </span>
               )}
             </div>
 
@@ -2718,15 +2961,44 @@ export default function OpenWorld3D({
                   }}
                   className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-emerald-400 ring-1 ring-amber-300"
                 />
-                {/* Active Loot Chests */}
+                {/* Active Loot Chests & Supply Airdrops */}
                 {(snapshot.lootChests ?? []).map((lc) => (
                   <span
                     key={lc.id}
-                    title="Loot Chest"
+                    title={lc.isAirdrop ? 'Supply Airdrop' : 'Loot Chest'}
                     style={{ left: `${toMiniPct(lc.x)}%`, top: `${toMiniPct(lc.z)}%` }}
-                    className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-amber-300 ring-1 ring-cyan-300"
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-xs ${
+                      lc.isAirdrop
+                        ? 'h-2.5 w-2.5 bg-emerald-300 ring-1 ring-amber-300 animate-pulse'
+                        : 'h-2 w-2 bg-amber-300 ring-1 ring-cyan-300'
+                    }`}
                   />
                 ))}
+                {/* Ready Stunt Rings */}
+                {(snapshot.stuntRings ?? []).map((sr) =>
+                  sr.cooldownSec <= 0 ? (
+                    <span
+                      key={sr.id}
+                      title="Stunt Ring"
+                      style={{ left: `${toMiniPct(sr.x)}%`, top: `${toMiniPct(sr.z)}%` }}
+                      className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-300 bg-amber-500/30"
+                    />
+                  ) : null
+                )}
+                {/* Street Race Start or Active Checkpoint */}
+                {activeRaceCp ? (
+                  <span
+                    title="Race Checkpoint"
+                    style={{ left: `${toMiniPct(activeRaceCp.x)}%`, top: `${toMiniPct(activeRaceCp.z)}%` }}
+                    className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-400 ring-2 ring-white animate-pulse"
+                  />
+                ) : (
+                  <span
+                    title="Street Race Start"
+                    style={{ left: `${toMiniPct(RACE_START_POS.x)}%`, top: `${toMiniPct(RACE_START_POS.z)}%` }}
+                    className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-200 bg-emerald-500"
+                  />
+                )}
                 {/* Police Units */}
                 {snapshot.policeUnits.map((cop) => (
                   <span
@@ -2955,10 +3227,14 @@ export default function OpenWorld3D({
                     type="button"
                     tabIndex={-1}
                     data-testid="vehicle-enter-btn"
-                    onClick={triggerToggleVehicle}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      triggerToggleVehicle();
+                    }}
                     aria-label={nearestVeh.driverId ? 'Sit in Vehicle' : 'Ride Vehicle'}
                     title={`${nearestVeh.name} (E)`}
-                    className="flex h-11 min-w-[48px] items-center justify-center gap-1 rounded-xl border-2 border-emerald-300 bg-emerald-500 px-2.5 text-xs font-black text-slate-950 shadow-xl active:scale-95 select-none"
+                    className="flex h-11 min-w-[48px] items-center justify-center gap-1 rounded-xl border-2 border-emerald-300 bg-emerald-500 px-2.5 text-xs font-black text-slate-950 shadow-xl active:scale-95 select-none touch-none"
                   >
                     {nearestVeh.category === 'helicopter' || nearestVeh.category === 'plane' ? (
                       <Plane className="h-5 w-5" />
@@ -2977,28 +3253,11 @@ export default function OpenWorld3D({
                   </button>
                 )}
                 <div className="flex items-end gap-1.5">
-                  {!isJetpackMode && (
-                    <div
-                      aria-label="Nitro Gauge"
-                      className="flex h-14 w-2 items-start overflow-hidden rounded-full border border-white/20 bg-slate-900/90"
-                    >
-                      <div
-                        className="w-full bg-gradient-to-b from-amber-300 to-orange-500 transition-[height] duration-75"
-                        style={{ height: `${nitroPct}%` }}
-                      />
-                    </div>
-                  )}
                   <GameActionButton
-                    label={isJetpackMode ? 'Fly Up' : 'Sprint Boost'}
+                    label={isJetpackMode ? 'Fly Up' : 'Hold Sprint'}
                     iconOnly
                     variant="primary"
-                    icon={isJetpackMode ? <Flame className="h-6 w-6" /> : <Zap className="h-6 w-6" />}
-                    onPress={() => {
-                      if (!isJetpackMode && nitroPctRef.current > 2) {
-                        nitroBurstUntilRef.current = performance.now() + 1800;
-                        soundFx.playDash();
-                      }
-                    }}
+                    icon={isJetpackMode ? <Flame className="h-6 w-6" /> : <Footprints className="h-6 w-6" />}
                     onHoldChange={(held) => {
                       localInputRef.current.boost = held;
                     }}
@@ -3042,8 +3301,12 @@ export default function OpenWorld3D({
                     data-testid="vehicle-exit-btn"
                     aria-label="Exit Vehicle"
                     title="Exit Vehicle (E)"
-                    onClick={triggerToggleVehicle}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-amber-300/80 bg-[#0F172A] text-amber-300 shadow-lg active:scale-95 select-none"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      triggerToggleVehicle();
+                    }}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-amber-300/80 bg-[#0F172A] text-amber-300 shadow-lg active:scale-95 select-none touch-none"
                   >
                     <LogOut className="h-4 w-4" />
                   </button>
@@ -3076,7 +3339,7 @@ export default function OpenWorld3D({
                       className="h-10 w-10"
                     />
                   )}
-                  {isDriver && isFlyingAir && (
+                  {isDriver && isFlyingAir && !isDrivingHeli && (
                     <GameActionButton
                       label="Descend"
                       iconOnly
@@ -3089,75 +3352,120 @@ export default function OpenWorld3D({
                   )}
                 </div>
 
-                {isDriver && (
-                  <div className="flex items-end gap-1.5">
+                {isDriver && isDrivingHeli ? (
+                  <div className="grid grid-cols-2 gap-1.5" data-testid="heli-flight-pad">
                     <button
                       type="button"
                       tabIndex={-1}
-                      aria-label="Brake or Reverse"
-                      title="Brake / Reverse"
+                      aria-label="Heli Forward"
+                      title="Fly Forward"
+                      {...holdKey('up')}
+                      className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-emerald-300 bg-emerald-500 text-slate-950 shadow-lg active:scale-95 select-none touch-none"
+                    >
+                      <ArrowUp className="h-6 w-6" />
+                    </button>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label="Heli Backward"
+                      title="Fly Backward"
                       {...holdKey('down')}
                       className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-rose-400/75 bg-rose-600/85 text-white shadow-lg active:scale-95 select-none touch-none"
                     >
                       <ArrowDown className="h-6 w-6" />
                     </button>
-                    {!isFlyingAir && (
-                      <div
-                        aria-label="Nitro Gauge"
-                        className="flex h-14 w-2 items-start overflow-hidden rounded-full border border-white/20 bg-slate-900/90"
-                      >
-                        <div
-                          className="w-full bg-gradient-to-b from-amber-300 to-orange-500 transition-[height] duration-75"
-                          style={{ height: `${nitroPct}%` }}
-                        />
-                      </div>
-                    )}
                     <button
                       type="button"
                       tabIndex={-1}
-                      data-testid="openworld-nitro-btn"
-                      aria-label={isFlyingAir ? 'Climb Up' : 'Nitro Turbo'}
-                      title={isFlyingAir ? 'Climb Up' : '1-Tap Nitro Turbo'}
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        try {
-                          e.currentTarget.setPointerCapture(e.pointerId);
-                        } catch {
-                          // Ignore
-                        }
-                        localInputRef.current.boost = true;
-                        if (!isFlyingAir && nitroPctRef.current > 2) {
-                          nitroBurstUntilRef.current = performance.now() + 1800;
-                          soundFx.playDash();
-                        }
-                      }}
-                      onPointerUp={(e) => {
-                        e.preventDefault();
-                        localInputRef.current.boost = false;
-                      }}
-                      onPointerCancel={() => {
-                        localInputRef.current.boost = false;
-                      }}
-                      onLostPointerCapture={() => {
-                        localInputRef.current.boost = false;
-                      }}
+                      aria-label="Heli Ascend"
+                      title="Ascend Up"
+                      {...holdKey('boost')}
                       className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-amber-300 bg-amber-500 text-slate-950 shadow-lg active:scale-95 select-none touch-none"
                     >
-                      {isFlyingAir ? <ArrowUp className="h-6 w-6" /> : <Flame className="h-6 w-6" />}
+                      <ChevronsUp className="h-6 w-6" />
                     </button>
                     <button
                       type="button"
                       tabIndex={-1}
-                      data-testid="gas-btn"
-                      aria-label="Accelerate"
-                      title="Accelerate"
-                      {...holdKey('up')}
-                      className="flex h-16 w-14 sm:w-16 items-center justify-center rounded-2xl border-2 border-emerald-300 bg-emerald-500 text-slate-950 shadow-xl active:scale-95 select-none touch-none"
+                      aria-label="Heli Descend"
+                      title="Descend Down"
+                      {...holdKey('descend')}
+                      className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-sky-300 bg-sky-500 text-slate-950 shadow-lg active:scale-95 select-none touch-none"
                     >
-                      <ChevronsUp className="h-8 w-8" />
+                      <ChevronsDown className="h-6 w-6" />
                     </button>
                   </div>
+                ) : (
+                  isDriver && (
+                    <div className="flex items-end gap-1.5">
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label="Brake or Reverse"
+                        title="Brake / Reverse"
+                        {...holdKey('down')}
+                        className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-rose-400/75 bg-rose-600/85 text-white shadow-lg active:scale-95 select-none touch-none"
+                      >
+                        <ArrowDown className="h-6 w-6" />
+                      </button>
+                      {!isFlyingAir && (
+                        <div
+                          aria-label="Nitro Gauge"
+                          className="flex h-14 w-2 items-start overflow-hidden rounded-full border border-white/20 bg-slate-900/90"
+                        >
+                          <div
+                            className="w-full bg-gradient-to-b from-amber-300 to-orange-500 transition-[height] duration-75"
+                            style={{ height: `${nitroPct}%` }}
+                          />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        data-testid="openworld-nitro-btn"
+                        aria-label={isFlyingAir ? 'Climb Up' : 'Nitro Turbo'}
+                        title={isFlyingAir ? 'Climb Up' : '1-Tap Nitro Turbo'}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          try {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                          } catch {
+                            // Ignore
+                          }
+                          localInputRef.current.boost = true;
+                          if (!isFlyingAir && nitroPctRef.current > 2) {
+                            nitroBurstUntilRef.current = performance.now() + 1800;
+                            soundFx.playDash();
+                          }
+                        }}
+                        onPointerUp={(e) => {
+                          e.preventDefault();
+                          localInputRef.current.boost = false;
+                        }}
+                        onPointerCancel={() => {
+                          localInputRef.current.boost = false;
+                        }}
+                        onLostPointerCapture={() => {
+                          localInputRef.current.boost = false;
+                        }}
+                        className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-amber-300 bg-amber-500 text-slate-950 shadow-lg active:scale-95 select-none touch-none"
+                      >
+                        {isFlyingAir ? <ArrowUp className="h-6 w-6" /> : <Flame className="h-6 w-6" />}
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        data-testid="gas-btn"
+                        aria-label="Accelerate"
+                        title="Accelerate"
+                        {...holdKey('up')}
+                        className="flex h-16 w-14 sm:w-16 items-center justify-center rounded-2xl border-2 border-emerald-300 bg-emerald-500 text-slate-950 shadow-xl active:scale-95 select-none touch-none"
+                      >
+                        <ChevronsUp className="h-8 w-8" />
+                      </button>
+                    </div>
+                  )
                 )}
               </div>
             </div>
