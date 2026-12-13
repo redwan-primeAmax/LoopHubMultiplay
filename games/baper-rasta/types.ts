@@ -1,5 +1,15 @@
 import { PlayerInfo } from '@/lib/p2p/types';
 
+export {
+  BAPER_VEHICLE_ORDER,
+  BAPER_VEHICLES,
+  DHAKA_ZONES,
+  SATIRICAL_BILLBOARDS,
+  SHOWCASE_CHALLENGES,
+  SOUND_BOMB_LINES,
+  ZONE_BY_ID,
+} from './constants';
+
 export type BaperVehicleType =
   | 'rickshaw'
   | 'auto'
@@ -9,12 +19,32 @@ export type BaperVehicleType =
   | 'bus'
   | 'supercar';
 
+export type DhakaTimeOfDay = 'morning' | 'noon' | 'evening' | 'night';
+export type DhakaWeatherKind = 'clear' | 'rain' | 'fog';
 export type DhakaWeatherMode = 'morning' | 'afternoon' | 'rain' | 'night';
+export type DhakaLang = 'bn' | 'en';
+
+export type BaperZoneId =
+  | 'shahbagh'
+  | 'gulistan'
+  | 'mirpur10'
+  | 'uttara'
+  | 'jatrabari'
+  | 'mohammadpur';
+
+export type BaperGameMode =
+  | 'free_roam'
+  | 'don_vs_mama'
+  | 'future_park'
+  | 'tesla_vs_plane';
+
+export type CameraViewMode = 0 | 1 | 2 | 3 | 4 | 5;
 
 export interface BaperVehicleSpec {
   type: BaperVehicleType;
   name: string;
   bnName: string;
+  unlockCost: number;
   maxSpeed: number;
   accel: number;
   turnSpeed: number;
@@ -24,123 +54,39 @@ export interface BaperVehicleSpec {
   length: number;
 }
 
-export const BAPER_VEHICLES: Record<BaperVehicleType, BaperVehicleSpec> = {
-  rickshaw: {
-    type: 'rickshaw',
-    name: 'Pedal Rickshaw',
-    bnName: 'প্যাডেল রিকশা',
-    maxSpeed: 24,
-    accel: 26,
-    turnSpeed: 3.1,
-    drainRate: 1.4,
-    mass: 1.0,
-    width: 1.35,
-    length: 2.5,
-  },
-  auto: {
-    type: 'auto',
-    name: 'Battery Auto',
-    bnName: 'দেশি টেসলা অটো',
-    maxSpeed: 33,
-    accel: 28,
-    turnSpeed: 2.75,
-    drainRate: 2.4,
-    mass: 1.4,
-    width: 1.75,
-    length: 3.0,
-  },
-  cng: {
-    type: 'cng',
-    name: 'Dhaka CNG',
-    bnName: 'সিএনজি অটো',
-    maxSpeed: 37,
-    accel: 28,
-    turnSpeed: 2.75,
-    drainRate: 2.8,
-    mass: 1.5,
-    width: 1.65,
-    length: 2.85,
-  },
-  leguna: {
-    type: 'leguna',
-    name: 'Mirpur Leguna',
-    bnName: 'মিরপুর লেগুনা',
-    maxSpeed: 35,
-    accel: 22,
-    turnSpeed: 2.1,
-    drainRate: 2.6,
-    mass: 2.2,
-    width: 2.05,
-    length: 4.1,
-  },
-  pickup: {
-    type: 'pickup',
-    name: 'Pickup Van',
-    bnName: 'পিকআপ ভ্যান',
-    maxSpeed: 39,
-    accel: 24,
-    turnSpeed: 2.2,
-    drainRate: 2.4,
-    mass: 2.8,
-    width: 2.15,
-    length: 4.5,
-  },
-  bus: {
-    type: 'bus',
-    name: 'BRTC City Bus',
-    bnName: 'বিআরটিসি বাস',
-    maxSpeed: 34,
-    accel: 18,
-    turnSpeed: 1.75,
-    drainRate: 2.2,
-    mass: 5.5,
-    width: 2.55,
-    length: 8.2,
-  },
-  supercar: {
-    type: 'supercar',
-    name: 'Gulshan Supercar',
-    bnName: 'গুলশান সুপারকার',
-    maxSpeed: 48,
-    accel: 34,
-    turnSpeed: 2.85,
-    drainRate: 3.3,
-    mass: 2.0,
-    width: 2.1,
-    length: 4.3,
-  },
-};
+export interface DhakaZoneDef {
+  id: BaperZoneId;
+  name: string;
+  bn: string;
+  landmark: string;
+  landmarkBn: string;
+  start: number;
+  end: number;
+  spawnZ: number;
+}
 
-export const BAPER_VEHICLE_ORDER: BaperVehicleType[] = [
-  'auto',
-  'rickshaw',
-  'cng',
-  'leguna',
-  'pickup',
-  'bus',
-  'supercar',
-];
+export interface ShowcaseChallengeDef {
+  id: Exclude<BaperGameMode, 'free_roam'>;
+  titleBn: string;
+  titleEn: string;
+  routeBn: string;
+  routeEn: string;
+  descBn: string;
+  descEn: string;
+  targetDistM: number;
+  timeLimitSec: number;
+  rewardPocket: number;
+  startZone: BaperZoneId;
+}
 
-export const DHAKA_ZONES = [
-  { name: 'Shahbagh', bn: 'শাহবাগ', landmark: 'Shaheed Minar', start: 0, end: 240 },
-  { name: 'Farmgate', bn: 'ফার্মগেট', landmark: 'Parliament & Ananda Cinema', start: 240, end: 480 },
-  { name: 'Mirpur 10', bn: 'মিরপুর ১০', landmark: 'MRT-6 Metro Station', start: 480, end: 720 },
-  { name: 'Hatirjheel', bn: 'হাতিরঝিল', landmark: 'Rainbow Arch Bridge', start: 720, end: 960 },
-  { name: 'Gulistan', bn: 'গুলিস্তান', landmark: 'Curzon Hall', start: 960, end: 1200 },
-  { name: 'Motijheel', bn: 'মতিঝিল', landmark: 'Baitul Mukarram', start: 1200, end: 1440 },
-  { name: 'Jatrabari', bn: 'যাত্রাবাড়ী', landmark: 'Flyover Terminal', start: 1440, end: 1680 },
-] as const;
-
-export const SOUND_BOMB_LINES: string[] = [
-  'রাস্তা কি তোর বাপের?!',
-  'সাইড দে মামা, ব্রেক নাই!',
-  'চার্জ শেষ, খুঁটি ধর!',
-  'উল্টো পথে আসল মজা!',
-  'সান্ডে মানডে ক্লোজ! চা-পানি দে!',
-  'দেশি টেসলা ফুল স্পিড!',
-  'টং দোকান উড়ায় দিলাম!',
-  'ভাড়া ২০ টাকা বেশি দে!',
-];
+export interface SatiricalBillboardDef {
+  id: string;
+  brand: string;
+  headline: string;
+  subline: string;
+  bg: string;
+  border: string;
+}
 
 export interface PassengerOffer {
   zoneName: string;
@@ -149,6 +95,9 @@ export interface PassengerOffer {
   baseFare: number;
   haggled: boolean;
   patienceSec: number;
+  maxPatienceSec: number;
+  navPromptBn: string;
+  navPromptEn: string;
 }
 
 export interface BaperPlayer {
@@ -158,32 +107,37 @@ export interface BaperPlayer {
   color: string;
   kind: PlayerInfo['kind'];
   x: number;
-  z: number; // modular position in [0, LOOP_LEN) — driving forward decreases z
+  z: number;
   distanceDriven: number;
   speed: number;
   rotY: number;
   brakeHoldSec: number;
   vehicleType: BaperVehicleType;
-  battery: number; // 0..100
+  battery: number;
   isCharging: boolean;
   chargingPoleX: number;
   chargingPoleZ: number;
   nearPoleId: string | null;
   nearBribeBayId: string | null;
-  pocketCash: number; // ৳ Earned passenger fares & hustles
-  nationalLoss: number; // ৳ জাতীয় ক্ষতি
-  comboMult: number; // 1..5
+  pocketCash: number;
+  nationalLoss: number;
+  comboMult: number;
   comboTimer: number;
-  mobAnger: number; // 0..100 প্রশাসনের ক্ষিপ্ততা (Admin Anger)
-  mobDistance: number; // visual trailing distance behind rickshaw
-  publicChaseMeters: number; // Remaining meters (starts at 100m when hitting a pedestrian, stops at 0)
+  mobAnger: number;
+  mobDistance: number;
+  publicChaseMeters: number;
+  mobCount: number;
+  sandalAlertTimer: number;
   publicHitCount: number;
   carsBikesSmashed: number;
+  soundBombsNearTraffic: number;
   wrecked: boolean;
-  wreckReason: 'bus_truck' | 'admin_bust' | null;
+  wreckReason: 'bus_truck' | 'admin_bust' | 'showcase_win' | 'showcase_fail' | 'time_up' | null;
   wrongSideActive: boolean;
   sergeantStop: boolean;
   sergeantCooldown: number;
+  bribeCost: number;
+  fotaStoppedTimer: number;
   stunTimer: number;
   speechText: string;
   speechTimer: number;
@@ -194,23 +148,28 @@ export interface BaperPlayer {
   conesSmashed: number;
   bribesPaid: number;
   wrongSideSec: number;
+  wrongSideMeters: number;
   wrecks: number;
   hornPulse: number;
+  boardText: string;
+  hoodArt: string;
+  ledStyle: string;
+  stickerStyle: string;
 }
 
-export type TrafficKind = 'bus' | 'truck' | 'rickshaw' | 'car' | 'bike';
+export type TrafficKind = 'bus' | 'truck' | 'rickshaw' | 'car' | 'bike' | 'vip';
 
 export interface TrafficVehicle {
   id: string;
   kind: TrafficKind;
   x: number;
-  z: number; // modular [0, LOOP_LEN)
+  z: number;
   speed: number;
-  dir: 1 | -1; // -1 forward with player (-z); +1 oncoming (+z)
+  dir: 1 | -1;
   color: string;
   width: number;
   length: number;
-  smashedTimer: number; // > 0 when knocked out after car/bike smash
+  smashedTimer: number;
 }
 
 export type PropKind =
@@ -221,16 +180,22 @@ export type PropKind =
   | 'sergeant'
   | 'passenger_bay'
   | 'bribe_bay'
-  | 'pedestrian';
+  | 'pedestrian'
+  | 'pothole'
+  | 'manhole'
+  | 'oborodh'
+  | 'fota'
+  | 'thief';
 
 export interface RoadProp {
   id: string;
   kind: PropKind;
   x: number;
-  z: number; // modular [0, LOOP_LEN)
+  z: number;
   smashed: boolean;
   respawnTimer: number;
   color?: string;
+  speed?: number;
 }
 
 export interface BaperClientPose {
@@ -241,8 +206,8 @@ export interface BaperClientPose {
 }
 
 export interface BaperInput {
-  forward: number; // -1..1
-  turn: number; // -1..1
+  forward: number;
+  turn: number;
   boost?: boolean;
   hookCharge?: boolean;
   bribeNowSeq?: number;
@@ -251,29 +216,56 @@ export interface BaperInput {
   switchVehicleSeq?: number;
   selectVehicle?: BaperVehicleType;
   weatherSeq?: number;
+  setTimeOfDay?: DhakaTimeOfDay;
+  setWeatherKind?: DhakaWeatherKind;
+  startMode?: {
+    mode: BaperGameMode;
+    zone: BaperZoneId;
+    seq: number;
+  };
   haggleChoice?: { action: 'accept' | 'haggle' | 'decline'; seq: number };
   bribeChoice?: { choice: 'pay' | 'flee'; seq: number };
   speedMul?: number;
   turnMul?: number;
   drainMul?: number;
   chargeMul?: number;
+  boardText?: string;
+  hoodArt?: string;
+  ledStyle?: string;
+  stickerStyle?: string;
   clientPose?: BaperClientPose;
 }
 
 export interface ChaosFeedItem {
   id: number;
   text: string;
-  tone: 'chaos' | 'sergeant' | 'charge' | 'mob' | 'fare';
+  tone: 'chaos' | 'sergeant' | 'charge' | 'mob' | 'fare' | 'event';
+}
+
+export interface StreetAlertState {
+  kind: 'vip' | 'oborodh' | 'fota' | 'thief' | 'wrong_way_hazard' | 'mama';
+  textBn: string;
+  textEn: string;
+  distM: number;
+  dirArrow: 'left' | 'center' | 'right';
 }
 
 export interface BaperSnapshot {
   __full?: true;
   phase: 'RACING' | 'FINISHED';
+  mode: BaperGameMode;
+  startZone: BaperZoneId;
   timeLeft: number;
   elapsed: number;
+  timeOfDay: DhakaTimeOfDay;
+  weatherKind: DhakaWeatherKind;
   weather: DhakaWeatherMode;
   signalRed: boolean;
   metroTrainZ: number;
+  planeZ: number;
+  showcasePlaneZ: number;
+  thiefClockSec: number;
+  thiefActive: boolean;
   players: BaperPlayer[];
   traffic: TrafficVehicle[];
   props: RoadProp[];
@@ -283,14 +275,25 @@ export interface BaperSnapshot {
 export interface BaperFastDelta {
   __full: false;
   phase: 'RACING' | 'FINISHED';
+  mode: BaperGameMode;
+  startZone: BaperZoneId;
   timeLeft: number;
   elapsed: number;
+  timeOfDay: DhakaTimeOfDay;
+  weatherKind: DhakaWeatherKind;
   weather: DhakaWeatherMode;
   signalRed: boolean;
   metroTrainZ: number;
+  planeZ: number;
+  showcasePlaneZ: number;
+  thiefClockSec: number;
+  thiefActive: boolean;
   players: BaperPlayer[];
   trafficZ: number[];
+  trafficX: number[];
   trafficSmashed: number[];
+  thiefZ?: number;
+  fotaZ?: number;
   smashedPropIds: string[];
   feed: ChaosFeedItem[];
 }

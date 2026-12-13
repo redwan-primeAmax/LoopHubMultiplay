@@ -1,41 +1,72 @@
+import { BAPER_GARAGE_CATEGORIES } from './garageCatalog';
+import { BAPER_VEHICLES, BaperVehicleType, DhakaLang } from './types';
+
+export { BAPER_GARAGE_CATEGORIES };
+
+export type HoodArtId = 'lal_ful' | 'moyur' | 'nodi_nouka' | 'urojahaj' | 'sundarban_bagh';
+export type LedStyleId = 'four_color' | 'biye_bari' | 'rainbow' | 'lal_sobuj';
+export type StickerStyleId = 'none' | 'press' | 'doctor' | 'applied_plate' | 'ma_er_doa' | 'brake_nai';
+export type BatteryKitId = 'four_battery' | 'five_battery' | 'lithium';
+
 export interface BaperGarageLoadout {
-  // 1. মামা
   head: 'classic' | 'cap' | 'bandana' | 'bald';
   eyes: 'normal' | 'sunglass' | 'round' | 'fire';
   gamcha: 'red_check' | 'green_check' | 'gold' | 'none';
   lungi: 'blue_check' | 'red_check' | 'green_check' | 'gold_silk';
   shirt: 'white_genji' | 'striped' | 'panjabi' | 'neon_jersey';
-
-  // 2. অটো/রিকশা
-  board: 'classic_dhaka' | 'baper_rasta' | 'mama_express' | 'gold_vip';
+  board: 'classic_dhaka' | 'baper_rasta' | 'mama_express' | 'gold_vip' | 'custom';
+  customBoardText: string;
   hood: 'red_classic' | 'teal_dhaka' | 'yellow_taxi' | 'royal_purple';
-  lights: 'standard' | 'disco_led' | 'halogen_gold' | 'cyber_blue';
+  hoodArt: HoodArtId;
+  lights: LedStyleId;
   jhalor: 'none' | 'red_gold' | 'rainbow' | 'emerald';
-  sticker: 'none' | 'ma_er_doa' | 'brake_nai' | 'dhaka_king';
-
-  // 3. বাড়তি
+  sticker: StickerStyleId;
   roofGoat: 'none' | 'educated_goat';
   rearTail: 'none' | 'tiger_tail' | 'peacock_plume';
   extraHorn: 'classic' | 'bus_airhorn' | 'musical_dhaka';
-
-  // 4. হ্যান্ডেল
   mirror: 'none' | 'round_chrome' | 'sport_twin';
   meter: 'none' | 'analog_meter' | 'digital_meter';
   flag: 'none' | 'bd_flag' | 'victory_flag';
   display: 'broken' | 'patched' | 'hd_lcd';
-
-  // 5. পার্টস
-  battery: 'stock' | 'lithium_pro' | 'tesla_deshi';
+  battery: BatteryKitId;
   tires: 'stock' | 'grip_master' | 'racing_slick';
+}
+
+export interface BaperDailyTaskProgress {
+  id: string;
+  titleBn: string;
+  titleEn: string;
+  target: number;
+  progress: number;
+  rewardPocket: number;
+  claimed: boolean;
+}
+
+export interface BaperDailyState {
+  dateKey: string;
+  tasks: BaperDailyTaskProgress[];
+}
+
+export interface TouchHudPrefs {
+  scale: 'small' | 'large';
+  swapped: boolean;
+  opacity: number;
+  tiltToSteer: boolean;
+  leftPadOffset: { x: number; y: number };
+  rightPadOffset: { x: number; y: number };
 }
 
 export interface BaperGarageProfile {
   coins: number;
-  owned: string[]; // "slot:value"
+  totalLifetimeLoss: number;
+  bestRunLoss: number;
+  owned: string[];
+  unlockedVehicles: BaperVehicleType[];
+  selectedVehicle: BaperVehicleType;
   loadout: BaperGarageLoadout;
 }
 
-export type GarageCategoryId = 'mama' | 'auto' | 'extra' | 'handle' | 'parts';
+export type GarageCategoryId = 'vehicles' | 'auto' | 'parts' | 'mama' | 'extra' | 'handle';
 
 export interface GarageOption {
   value: string;
@@ -63,8 +94,10 @@ export const DEFAULT_BAPER_LOADOUT: BaperGarageLoadout = {
   lungi: 'blue_check',
   shirt: 'white_genji',
   board: 'classic_dhaka',
+  customBoardText: 'বাপের রাস্তা',
   hood: 'teal_dhaka',
-  lights: 'standard',
+  hoodArt: 'lal_ful',
+  lights: 'four_color',
   jhalor: 'none',
   sticker: 'none',
   roofGoat: 'none',
@@ -73,250 +106,24 @@ export const DEFAULT_BAPER_LOADOUT: BaperGarageLoadout = {
   mirror: 'none',
   meter: 'none',
   flag: 'none',
-  display: 'broken', // ডিফল্ট ভাঙা ডিসপ্লে
-  battery: 'stock',
+  display: 'broken',
+  battery: 'four_battery',
   tires: 'stock',
 };
 
-export const BAPER_GARAGE_CATEGORIES: GarageCategoryDef[] = [
-  {
-    id: 'mama',
-    label: 'মামা',
-    slots: [
-      {
-        slot: 'head',
-        label: 'মাথা',
-        options: [
-          { value: 'classic', label: 'দেশি চুল', cost: 0 },
-          { value: 'cap', label: 'লাল টুপি', cost: 40 },
-          { value: 'bandana', label: 'ফিতা বাঁধা', cost: 60 },
-          { value: 'bald', label: 'চকচকে টাক', cost: 50 },
-        ],
-      },
-      {
-        slot: 'eyes',
-        label: 'চোখ',
-        options: [
-          { value: 'normal', label: 'সাধারণ চোখ', cost: 0 },
-          { value: 'sunglass', label: 'কালো চশমা', cost: 50 },
-          { value: 'round', label: 'গোল চশমা', cost: 70 },
-          { value: 'fire', label: 'আগুন চোখ', cost: 120 },
-        ],
-      },
-      {
-        slot: 'gamcha',
-        label: 'গামছা',
-        options: [
-          { value: 'red_check', label: 'লাল গামছা', cost: 0 },
-          { value: 'green_check', label: 'সবুজ গামছা', cost: 35 },
-          { value: 'gold', label: 'সোনালী গামছা', cost: 80 },
-          { value: 'none', label: 'গামছা ছাড়া', cost: 0 },
-        ],
-      },
-      {
-        slot: 'lungi',
-        label: 'লুঙ্গি',
-        options: [
-          { value: 'blue_check', label: 'নীল চেক লুঙ্গি', cost: 0 },
-          { value: 'red_check', label: 'লাল চেক লুঙ্গি', cost: 40 },
-          { value: 'green_check', label: 'সবুজ লুঙ্গি', cost: 45 },
-          { value: 'gold_silk', label: 'সিল্ক লুঙ্গি', cost: 95 },
-        ],
-      },
-      {
-        slot: 'shirt',
-        label: 'শার্ট',
-        options: [
-          { value: 'white_genji', label: 'সাদা গেঞ্জি', cost: 0 },
-          { value: 'striped', label: 'ডোরাকাটা শার্ট', cost: 45 },
-          { value: 'panjabi', label: 'পাঞ্জাবি', cost: 75 },
-          { value: 'neon_jersey', label: 'নিয়ন জার্সি', cost: 110 },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'auto',
-    label: 'অটো/রিকশা',
-    slots: [
-      {
-        slot: 'board',
-        label: 'বোর্ড',
-        options: [
-          { value: 'classic_dhaka', label: 'ঢাকা ক্লাসিক', cost: 0 },
-          { value: 'baper_rasta', label: 'বাপের রাস্তা', cost: 50 },
-          { value: 'mama_express', label: 'মামা এক্সপ্রেস', cost: 75 },
-          { value: 'gold_vip', label: 'সোনালী VIP', cost: 140 },
-        ],
-      },
-      {
-        slot: 'hood',
-        label: 'হুড',
-        options: [
-          { value: 'teal_dhaka', label: 'ঢাকা টিল', cost: 0 },
-          { value: 'red_classic', label: 'লাল রিকশা', cost: 40 },
-          { value: 'yellow_taxi', label: 'হলুদ ট্যাক্সি', cost: 65 },
-          { value: 'royal_purple', label: 'রয়্যাল পার্পল', cost: 100 },
-        ],
-      },
-      {
-        slot: 'lights',
-        label: 'বাতি',
-        options: [
-          { value: 'standard', label: 'সাধারণ বাতি', cost: 0 },
-          { value: 'halogen_gold', label: 'সোনালী হ্যালোজেন', cost: 55 },
-          { value: 'cyber_blue', label: 'নীল LED', cost: 85 },
-          { value: 'disco_led', label: 'ডিস্কো ঝিলিক', cost: 130 },
-        ],
-      },
-      {
-        slot: 'jhalor',
-        label: 'ঝালর',
-        options: [
-          { value: 'none', label: 'ঝালর নেই', cost: 0 },
-          { value: 'red_gold', label: 'লাল-সোনালী ঝালর', cost: 50 },
-          { value: 'emerald', label: 'সবুজ ঝালর', cost: 60 },
-          { value: 'rainbow', label: 'রঙধনু ঝালর', cost: 110 },
-        ],
-      },
-      {
-        slot: 'sticker',
-        label: 'স্টিকার',
-        options: [
-          { value: 'none', label: 'স্টিকার নেই', cost: 0 },
-          { value: 'ma_er_doa', label: 'মায়ের দোয়া', cost: 35 },
-          { value: 'brake_nai', label: 'ব্রেক নাই!', cost: 55 },
-          { value: 'dhaka_king', label: 'ঢাকা কিং', cost: 90 },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'extra',
-    label: 'বাড়তি',
-    slots: [
-      {
-        slot: 'roofGoat',
-        label: 'ছাদে শিক্ষিত ছাগল',
-        options: [
-          { value: 'none', label: 'নেই', cost: 0 },
-          {
-            value: 'educated_goat',
-            label: 'শিক্ষিত ছাগল (চশমা+টুপি)',
-            cost: 150,
-            desc: 'ছাদে বসে জ্ঞান দেয়',
-          },
-        ],
-      },
-      {
-        slot: 'rearTail',
-        label: 'পেছনে লেজ',
-        options: [
-          { value: 'none', label: 'নেই', cost: 0 },
-          { value: 'tiger_tail', label: 'বাঘের লেজ', cost: 70 },
-          { value: 'peacock_plume', label: 'ময়ূর পালক', cost: 110 },
-        ],
-      },
-      {
-        slot: 'extraHorn',
-        label: 'হর্ন',
-        options: [
-          { value: 'classic', label: 'টুন-টুন হর্ন', cost: 0 },
-          { value: 'bus_airhorn', label: 'বাসের এয়ার হর্ন', cost: 80 },
-          { value: 'musical_dhaka', label: 'মিউজিক্যাল হর্ন', cost: 120 },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'handle',
-    label: 'হ্যান্ডেল',
-    slots: [
-      {
-        slot: 'mirror',
-        label: 'আয়না',
-        options: [
-          { value: 'none', label: 'আয়না নেই', cost: 0 },
-          { value: 'round_chrome', label: 'গোল ক্রোম আয়না', cost: 40 },
-          { value: 'sport_twin', label: 'স্পোর্টস ডাবল আয়না', cost: 85 },
-        ],
-      },
-      {
-        slot: 'meter',
-        label: 'মিটার',
-        options: [
-          { value: 'none', label: 'মিটার নেই', cost: 0 },
-          { value: 'analog_meter', label: 'কাঁটা মিটার', cost: 45 },
-          { value: 'digital_meter', label: 'ডিজিটাল মিটার', cost: 90 },
-        ],
-      },
-      {
-        slot: 'flag',
-        label: 'পতাকা',
-        options: [
-          { value: 'none', label: 'পতাকা নেই', cost: 0 },
-          { value: 'bd_flag', label: 'লাল-সবুজ পতাকা', cost: 35 },
-          { value: 'victory_flag', label: 'বিজয় পতাকা', cost: 80 },
-        ],
-      },
-      {
-        slot: 'display',
-        label: 'ডিসপ্লে',
-        options: [
-          { value: 'broken', label: 'ভাঙা ডিসপ্লে (ডিফল্ট)', cost: 0 },
-          { value: 'patched', label: 'টেপ মারা ডিসপ্লে', cost: 45 },
-          { value: 'hd_lcd', label: 'নতুন HD ডিসপ্লে', cost: 110 },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'parts',
-    label: 'পার্টস',
-    slots: [
-      {
-        slot: 'battery',
-        label: 'ব্যাটারি পাওয়ার',
-        options: [
-          { value: 'stock', label: 'সাধারণ ব্যাটারি (১×)', cost: 0, desc: 'স্ট্যান্ডার্ড চার্জ' },
-          {
-            value: 'lithium_pro',
-            label: 'লিথিয়াম প্রো (১.৪×)',
-            cost: 100,
-            desc: 'ধীরে চার্জ কমে ও দ্রুত চার্জ হয়',
-          },
-          {
-            value: 'tesla_deshi',
-            label: 'দেশি টেসলা ব্যাটারি (২×)',
-            cost: 220,
-            desc: 'ডাবল ব্যাকআপ ও টার্বো চার্জ',
-          },
-        ],
-      },
-      {
-        slot: 'tires',
-        label: 'টায়ার',
-        options: [
-          { value: 'stock', label: 'সাধারণ টায়ার', cost: 0, desc: 'স্ট্যান্ডার্ড স্পিড' },
-          {
-            value: 'grip_master',
-            label: 'গ্রিপ মাস্টার (+১৫%)',
-            cost: 90,
-            desc: 'বেশি গতি ও স্মুথ টার্ন',
-          },
-          {
-            value: 'racing_slick',
-            label: 'রেসিং টায়ার (+৩০%)',
-            cost: 200,
-            desc: 'সর্বোচ্চ স্পিড ও কন্ট্রোল',
-          },
-        ],
-      },
-    ],
-  },
-];
+const STORAGE_KEY = 'lanplay_baper_garage_v3';
+const DAILY_KEY = 'lanplay_baper_daily_v1';
+const HUD_KEY = 'lanplay_baper_touch_hud_v1';
+const LANG_KEY = 'lanplay_baper_lang_v1';
 
-const STORAGE_KEY = 'lanplay_baper_garage_v2';
+export const DEFAULT_TOUCH_HUD: TouchHudPrefs = {
+  scale: 'large',
+  swapped: false,
+  opacity: 0.9,
+  tiltToSteer: false,
+  leftPadOffset: { x: 0, y: 0 },
+  rightPadOffset: { x: 0, y: 0 },
+};
 
 function buildDefaultOwned(): string[] {
   const owned: string[] = [];
@@ -332,20 +139,44 @@ function buildDefaultOwned(): string[] {
 
 export function loadBaperGarageProfile(): BaperGarageProfile {
   const fallback: BaperGarageProfile = {
-    coins: 120,
+    coins: 400,
+    totalLifetimeLoss: 0,
+    bestRunLoss: 0,
     owned: buildDefaultOwned(),
+    unlockedVehicles: ['auto', 'rickshaw'],
+    selectedVehicle: 'auto',
     loadout: { ...DEFAULT_BAPER_LOADOUT },
   };
   if (typeof window === 'undefined') return fallback;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ||
+      window.localStorage.getItem('lanplay_baper_garage_v2');
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<BaperGarageProfile>;
     return {
-      coins: typeof parsed.coins === 'number' && Number.isFinite(parsed.coins) ? Math.max(0, Math.floor(parsed.coins)) : 120,
+      coins:
+        typeof parsed.coins === 'number' && Number.isFinite(parsed.coins)
+          ? Math.max(0, Math.floor(parsed.coins))
+          : 400,
+      totalLifetimeLoss:
+        typeof parsed.totalLifetimeLoss === 'number'
+          ? Math.max(0, Math.floor(parsed.totalLifetimeLoss))
+          : 0,
+      bestRunLoss:
+        typeof parsed.bestRunLoss === 'number' ? Math.max(0, Math.floor(parsed.bestRunLoss)) : 0,
       owned: Array.isArray(parsed.owned)
         ? Array.from(new Set([...buildDefaultOwned(), ...parsed.owned]))
         : buildDefaultOwned(),
+      unlockedVehicles: Array.isArray(parsed.unlockedVehicles)
+        ? (Array.from(
+            new Set(['auto', 'rickshaw', ...parsed.unlockedVehicles])
+          ) as BaperVehicleType[])
+        : ['auto', 'rickshaw'],
+      selectedVehicle:
+        parsed.selectedVehicle && BAPER_VEHICLES[parsed.selectedVehicle]
+          ? parsed.selectedVehicle
+          : 'auto',
       loadout: {
         ...DEFAULT_BAPER_LOADOUT,
         ...(parsed.loadout || {}),
@@ -365,12 +196,22 @@ export function saveBaperGarageProfile(profile: BaperGarageProfile): void {
   }
 }
 
-/**
- * 50 Coins per ৳1,00,000 National Loss
- */
-export function computeCoinsFromNationalLoss(nationalLoss: number): number {
-  if (!Number.isFinite(nationalLoss) || nationalLoss <= 0) return 0;
-  return Math.floor(nationalLoss / 100000) * 50;
+export function getDriverRank(lifetimeLoss: number): {
+  bn: string;
+  en: string;
+  nextAt: number;
+} {
+  if (lifetimeLoss >= 1200000)
+    return { bn: 'ওস্তাদের ওস্তাদ', en: 'Master of Ostad', nextAt: 1200000 };
+  if (lifetimeLoss >= 650000)
+    return { bn: 'শব্দবোমা গুরু', en: 'Sound Bomb Guru', nextAt: 1200000 };
+  if (lifetimeLoss >= 350000)
+    return { bn: 'ফুটপাতের নবাব', en: 'Sidewalk Nawab', nextAt: 650000 };
+  if (lifetimeLoss >= 150000)
+    return { bn: 'জ্যামের রাজা', en: 'King of Traffic', nextAt: 350000 };
+  if (lifetimeLoss >= 50000)
+    return { bn: 'উল্টো পথের রাজা', en: 'Wrong-Way King', nextAt: 150000 };
+  return { bn: 'নতুন অটো চালক', en: 'Rookie Auto Driver', nextAt: 50000 };
 }
 
 export function getBaperPerformanceMods(loadout: BaperGarageLoadout): {
@@ -379,13 +220,108 @@ export function getBaperPerformanceMods(loadout: BaperGarageLoadout): {
   drainMul: number;
   chargeMul: number;
 } {
-  const speedMul =
-    loadout.tires === 'racing_slick' ? 1.3 : loadout.tires === 'grip_master' ? 1.15 : 1.0;
+  const tireSpeed =
+    loadout.tires === 'racing_slick' ? 1.28 : loadout.tires === 'grip_master' ? 1.15 : 1.0;
+  const battSpeed =
+    loadout.battery === 'lithium' ? 1.16 : loadout.battery === 'five_battery' ? 1.05 : 1.0;
+  const speedMul = Math.min(1.4, tireSpeed * battSpeed);
   const turnMul =
     loadout.tires === 'racing_slick' ? 1.24 : loadout.tires === 'grip_master' ? 1.12 : 1.0;
   const drainMul =
-    loadout.battery === 'tesla_deshi' ? 0.52 : loadout.battery === 'lithium_pro' ? 0.72 : 1.0;
+    loadout.battery === 'lithium' ? 0.62 : loadout.battery === 'five_battery' ? 0.8 : 1.0;
   const chargeMul =
-    loadout.battery === 'tesla_deshi' ? 1.85 : loadout.battery === 'lithium_pro' ? 1.35 : 1.0;
+    loadout.battery === 'lithium' ? 2.0 : loadout.battery === 'five_battery' ? 1.25 : 1.0;
   return { speedMul, turnMul, drainMul, chargeMul };
+}
+
+export function computeCoinsFromNationalLoss(nationalLoss: number): number {
+  if (!Number.isFinite(nationalLoss) || nationalLoss <= 0) return 0;
+  return Math.floor(nationalLoss / 100000) * 50;
+}
+
+const DAILY_TASK_POOL: Array<Omit<BaperDailyTaskProgress, 'progress' | 'claimed'>> = [
+  { id: 'wrong_500', titleBn: 'উল্টো পথে ৫০০ মিটার চালান', titleEn: 'Drive 500m on Wrong Side', target: 500, rewardPocket: 180 },
+  { id: 'bomb_5', titleBn: 'ট্রাফিকের কাছে ৫ বার শব্দবোমা ফাটান', titleEn: 'Trigger 5 Sound Bombs near Traffic', target: 5, rewardPocket: 150 },
+  { id: 'pax_2', titleBn: '২ জন যাত্রী গন্তব্যে নামান', titleEn: 'Deliver 2 Passengers on time', target: 2, rewardPocket: 220 },
+  { id: 'tong_3', titleBn: '৩টি টং দোকান ভেঙে দিন', titleEn: 'Smash 3 Tong Tea Stalls', target: 3, rewardPocket: 160 },
+  { id: 'bribe_2', titleBn: 'মামাকে ২ বার চা-পানি দিন', titleEn: 'Pay Cha-Pani 2 times', target: 2, rewardPocket: 140 },
+  { id: 'smash_5', titleBn: '৫টি গাড়ি বা বাইক চূর্ণ করুন', titleEn: 'Smash 5 Cars or Bikes', target: 5, rewardPocket: 200 },
+];
+
+function todayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+export function loadDailyTasks(): BaperDailyState {
+  const dateKey = todayKey();
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(DAILY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as BaperDailyState;
+        if (parsed.dateKey === dateKey && Array.isArray(parsed.tasks) && parsed.tasks.length === 3) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const dayHash = dateKey.split('-').reduce((acc, v) => acc + parseInt(v, 10) * 13, 0);
+  const picked: BaperDailyTaskProgress[] = [];
+  for (let i = 0; i < 3; i++) {
+    const t = DAILY_TASK_POOL[(dayHash + i * 2) % DAILY_TASK_POOL.length];
+    picked.push({ ...t, progress: 0, claimed: false });
+  }
+  const init: BaperDailyState = { dateKey, tasks: picked };
+  saveDailyTasks(init);
+  return init;
+}
+
+export function saveDailyTasks(state: BaperDailyState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DAILY_KEY, JSON.stringify(state));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadTouchHudPrefs(): TouchHudPrefs {
+  if (typeof window === 'undefined') return { ...DEFAULT_TOUCH_HUD };
+  try {
+    const raw = window.localStorage.getItem(HUD_KEY);
+    if (!raw) return { ...DEFAULT_TOUCH_HUD };
+    return { ...DEFAULT_TOUCH_HUD, ...(JSON.parse(raw) as Partial<TouchHudPrefs>) };
+  } catch {
+    return { ...DEFAULT_TOUCH_HUD };
+  }
+}
+
+export function saveTouchHudPrefs(prefs: TouchHudPrefs): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(HUD_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSavedLang(): DhakaLang {
+  if (typeof window === 'undefined') return 'bn';
+  try {
+    return window.localStorage.getItem(LANG_KEY) === 'en' ? 'en' : 'bn';
+  } catch {
+    return 'bn';
+  }
+}
+
+export function saveSavedLang(lang: DhakaLang): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LANG_KEY, lang);
+  } catch {
+    // ignore
+  }
 }
