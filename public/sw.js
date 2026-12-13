@@ -1,15 +1,18 @@
-const CACHE_VERSION = 'lanplay-arcade-v2';
+const CACHE_VERSION = 'lanplay-arcade-v3';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 
+const BASE_PATH = new URL('./', self.registration.scope).pathname.replace(/\/+$/, '');
+const withBase = (path) => (path === '/' ? `${BASE_PATH}/` : `${BASE_PATH}${path}`);
+
 const PRECACHE_URLS = [
-  '/',
-  '/manifest.webmanifest',
-  '/icon.svg',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/pwa-maskable-512x512.png',
-  '/apple-touch-icon.png',
+  withBase('/'),
+  withBase('/manifest.webmanifest'),
+  withBase('/icon.svg'),
+  withBase('/pwa-192x192.png'),
+  withBase('/pwa-512x512.png'),
+  withBase('/pwa-maskable-512x512.png'),
+  withBase('/apple-touch-icon.png'),
 ];
 
 self.addEventListener('install', (event) => {
@@ -50,9 +53,13 @@ self.addEventListener('fetch', (event) => {
 
   // Never intercept cross-origin signaling (PeerJS / WebRTC / STUN) or API routes
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/')) return;
+  const relPath =
+    BASE_PATH && url.pathname.startsWith(BASE_PATH)
+      ? url.pathname.slice(BASE_PATH.length) || '/'
+      : url.pathname;
+  if (relPath.startsWith('/api/')) return;
 
-  // Navigation requests (HTML pages): Network-first with full offline fallback to cached page or '/'
+  // Navigation requests (HTML pages): Network-first with full offline fallback to cached page or shell root
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
@@ -66,7 +73,7 @@ self.addEventListener('fetch', (event) => {
         .catch(async () => {
           const cached = await caches.match(req);
           if (cached) return cached;
-          const rootFallback = await caches.match('/');
+          const rootFallback = await caches.match(withBase('/'));
           return rootFallback || new Response('Offline — please reload once online.', { status: 503 });
         })
     );
@@ -75,10 +82,10 @@ self.addEventListener('fetch', (event) => {
 
   // Static Next.js chunks, 3D GLB models, images, fonts, icons: Cache-first + background refresh
   const isStaticAsset =
-    url.pathname.startsWith('/_next/static/') ||
-    url.pathname.startsWith('/models/') ||
-    url.pathname.startsWith('/assets/') ||
-    /\.(?:js|css|glb|gltf|png|jpg|jpeg|webp|svg|ico|woff|woff2|webmanifest)$/i.test(url.pathname);
+    relPath.startsWith('/_next/static/') ||
+    relPath.startsWith('/models/') ||
+    relPath.startsWith('/assets/') ||
+    /\.(?:js|css|glb|gltf|png|jpg|jpeg|webp|svg|ico|woff|woff2|webmanifest)$/i.test(relPath);
 
   if (isStaticAsset) {
     event.respondWith(

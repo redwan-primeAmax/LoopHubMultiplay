@@ -65,6 +65,61 @@ export default function BumperRing3D({
     ramQueued: false,
     ramLocalQueued: false,
   });
+  const roomPlayersRef = useRef(room.players);
+  roomPlayersRef.current = room.players;
+
+  // Live Join-in-Progress & Kick/Leave Roster Sync on Host
+  useEffect(() => {
+    if (!isHost) return;
+    const activeIds = new Set(room.players.map((p) => p.id));
+    let changed = false;
+    const kept = worldRef.current.karts.filter((k) => {
+      if (!activeIds.has(k.id)) {
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+    const keptIds = new Set(kept.map((k) => k.id));
+    const safeR = Math.max(2, worldRef.current.arenaRadius * 0.45);
+    for (const p of room.players) {
+      if (!keptIds.has(p.id)) {
+        changed = true;
+        const ang = (p.slot / 10) * Math.PI * 2;
+        const sx = Math.cos(ang) * safeR;
+        const sz = Math.sin(ang) * safeR;
+        kept.push({
+          id: p.id,
+          slot: p.slot,
+          name: p.name,
+          color: p.color,
+          kind: p.kind,
+          x: sx,
+          y: 0,
+          z: sz,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          rotY: Math.atan2(sx, sz),
+          ramTimer: 0,
+          ramCooldown: 0,
+          eliminated: false,
+          eliminatedAtMs: null,
+          knockouts: 0,
+          lastHitBy: null,
+        });
+      }
+    }
+    if (changed) {
+      worldRef.current = { ...worldRef.current, karts: kept };
+      controller.broadcastGameState(
+        Date.now() & 0xfffff,
+        { ...worldRef.current, __full: true },
+        { reliable: true }
+      );
+      setSnapshot({ ...worldRef.current });
+    }
+  }, [isHost, room.players, controller]);
 
   const toggleMute = () => {
     soundFx.muted = !muted;
@@ -316,12 +371,13 @@ export default function BumperRing3D({
     arenaGroup.scale.set(INITIAL_ARENA_RADIUS, 1, INITIAL_ARENA_RADIUS);
     scene.add(arenaGroup);
 
-    // Build Bumper Karts
+    // Build Bumper Karts (with custom CharacterProfile colors)
     const kartMeshes = new Map<string, THREE.Group>();
     const ensureKart = (k: BumperKartState) => {
       let m = kartMeshes.get(k.id);
       if (!m) {
-        m = createBumperKart(k.color, `P${k.slot} ${k.name}`);
+        const rp = roomPlayersRef.current.find((pl) => pl.id === k.id);
+        m = createBumperKart(k.color, `P${k.slot} ${k.name}`, rp?.avatar);
         scene.add(m);
         kartMeshes.set(k.id, m);
       }

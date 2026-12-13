@@ -83,6 +83,64 @@ export default function SubwayDash3D({
   const pendingInputsRef = useRef<Map<string, SubwayInputAction>>(new Map());
   const localGuestActionRef = useRef<SubwayInputAction>({});
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const roomPlayersRef = useRef(room.players);
+  roomPlayersRef.current = room.players;
+
+  // Live Join-in-Progress & Kick/Leave Roster Sync on Host
+  useEffect(() => {
+    if (!isHost) return;
+    const activeIds = new Set(room.players.map((p) => p.id));
+    let changed = false;
+    const prevRunners = worldRef.current.runners;
+    const kept = prevRunners.filter((r) => {
+      if (!activeIds.has(r.id)) {
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+    const keptIds = new Set(kept.map((r) => r.id));
+    const medianZ = kept.length > 0 ? kept[0].z : 0;
+    const laneOrder: Array<-1 | 0 | 1> = [0, -1, 1];
+    for (const p of room.players) {
+      if (!keptIds.has(p.id)) {
+        changed = true;
+        const lane = laneOrder[p.slot % 3];
+        kept.push({
+          id: p.id,
+          slot: p.slot,
+          name: p.name,
+          color: p.color,
+          kind: p.kind,
+          lane,
+          laneX: lane * LANE_SPACING,
+          z: Math.max(0, medianZ - 4),
+          y: 0,
+          vy: 0,
+          speed: 0,
+          rollTimer: 0,
+          dashTimer: 0,
+          stunTimer: 0,
+          energy: 50,
+          coins: 0,
+          finished: false,
+          finishTimeMs: null,
+          rank: kept.length + 1,
+          collectedCoins: [],
+          hitObstacles: [],
+        });
+      }
+    }
+    if (changed) {
+      worldRef.current = { ...worldRef.current, runners: kept };
+      controller.broadcastGameState(
+        Date.now() & 0xfffff,
+        { ...worldRef.current, __full: true },
+        { reliable: true }
+      );
+      setSnapshot({ ...worldRef.current });
+    }
+  }, [isHost, room.players, controller]);
 
   const toggleMute = () => {
     soundFx.muted = !muted;
@@ -478,12 +536,13 @@ export default function SubwayDash3D({
       }
     }
 
-    // Build Runner Avatars for all 1-10 players
+    // Build Runner Avatars for all 1-10 players (applying custom CharacterProfile)
     const runnerRigs = new Map<string, RunnerRig>();
     const ensureRig = (r: SubwayRunnerState) => {
       let rig = runnerRigs.get(r.id);
       if (!rig) {
-        rig = createRunnerAvatar(r.color, `P${r.slot} ${r.name}`);
+        const rp = roomPlayersRef.current.find((pl) => pl.id === r.id);
+        rig = createRunnerAvatar(r.color, `P${r.slot} ${r.name}`, rp?.avatar);
         scene.add(rig.root);
         runnerRigs.set(r.id, rig);
       }

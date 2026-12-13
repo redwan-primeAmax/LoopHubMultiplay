@@ -57,6 +57,7 @@ import {
   sampleTrainTransform,
   stepLocalOpenWorldMovement,
   stepOpenWorld,
+  syncOpenWorldRoomPlayers,
 } from './engine';
 import { WEAPON_CATALOG } from './cheats';
 import {
@@ -128,7 +129,6 @@ export default function OpenWorld3D({
   const [muted, setMuted] = useState(false);
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<0 | 1 | 2>(0); // 0 Chase, 1 Close, 2 Wide
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [aimActive, setAimActive] = useState(false);
   const [hitMarkerActive, setHitMarkerActive] = useState(false);
   const [recoilBloom, setRecoilBloom] = useState(false);
@@ -282,16 +282,28 @@ export default function OpenWorld3D({
     if (kind !== 'weapon') soundFx.playCheatSuccess();
   }, []);
 
-  // Show temporary cheat/action toast
+  // Route Hospital Discharge, Cheat & World Toasts straight to left-side borderless plain-text activity log!
   useEffect(() => {
     const t = snapshot.lastToast;
     if (t && t.id !== lastSeenToastIdRef.current) {
       lastSeenToastIdRef.current = t.id;
-      setToastMsg(t.text);
-      const timer = window.setTimeout(() => setToastMsg(null), 3000);
-      return () => window.clearTimeout(timer);
+      const line = t.byName ? `${t.byName}: ${t.text}` : t.text;
+      controller.pushActivityLog(line, '#A7F3D0');
     }
-  }, [snapshot.lastToast]);
+  }, [snapshot.lastToast, controller]);
+
+  // Live Join-in-Progress & Kick/Leave Roster Sync (Host spawns/removes players without resetting match)
+  useEffect(() => {
+    if (!isHost) return;
+    if (syncOpenWorldRoomPlayers(worldRef.current, room.players)) {
+      controller.broadcastGameState(
+        Date.now() & 0xfffff,
+        { ...worldRef.current, __full: true },
+        { reliable: true }
+      );
+      setSnapshot({ ...worldRef.current });
+    }
+  }, [isHost, room.players, controller]);
 
   // Release button focus on mount so Space/Arrows always control the game
   useEffect(() => {
@@ -1078,15 +1090,17 @@ export default function OpenWorld3D({
       label: THREE.Sprite;
       outfitId: OutfitId;
       weapon: WeaponId;
+      avatarSig: string;
       char: ProceduralCharacterHandle;
     }
     const playerRigs = new Map<string, PlayerCharRig>();
 
     const ensurePlayerRig = (p: OpenWorldPlayer): PlayerCharRig => {
+      const avatarSig = p.avatar ? JSON.stringify(p.avatar) : '';
       let rig = playerRigs.get(p.id);
       if (!rig) {
         const containerGrp = new THREE.Group();
-        const char = createProceduralHeroCharacter(p.outfitId, false);
+        const char = createProceduralHeroCharacter(p.outfitId, false, p.avatar);
         char.setWeapon(p.weapon);
         containerGrp.add(char.root);
         const jp = createJetpackAttachment();
@@ -1105,10 +1119,15 @@ export default function OpenWorld3D({
           label,
           outfitId: p.outfitId,
           weapon: p.weapon,
+          avatarSig,
           char,
         };
         playerRigs.set(p.id, rig);
       } else {
+        if (rig.avatarSig !== avatarSig) {
+          rig.avatarSig = avatarSig;
+          if (p.avatar) rig.char.applyProfile(p.avatar);
+        }
         if (rig.outfitId !== p.outfitId) {
           rig.outfitId = p.outfitId;
           rig.char.setOutfit(p.outfitId);
@@ -1218,12 +1237,13 @@ export default function OpenWorld3D({
         if (explosionTriggered) soundFx.playDash();
       }
 
-      if (now - lastNetBroadcast >= 55) {
+      const syncIntervalMs = controller.getRecommendedSyncIntervalMs();
+      if (now - lastNetBroadcast >= syncIntervalMs) {
         lastNetBroadcast = now;
         netTick++;
-        const sig = getStructSig(worldRef.current);
+        const sig = `${worldRef.current.players.length}|${getStructSig(worldRef.current)}`;
         const needFull =
-          lastFullSyncAt === 0 || now - lastFullSyncAt >= 650 || sig !== lastStructSig;
+          lastFullSyncAt === 0 || now - lastFullSyncAt >= 900 || sig !== lastStructSig;
         if (needFull) {
           lastFullSyncAt = now;
           lastStructSig = sig;
@@ -1233,7 +1253,7 @@ export default function OpenWorld3D({
             { reliable: true }
           );
         } else {
-          // Single-MTU (<1.2 KB) fast delta over unordered UDP channel — zero WiFi fragmentation!
+          // Ultra-compact positional tuple delta (<600B even for 10 players) over fast unordered UDP channel!
           controller.broadcastGameState(netTick, buildOpenWorldFastDelta(worldRef.current));
         }
       }
@@ -1748,6 +1768,14 @@ export default function OpenWorld3D({
       // Sync Players (Pure Three.js Procedural Rigs — Visibly seated inside cars, SUVs & on bikes!)
       const stride = now * 0.012;
       const elapsedSec = now * 0.001;
+      const activePlayerIds = new Set(world.players.map((pl) => pl.id));
+      for (const [pid, rig] of playerRigs.entries()) {
+        if (!activePlayerIds.has(pid)) {
+          scene.remove(rig.container);
+          rig.char.dispose();
+          playerRigs.delete(pid);
+        }
+      }
       for (const p of world.players) {
         const rig = ensurePlayerRig(p);
         if (p.wastedTimer && p.wastedTimer > 0) {
@@ -2299,12 +2327,7 @@ export default function OpenWorld3D({
           </div>
         </div>
 
-        {/* Cheat / Action Toast Banner */}
-        {toastMsg && (
-          <div className="pointer-events-none absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-emerald-400/50 bg-[#070D19]/95 px-3.5 py-1.5 text-xs font-bold text-emerald-300 shadow-xl whitespace-nowrap">
-            {toastMsg}
-          </div>
-        )}
+        {/* Hospital Discharge & Cheat notifications now stream cleanly to left borderless GameActivityLog */}
 
         {/* LANDSCAPE-OPTIMIZED BD3D SMARTPHONE MODAL */}
         <PhoneCheatModal

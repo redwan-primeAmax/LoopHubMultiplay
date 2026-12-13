@@ -11,6 +11,7 @@ import {
   Play,
   QrCode,
   Radio,
+  UserCog,
   Users,
   Wifi,
   X,
@@ -23,11 +24,19 @@ import BaperRasta3D from '@/games/baper-rasta/BaperRasta3D';
 import TurboCircuit3D from '@/games/turbo-circuit/TurboCircuit3D';
 import VaultBluffGame from '@/games/vault-bluff/VaultBluffGame';
 import { useLocalRoomDiscovery, useMultiplayerRoom } from '@/lib/p2p/useMultiplayerRoom';
+import {
+  CharacterProfile,
+  DEFAULT_CHARACTER_PROFILE,
+  loadCharacterProfile,
+  saveCharacterProfile,
+} from '@/lib/character/characterProfile';
 import HostLobbyPanel from './HostLobbyPanel';
 import MultiplayerTestPanel from './MultiplayerTestPanel';
 import { PWAInstallButton } from './PWAControls';
 import { QrCodeDisplay, QrScannerModal } from './QrPairWidgets';
 import GameChatInbox from './GameChatInbox';
+import GameActivityLog from './GameActivityLog';
+import CharacterEditorModal from './CharacterEditorModal';
 
 const STORAGE_PLAYER_NAME = 'lanplay_player_name';
 const STORAGE_LAST_ROOM_CODE = 'lanplay_last_room_code';
@@ -50,13 +59,20 @@ export default function ArcadeHub({
     clearError,
     setGameHandlers,
   } = useMultiplayerRoom();
-  // Room-first flow: 'home' (Create/Join Room) -> 'lobby' (Host picks game, Guests tap Ready) -> 'playing'
   const [activeView, setActiveView] = useState<'home' | 'lobby' | 'playing'>('home');
-  const discoveredRooms = useLocalRoomDiscovery(!room && activeView === 'home');
+  const { rooms: discoveredRooms, scanning: scanningRooms } = useLocalRoomDiscovery(
+    !room && activeView === 'home'
+  );
 
   const [playerName, setPlayerName] = useState(() =>
     initialRoomCode ? 'Player 2' : 'Player 1'
   );
+  const [activeGamePreset, setActiveGamePreset] = useState(initialGameId);
+  const [characterProfile, setCharacterProfile] = useState<CharacterProfile>(
+    DEFAULT_CHARACTER_PROFILE
+  );
+  const [characterModalOpen, setCharacterModalOpen] = useState(false);
+
   const [codeInput, setCodeInput] = useState(initialRoomCode);
   const [joinBusy, setJoinBusy] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -72,23 +88,46 @@ export default function ArcadeHub({
   const [activeSeed, setActiveSeed] = useState<number>(1024);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
 
-  // Restore saved Player Name & last Room Code across page reloads!
+  // Restore saved Player Name, Character Profile & URL/last Room Code across reloads
   useEffect(() => {
     try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const urlRoom = (urlParams.get('room') || '').trim().toUpperCase();
+      const urlGame = (urlParams.get('game') || '').trim();
+      if (urlGame) {
+        setActiveGamePreset(urlGame);
+      }
+
       const savedName = window.localStorage.getItem(STORAGE_PLAYER_NAME);
       if (savedName && savedName.trim()) {
         setPlayerName(savedName);
+      } else if (urlRoom || initialRoomCode) {
+        setPlayerName('Player 2');
       }
-      if (!initialRoomCode) {
+
+      const effectiveRoom = urlRoom || initialRoomCode;
+      if (effectiveRoom) {
+        setCodeInput(effectiveRoom.toUpperCase());
+      } else {
         const savedCode = window.localStorage.getItem(STORAGE_LAST_ROOM_CODE);
         if (savedCode && savedCode.trim()) {
           setCodeInput(savedCode.toUpperCase());
         }
       }
+      const loadedProfile = loadCharacterProfile();
+      setCharacterProfile(loadedProfile);
+      controller.updateLocalAvatar(loadedProfile);
     } catch {
       // Ignore storage access errors in private browsing
     }
-  }, [initialRoomCode]);
+  }, [initialRoomCode, controller]);
+
+  // If kicked or disconnected while in lobby/playing, return cleanly to home
+  useEffect(() => {
+    if (!room && activeView !== 'home') {
+      setActiveView('home');
+    }
+  }, [room, activeView]);
 
   const handlePlayerNameChange = (nextName: string) => {
     setPlayerName(nextName);
@@ -97,6 +136,12 @@ export default function ArcadeHub({
     } catch {
       // Ignore storage error
     }
+  };
+
+  const handleSaveCharacter = (nextProfile: CharacterProfile) => {
+    const clean = saveCharacterProfile(nextProfile);
+    setCharacterProfile(clean);
+    controller.updateLocalAvatar(clean);
   };
 
   const handleCodeInputChange = (nextCode: string) => {
@@ -130,8 +175,11 @@ export default function ArcadeHub({
     } catch {
       // Ignore
     }
-    const startGameId = preferredGameId || (initialGameId ? getGameById(initialGameId).id : 'open-world');
-    controller.createHostRoom(playerName || 'Host', startGameId);
+    const startGameId =
+      preferredGameId || (activeGamePreset ? getGameById(activeGamePreset).id : 'open-world');
+    controller.createHostRoom(playerName || 'Host', startGameId, undefined, {
+      avatar: characterProfile,
+    });
     setActiveView('lobby');
   };
 
@@ -152,9 +200,15 @@ export default function ArcadeHub({
     setJoinError(null);
     setJoinBusy(true);
     try {
-      await controller.joinRoomByCode(clean, playerName || 'Player');
+      const joined = await controller.joinRoomByCode(clean, playerName || 'Player', characterProfile);
       setShowDiagnostics(false);
-      setActiveView('lobby');
+      // Mid-game drop-in: if match is already live, jump straight in without pulling anyone back!
+      if (joined.phase === 'PLAYING') {
+        setActiveSeed(joined.seed);
+        setActiveView('playing');
+      } else {
+        setActiveView('lobby');
+      }
     } catch (err) {
       setJoinError(err instanceof Error ? err.message : 'Could not join room.');
     } finally {
@@ -171,18 +225,23 @@ export default function ArcadeHub({
       const session = await controller.startWebRtcJoinWithOffer(
         rawToken,
         playerName || 'Player',
-        { usePublicStun: false }
+        { usePublicStun: false, avatar: characterProfile }
       );
       setAnswerReady({
         answerToken: session.answerToken,
         hostName: session.hostName,
         roomCode: session.roomCode,
       });
-      await session.waitForConnection();
+      const joined = await session.waitForConnection();
       setAnswerReady(null);
       setOfferInput('');
       setShowOfflineQr(false);
-      setActiveView('lobby');
+      if (joined.phase === 'PLAYING') {
+        setActiveSeed(joined.seed);
+        setActiveView('playing');
+      } else {
+        setActiveView('lobby');
+      }
     } catch (err) {
       setJoinError(err instanceof Error ? err.message : 'Offline QR pairing failed.');
     } finally {
@@ -206,18 +265,18 @@ export default function ArcadeHub({
   const isPlaying = Boolean(room && activeView === 'playing');
 
   return (
-    <div className="min-h-screen bg-[#0B1120] text-[#F8FAFC]">
-      {/* Strict 3-Zone Top Bar (Hidden during native fullscreen Play-Store gameplay) */}
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#0B1120] text-[#F8FAFC]">
+      {/* Mobile-Safe 3-Zone Top Bar (Hidden during native fullscreen gameplay) */}
       {!isPlaying && (
-        <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B1120]/95">
-          <div className="mx-auto flex max-w-5xl items-center justify-between gap-8 px-5 py-3.5">
+        <header className="sticky top-0 z-40 w-full border-b border-white/10 bg-[#0B1120]/95">
+          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 sm:gap-6 px-3 sm:px-5 py-2.5 sm:py-3.5">
             <button
               type="button"
               onClick={() => {
                 setShowDiagnostics(false);
                 setActiveView(room ? 'lobby' : 'home');
               }}
-              className="font-display text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+              className="font-display text-lg sm:text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0"
             >
               LanPlay Arcade
             </button>
@@ -246,7 +305,7 @@ export default function ArcadeHub({
               </button>
             </nav>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
               <PWAInstallButton />
               <button
                 type="button"
@@ -258,7 +317,7 @@ export default function ArcadeHub({
                     handleCreateRoom();
                   }
                 }}
-                className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
+                className="rounded-lg bg-amber-500 px-2.5 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-semibold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
               >
                 {room ? `Room ${room.roomCode}` : 'Create Room'}
               </button>
@@ -267,15 +326,15 @@ export default function ArcadeHub({
         </header>
       )}
 
-      <main className={isPlaying ? '' : 'mx-auto max-w-5xl px-5 py-8'}>
+      <main className={isPlaying ? '' : 'mx-auto w-full max-w-5xl px-3 sm:px-5 py-5 sm:py-8'}>
         {error && (
-          <div className="mb-5 flex items-center justify-between rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <div className="mb-5 flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs sm:text-sm text-rose-200">
             <span>{error}</span>
             <button
               type="button"
               onClick={clearError}
               aria-label="Dismiss error"
-              className="rounded p-1 hover:bg-white/10"
+              className="rounded p-1 hover:bg-white/10 shrink-0"
             >
               <X className="h-4 w-4" />
             </button>
@@ -349,6 +408,7 @@ export default function ArcadeHub({
                   onExitToLobby={() => setActiveView('lobby')}
                 />
               )}
+              <GameActivityLog controller={controller} />
               <GameChatInbox
                 controller={controller}
                 room={room}
@@ -380,6 +440,11 @@ export default function ArcadeHub({
                 localPlayerId={localPlayerId}
                 isHost={isHost}
                 onStartGame={handleHostStartGame}
+                onRejoinMatch={() => {
+                  setActiveSeed(room.seed);
+                  setActiveView('playing');
+                }}
+                onEditCharacter={() => setCharacterModalOpen(true)}
                 onLeaveRoom={handleLeaveRoom}
               />
             </motion.div>
@@ -390,26 +455,41 @@ export default function ArcadeHub({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.16 }}
-              className="space-y-9"
+              className="space-y-6 sm:space-y-8"
             >
-              {/* Room-First Hero Header + Player Name */}
-              <section className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
-                <div className="space-y-1.5">
-                  <h1 className="font-display text-4xl font-bold tracking-tight text-white text-balance">
+              {/* Room-First Hero Header + Player Name + Edit Your Character */}
+              <section className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+                <div className="space-y-1.5 min-w-0">
+                  <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white text-balance">
                     Local WiFi &amp; Hotspot Arcade
                   </h1>
-                  <p className="text-sm text-slate-400">
-                    1–10 Players · Create or Join a Room First · Host Selects the Game
+                  <p className="text-xs sm:text-sm text-slate-400">
+                    1–10 Players · Create or Join a Room · Join Anytime Even Mid-Match
                   </p>
                 </div>
 
-                <div className="w-full md:w-72 space-y-1.5">
-                  <label
-                    htmlFor="player-name-input"
-                    className="block text-xs font-medium text-slate-300"
-                  >
-                    Your Player Name
-                  </label>
+                <div className="w-full md:w-80 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="player-name-input"
+                      className="block text-xs font-medium text-slate-300"
+                    >
+                      Your Player Name
+                    </label>
+                    <button
+                      type="button"
+                      data-testid="home-edit-character-btn"
+                      onClick={() => setCharacterModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/12 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 transition-colors"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full border border-white/30"
+                        style={{ backgroundColor: characterProfile.shirtColor }}
+                      />
+                      <UserCog className="h-3.5 w-3.5" />
+                      Edit Your Character
+                    </button>
+                  </div>
                   <input
                     id="player-name-input"
                     type="text"
@@ -429,45 +509,49 @@ export default function ArcadeHub({
               )}
 
               {/* Primary 2-Column Room-First Split: Create Room vs Join Room */}
-              <section className="grid grid-cols-1 gap-6 md:grid-cols-2 items-stretch">
+              <section className="grid grid-cols-1 gap-5 sm:gap-6 md:grid-cols-2 items-stretch">
                 {/* Card 1: Create Room (Host) */}
-                <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#131C31] p-6">
-                  <div className="space-y-4">
+                <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#131C31] p-5 sm:p-6">
+                  <div className="space-y-3.5">
                     <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
                       <Wifi className="h-4 w-4" />
                       Host a Local Room
                     </div>
-                    <h2 className="font-display text-3xl font-bold text-white">Create Room</h2>
-                    <p className="text-sm leading-relaxed text-slate-300">
-                      Open a room and get a 4-digit Room Code for up to 10 friends on the same WiFi or mobile hotspot. Inside the lobby, you choose which game to play and start once everyone taps Ready.
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                      Create Room
+                    </h2>
+                    <p className="text-xs sm:text-sm leading-relaxed text-slate-300">
+                      Open a room for up to 10 friends on the same WiFi or mobile hotspot. Your room appears automatically in nearby players&apos; Join list — and friends can drop in even after the match has started.
                     </p>
-                    <div className="space-y-2 border-t border-white/10 pt-4 text-xs text-slate-400">
-                      <p>1. Create Room &amp; share your 4-digit Room Code</p>
-                      <p>2. Friends join with the code and tap Ready</p>
-                      <p>3. You select the game and press Start Game</p>
+                    <div className="space-y-1.5 border-t border-white/10 pt-3.5 text-xs text-slate-400">
+                      <p>1. Customize your 3D Character &amp; create a Room</p>
+                      <p>2. Friends tap your room in Nearby Rooms or enter the 4-digit code</p>
+                      <p>3. Pick any game and play with zero lag</p>
                     </div>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => handleCreateRoom()}
-                    className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 py-3.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 transition-colors"
+                    className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-amber-400 transition-colors"
                   >
                     <Play className="h-4 w-4" />
                     Create Room
                   </button>
                 </div>
 
-                {/* Card 2: Join Room (Guest — Direct WiFi / Hotspot Room Code) */}
-                <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#131C31] p-6 space-y-5">
+                {/* Card 2: Join Room (Guest — Auto Nearby LAN Rooms + 4-Digit Code) */}
+                <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#131C31] p-5 sm:p-6 space-y-5">
                   <div className="space-y-4">
                     <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
                       <Users className="h-4 w-4" />
                       Join Friend&apos;s Room
                     </div>
-                    <h2 className="font-display text-3xl font-bold text-white">Join Room</h2>
-                    <p className="text-sm leading-relaxed text-slate-300">
-                      Enter the Host&apos;s 4-digit Room Code to connect directly over WiFi or Hotspot. Once inside, tap Ready and wait for the Host to start.
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                      Join Room
+                    </h2>
+                    <p className="text-xs sm:text-sm leading-relaxed text-slate-300">
+                      Tap a live nearby WiFi room below or enter the Host&apos;s 4-digit Room Code to connect directly — even if a match is already live.
                     </p>
 
                     <form
@@ -477,7 +561,7 @@ export default function ArcadeHub({
                       }}
                       className="space-y-3 pt-1"
                     >
-                      <div className="flex gap-2.5">
+                      <div className="flex gap-2">
                         <input
                           type="text"
                           inputMode="numeric"
@@ -486,38 +570,62 @@ export default function ArcadeHub({
                           onChange={(e) => handleCodeInputChange(e.target.value)}
                           placeholder="4-digit code (e.g. 4821)"
                           aria-label="Room Code"
-                          className="w-full rounded-xl border border-white/15 bg-[#0B1120] px-4 py-3 font-mono text-base tracking-widest text-white placeholder:font-sans placeholder:text-sm placeholder:tracking-normal placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+                          className="min-w-0 flex-1 rounded-xl border border-white/15 bg-[#0B1120] px-3.5 py-2.5 sm:px-4 sm:py-3 font-mono text-sm sm:text-base tracking-widest text-white placeholder:font-sans placeholder:text-xs sm:placeholder:text-sm placeholder:tracking-normal placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-400"
                         />
                         <button
                           type="submit"
                           disabled={joinBusy || !codeInput.trim()}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
                         >
-                          {joinBusy ? 'Joining...' : 'Join Room'}
+                          {joinBusy ? 'Joining...' : 'Join'}
                           <ArrowRight className="h-4 w-4" />
                         </button>
                       </div>
                     </form>
 
-                    {/* Auto-discovered rooms on same device */}
-                    {discoveredRooms.length > 0 && (
-                      <div className="space-y-2 border-t border-white/10 pt-3">
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400">
-                          <Radio className="h-3.5 w-3.5 text-amber-400" />
-                          Active Local Rooms
+                    {/* Automatic Nearby LAN / WiFi Rooms Discovery */}
+                    <div
+                      data-testid="nearby-lan-rooms"
+                      className="space-y-2 border-t border-white/10 pt-3"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-300">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Radio className="h-3.5 w-3.5 text-amber-400 animate-pulse" />
+                          Nearby WiFi / LAN Rooms
+                        </span>
+                        <span className="text-[10px] text-slate-400 tabular-nums">
+                          {discoveredRooms.length > 0
+                            ? `${discoveredRooms.length} live`
+                            : scanningRooms
+                            ? 'Scanning...'
+                            : 'Idle'}
+                        </span>
+                      </div>
+
+                      {discoveredRooms.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-white/10 bg-[#0B1120]/60 px-3 py-2.5 text-[11px] text-slate-400">
+                          Same-browser rooms show here automatically. To join from another phone over WiFi or Hotspot, enter the Host&apos;s 4-digit Room Code above or use Offline Hotspot QR below.
                         </div>
+                      ) : (
                         <div className="space-y-2">
                           {discoveredRooms.map((r) => (
                             <div
                               key={r.roomCode}
-                              className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0B1120] px-3.5 py-2.5"
+                              className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0B1120] px-3 py-2.5"
                             >
                               <div className="min-w-0">
-                                <p className="truncate text-sm font-medium text-white">
-                                  {r.hostName}&apos;s Room ·{' '}
-                                  <span className="font-mono text-amber-400">{r.roomCode}</span>
-                                </p>
-                                <p className="text-[11px] text-slate-400 tabular-nums">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="truncate text-xs sm:text-sm font-medium text-white">
+                                    {r.hostName}&apos;s Room ·{' '}
+                                    <span className="font-mono text-amber-400">{r.roomCode}</span>
+                                  </p>
+                                  {r.phase === 'PLAYING' && (
+                                    <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                                      LIVE
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="truncate text-[11px] text-slate-400 tabular-nums">
                                   {getGameById(r.gameId).title} · {r.playerCount}/{r.maxPlayers}{' '}
                                   Players
                                 </p>
@@ -528,13 +636,13 @@ export default function ArcadeHub({
                                 disabled={joinBusy}
                                 className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 whitespace-nowrap shrink-0"
                               >
-                                Join
+                                {r.phase === 'PLAYING' ? 'Drop In' : 'Join'}
                               </button>
                             </div>
                           ))}
                         </div>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
 
                   {/* Collapsible Offline QR Fallback (Zero Internet Hotspot) */}
@@ -565,7 +673,7 @@ export default function ArcadeHub({
                                 value={offerInput}
                                 onChange={(e) => setOfferInput(e.target.value)}
                                 placeholder="Paste LP1:... Host Offer"
-                                className="w-full rounded-lg border border-white/10 bg-[#0B1120] px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0B1120] px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
                               />
                               <button
                                 type="button"
@@ -617,6 +725,14 @@ export default function ArcadeHub({
           )}
         </AnimatePresence>
       </main>
+
+      <CharacterEditorModal
+        open={characterModalOpen}
+        initialProfile={characterProfile}
+        playerName={playerName}
+        onSave={handleSaveCharacter}
+        onClose={() => setCharacterModalOpen(false)}
+      />
 
       {scannerOpen && (
         <QrScannerModal

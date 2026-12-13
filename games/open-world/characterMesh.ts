@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import type { CharacterProfile } from '@/lib/character/characterProfile';
 import { OutfitId, WeaponId } from './types';
 
 export interface ProceduralCharacterHandle {
   root: THREE.Group;
   setOutfit: (outfitId: OutfitId) => void;
   setWeapon: (weapon: WeaponId) => void;
+  applyProfile: (profile?: CharacterProfile) => void;
   update: (
     dt: number,
     speedNorm: number,
@@ -36,11 +38,13 @@ const OUTFIT_COLORS: Record<
 
 /**
  * Ultra-fast, articulated Three.js 3D Character rig (zero .glb clone stalls).
+ * Supports unified custom CharacterProfile across every game.
  * Faces -Z by default to match OpenWorld player heading rotY.
  */
 export function createProceduralHeroCharacter(
   initialOutfit: OutfitId = 'casual',
-  isNpc = false
+  isNpc = false,
+  initialProfile?: CharacterProfile
 ): ProceduralCharacterHandle {
   const root = new THREE.Group();
   const bodyRoot = new THREE.Group();
@@ -49,8 +53,8 @@ export function createProceduralHeroCharacter(
   const palette = OUTFIT_COLORS[initialOutfit] || OUTFIT_COLORS.casual;
   const jacketMat = new THREE.MeshStandardMaterial({
     color: palette.jacket,
-    roughness: 0.55,
-    metalness: 0.15,
+    roughness: 0.52,
+    metalness: 0.16,
   });
   const pantsMat = new THREE.MeshStandardMaterial({
     color: palette.pants,
@@ -65,11 +69,22 @@ export function createProceduralHeroCharacter(
     color: palette.skin,
     roughness: 0.65,
   });
+  const hairMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    roughness: 0.72,
+  });
   const shoeMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
   const visorMat = new THREE.MeshStandardMaterial({
     color: 0x090d16,
     roughness: 0.15,
-    metalness: 0.8,
+    metalness: 0.85,
+  });
+  const neonVisorMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.85,
+    roughness: 0.12,
+    metalness: 0.75,
   });
   const gunMetalMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
@@ -82,7 +97,7 @@ export function createProceduralHeroCharacter(
   hips.position.y = 0.86;
   bodyRoot.add(hips);
 
-  // Torso Jacket + Shirt Accent
+  // Torso Jacket + Shirt Accent + Optional Outfit Details
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.54, 0.26), jacketMat);
   torso.position.y = 1.22;
   bodyRoot.add(torso);
@@ -91,16 +106,82 @@ export function createProceduralHeroCharacter(
   collarStripe.position.set(0, 1.23, 0);
   bodyRoot.add(collarStripe);
 
-  // Head + Sunglasses + Styled Hair/Cap
+  const shoulderPadL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.26), accentMat);
+  shoulderPadL.position.set(-0.28, 1.47, 0);
+  shoulderPadL.visible = false;
+  const shoulderPadR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.26), accentMat);
+  shoulderPadR.position.set(0.28, 1.47, 0);
+  shoulderPadR.visible = false;
+  const hoodCollar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.3), jacketMat);
+  hoodCollar.position.set(0, 1.5, 0.04);
+  hoodCollar.visible = false;
+  bodyRoot.add(shoulderPadL, shoulderPadR, hoodCollar);
+
+  // Head + Hair/Headgear Variants + Accessories
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 1.66, 0);
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.28), skinMat);
-  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.31), shoeMat);
-  hair.position.set(0, 0.13, 0.01);
+  headGroup.add(head);
+
+  // Hair / Hat variants
+  const hairFade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.31), hairMat);
+  hairFade.position.set(0, 0.13, 0.01);
+
+  const hairSpikyGroup = new THREE.Group();
+  const spikyBase = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.11, 0.3), hairMat);
+  spikyBase.position.set(0, 0.13, 0);
+  const spike1 = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.15, 5), hairMat);
+  spike1.position.set(-0.07, 0.23, -0.02);
+  const spike2 = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 5), hairMat);
+  spike2.position.set(0, 0.25, -0.05);
+  const spike3 = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.15, 5), hairMat);
+  spike3.position.set(0.07, 0.23, -0.02);
+  hairSpikyGroup.add(spikyBase, spike1, spike2, spike3);
+  hairSpikyGroup.visible = false;
+
+  const capGroup = new THREE.Group();
+  const capCrown = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.14, 0.31), hairMat);
+  capCrown.position.set(0, 0.14, 0);
+  const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.04, 0.16), accentMat);
+  capBrim.position.set(0, 0.09, -0.19);
+  capGroup.add(capCrown, capBrim);
+  capGroup.visible = false;
+
+  const helmetGroup = new THREE.Group();
+  const helmetShell = new THREE.Mesh(new THREE.SphereGeometry(0.225, 14, 10), hairMat);
+  helmetShell.position.set(0, 0.04, 0);
+  const helmetStripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.43), accentMat);
+  helmetStripe.position.set(0, 0.12, 0);
+  const helmetGlass = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.12), visorMat);
+  helmetGlass.position.set(0, 0.03, -0.17);
+  helmetGroup.add(helmetShell, helmetStripe, helmetGlass);
+  helmetGroup.visible = false;
+
+  const beanieMesh = new THREE.Mesh(new THREE.SphereGeometry(0.195, 12, 8), hairMat);
+  beanieMesh.scale.set(1, 0.9, 1);
+  beanieMesh.position.set(0, 0.14, 0.01);
+  beanieMesh.visible = false;
+
+  const mohawkMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.34), hairMat);
+  mohawkMesh.position.set(0, 0.21, 0.01);
+  mohawkMesh.visible = false;
+
+  headGroup.add(hairFade, hairSpikyGroup, capGroup, helmetGroup, beanieMesh, mohawkMesh);
+
+  // Accessories
   const shades = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.07, 0.06), visorMat);
   shades.position.set(0, 0.02, -0.14);
-  headGroup.add(head, hair);
-  if (!isNpc) headGroup.add(shades);
+  shades.visible = !isNpc;
+
+  const cyberVisor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.085, 0.08), neonVisorMat);
+  cyberVisor.position.set(0, 0.03, -0.145);
+  cyberVisor.visible = false;
+
+  const bikerMask = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.13, 0.12), visorMat);
+  bikerMask.position.set(0, -0.07, -0.11);
+  bikerMask.visible = false;
+
+  headGroup.add(shades, cyberVisor, bikerMask);
   bodyRoot.add(headGroup);
 
   // Articulated Left & Right Legs
@@ -169,7 +250,56 @@ export function createProceduralHeroCharacter(
   weaponGroup.add(pistolMesh, akGroup, rpgMesh);
   bodyRoot.add(armL, armR);
 
+  let activeProfile: CharacterProfile | undefined = initialProfile;
+
+  const applyProfile = (profile?: CharacterProfile) => {
+    activeProfile = profile;
+    if (!profile) return;
+
+    skinMat.color.set(profile.skinTone);
+    hairMat.color.set(profile.hairColor);
+    jacketMat.color.set(profile.shirtColor);
+    pantsMat.color.set(profile.pantsColor);
+    accentMat.color.set(profile.accentColor);
+
+    if (profile.outfitStyle === 'neon') {
+      jacketMat.emissive.set(profile.shirtColor);
+      jacketMat.emissiveIntensity = 0.24;
+      accentMat.emissive.set(profile.accentColor);
+      accentMat.emissiveIntensity = 0.45;
+    } else {
+      jacketMat.emissive.setHex(0x000000);
+      jacketMat.emissiveIntensity = 0;
+      accentMat.emissive.setHex(0x000000);
+      accentMat.emissiveIntensity = 0;
+    }
+
+    shoulderPadL.visible = profile.outfitStyle === 'racer' || profile.outfitStyle === 'tactical';
+    shoulderPadR.visible = shoulderPadL.visible;
+    hoodCollar.visible = profile.outfitStyle === 'hoodie';
+
+    hairFade.visible = profile.hairStyle === 'fade';
+    hairSpikyGroup.visible = profile.hairStyle === 'spiky';
+    capGroup.visible = profile.hairStyle === 'cap';
+    helmetGroup.visible = profile.hairStyle === 'helmet';
+    beanieMesh.visible = profile.hairStyle === 'beanie';
+    mohawkMesh.visible = profile.hairStyle === 'mohawk';
+
+    const showAcc = profile.hairStyle !== 'helmet';
+    shades.visible = showAcc && profile.accessory === 'shades';
+    cyberVisor.visible = showAcc && profile.accessory === 'visor';
+    bikerMask.visible = showAcc && profile.accessory === 'mask';
+  };
+
+  if (initialProfile) {
+    applyProfile(initialProfile);
+  }
+
   const setOutfit = (outfitId: OutfitId) => {
+    if (outfitId === 'casual' && activeProfile) {
+      applyProfile(activeProfile);
+      return;
+    }
     const pal = OUTFIT_COLORS[outfitId] || OUTFIT_COLORS.casual;
     jacketMat.color.setHex(pal.jacket);
     pantsMat.color.setHex(pal.pants);
@@ -258,8 +388,10 @@ export function createProceduralHeroCharacter(
     pantsMat.dispose();
     accentMat.dispose();
     skinMat.dispose();
+    hairMat.dispose();
     shoeMat.dispose();
     visorMat.dispose();
+    neonVisorMat.dispose();
     gunMetalMat.dispose();
   };
 
@@ -267,6 +399,7 @@ export function createProceduralHeroCharacter(
     root,
     setOutfit,
     setWeapon,
+    applyProfile,
     update,
     dispose,
   };

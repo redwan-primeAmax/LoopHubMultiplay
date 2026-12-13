@@ -227,6 +227,78 @@ export default function BaperRasta3D({
   const lastChargeSfxRef = useRef(0);
   const turboBurstUntilRef = useRef(0);
 
+  // Live Join-in-Progress & Kick/Leave Roster Sync on Host
+  useEffect(() => {
+    if (!isHost) return;
+    const activeIds = new Set(room.players.map((p) => p.id));
+    let changed = false;
+    const kept = worldRef.current.players.filter((pl) => {
+      if (!activeIds.has(pl.id)) {
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+    const keptIds = new Set(kept.map((pl) => pl.id));
+    const leadZ = kept.length > 0 ? kept[0].z : 0;
+    for (const p of room.players) {
+      if (!keptIds.has(p.id)) {
+        changed = true;
+        kept.push({
+          id: p.id,
+          slot: p.slot,
+          name: p.name,
+          color: p.avatar?.shirtColor || p.color,
+          kind: p.kind,
+          x: 4.5 + ((p.slot % 3) - 1) * 2.2,
+          z: leadZ + 6,
+          distanceDriven: 0,
+          speed: 0,
+          rotY: 0,
+          brakeHoldSec: 0,
+          vehicleType: 'auto',
+          battery: 100,
+          isCharging: false,
+          chargingPoleX: 0,
+          chargingPoleZ: 0,
+          nearPoleId: null,
+          nearBribeBayId: null,
+          pocketCash: 500,
+          nationalLoss: 0,
+          comboMult: 1,
+          comboTimer: 0,
+          mobAnger: 8,
+          mobDistance: 16,
+          wrongSideActive: false,
+          sergeantStop: false,
+          sergeantCooldown: 5,
+          stunTimer: 0,
+          speechText: '',
+          speechTimer: 0,
+          activeOffer: null,
+          carryingPassenger: null,
+          passengersDelivered: 0,
+          tongSmashed: 0,
+          conesSmashed: 0,
+          bribesPaid: 0,
+          wrongSideSec: 0,
+          wrecks: 0,
+          hornPulse: 0,
+        });
+      }
+    }
+    if (changed) {
+      worldRef.current = { ...worldRef.current, players: kept };
+      tickRef.current += 1;
+      controller.broadcastGameState(
+        tickRef.current,
+        { ...worldRef.current, __full: true },
+        { reliable: true }
+      );
+      setSnapshot({ ...worldRef.current });
+    }
+  }, [isHost, room.players, controller]);
+
   const buildLocalInput = useCallback((): BaperInput => {
     const k = localInputRef.current;
     const turboBurst = performance.now() < turboBurstUntilRef.current;

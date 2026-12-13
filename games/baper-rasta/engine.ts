@@ -79,7 +79,7 @@ export function createInitialBaperWorld(
       id: p.id,
       slot: p.slot,
       name: p.name,
-      color: p.color,
+      color: p.avatar?.shirtColor || p.color,
       kind: p.kind,
       x: startX,
       z: startZ,

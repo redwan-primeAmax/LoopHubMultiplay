@@ -124,7 +124,8 @@ export function createInitialTurboWorld(roomPlayers: PlayerInfo[]): TurboWorldSn
         ? { ...preset.custom, paintColor: p.color || preset.custom.paintColor }
         : {
             ...DEFAULT_CAR_CUSTOMIZATION,
-            paintColor: p.color || palette.hex,
+            paintColor: p.avatar?.shirtColor || p.color || palette.hex,
+            accentColor: p.avatar?.accentColor || DEFAULT_CAR_CUSTOMIZATION.accentColor,
           },
     };
   });

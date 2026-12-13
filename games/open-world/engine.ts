@@ -405,10 +405,11 @@ export function createInitialOpenWorld(
       wantedStars: 0,
       wantedEscapeTimer: 0,
       weapon: 'fists',
-      outfitId: outfitCycle[idx % outfitCycle.length],
+      outfitId: p.avatar ? 'casual' : outfitCycle[idx % outfitCycle.length],
       fireCooldown: 0,
       stars: 0,
       stuntScore: 0,
+      avatar: p.avatar,
     };
   });
 
@@ -2400,8 +2401,100 @@ export function stepLocalOpenWorldMovement(
   }
 }
 
+const WEAPON_LIST: WeaponId[] = ['fists', 'pistol', 'ak47', 'rpg'];
+const OUTFIT_LIST: OutfitId[] = ['casual', 'suit', 'swat', 'punk', 'soldier', 'rgb'];
+
+/**
+ * Synchronizes live room roster changes (mid-game drop-in joins, kicks, disconnects, avatar updates)
+ * without resetting the active Open World session!
+ */
+export function syncOpenWorldRoomPlayers(
+  world: OpenWorldSnapshot,
+  roomPlayers: PlayerInfo[]
+): boolean {
+  const activeIds = new Set(roomPlayers.map((rp) => rp.id));
+  let changed = false;
+
+  // 1) Remove departed/kicked players & free any vehicles they occupied
+  const kept: OpenWorldPlayer[] = [];
+  for (const wp of world.players) {
+    if (!activeIds.has(wp.id)) {
+      changed = true;
+      for (const v of world.vehicles) {
+        if (v.driverId === wp.id) {
+          v.driverId = null;
+          v.speed *= 0.35;
+        }
+        if (v.passengerIds && v.passengerIds.includes(wp.id)) {
+          v.passengerIds = v.passengerIds.filter((pid) => pid !== wp.id);
+        }
+      }
+    } else {
+      kept.push(wp);
+    }
+  }
+
+  // 2) Add newly dropped-in players or sync updated avatar/name
+  const existingById = new Map(kept.map((p) => [p.id, p]));
+  const sorted = [...roomPlayers].sort((a, b) => a.slot - b.slot);
+  for (let i = 0; i < sorted.length; i++) {
+    const rp = sorted[i];
+    const ex = existingById.get(rp.id);
+    if (!ex) {
+      changed = true;
+      const spreadX = ((rp.slot % 2 === 0 ? 1 : -1) * Math.ceil(rp.slot / 2)) * 2.4;
+      const spreadZ = 16.5 + Math.floor(rp.slot / 4) * 2.5;
+      kept.push({
+        id: rp.id,
+        slot: rp.slot,
+        name: rp.name,
+        color: rp.color,
+        kind: rp.kind,
+        x: spreadX,
+        y: 0,
+        z: spreadZ,
+        vy: 0,
+        rotY: Math.PI,
+        speed: 0,
+        vehicleId: null,
+        seatIndex: 0,
+        hasJetpack: false,
+        jetpackActive: false,
+        health: 100,
+        infinityHealth: false,
+        wastedTimer: 0,
+        wantedStars: 0,
+        wantedEscapeTimer: 0,
+        weapon: 'fists',
+        outfitId: 'casual',
+        fireCooldown: 0,
+        stars: 0,
+        stuntScore: 0,
+        avatar: rp.avatar,
+      });
+    } else {
+      if (ex.name !== rp.name) {
+        ex.name = rp.name;
+        changed = true;
+      }
+      if (rp.avatar && JSON.stringify(ex.avatar) !== JSON.stringify(rp.avatar)) {
+        ex.avatar = rp.avatar;
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    kept.sort((a, b) => a.slot - b.slot);
+    world.players = kept;
+  }
+  return changed;
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
 export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFastDelta {
-  // Only include occupied, moving, or airborne vehicles in the fast 18Hz UDP tick so packet stays < 1.2 KB!
   const activeVehicles = world.vehicles
     .filter(
       (v) =>
@@ -2410,85 +2503,132 @@ export function buildOpenWorldFastDelta(world: OpenWorldSnapshot): OpenWorldFast
         Math.abs(v.speed) > 0.15 ||
         v.y > 0.15
     )
-    .map((v) => ({
-      id: v.id,
-      x: v.x,
-      y: v.y,
-      z: v.z,
-      vy: v.vy,
-      rotY: v.rotY,
-      pitch: v.pitch,
-      roll: v.roll,
-      speed: v.speed,
-      steerAngle: v.steerAngle,
-      driverId: v.driverId,
-      passengerIds: v.passengerIds,
-      color: v.color,
-    }));
+    .map(
+      (v) =>
+        [
+          v.id,
+          r2(v.x),
+          r2(v.y),
+          r2(v.z),
+          r1(v.vy),
+          r2(v.rotY),
+          r2(v.pitch),
+          r2(v.roll),
+          r1(v.speed),
+          r2(v.steerAngle ?? 0),
+          v.driverId,
+          v.passengerIds,
+          v.color,
+        ] as OpenWorldFastDelta['v'][number]
+    );
 
-  return {
+  const delta: OpenWorldFastDelta = {
     __full: false,
-    elapsedMs: world.elapsedMs,
-    players: world.players.map((p) => ({
-      id: p.id,
-      x: p.x,
-      y: p.y,
-      z: p.z,
-      vy: p.vy,
-      rotY: p.rotY,
-      speed: p.speed,
-      vehicleId: p.vehicleId,
-      seatIndex: p.seatIndex,
-      hasJetpack: p.hasJetpack,
-      jetpackActive: p.jetpackActive,
-      health: p.health,
-      infinityHealth: p.infinityHealth,
-      wastedTimer: p.wastedTimer,
-      wantedStars: p.wantedStars,
-      weapon: p.weapon,
-      outfitId: p.outfitId,
-      stars: p.stars,
-      stuntScore: p.stuntScore,
-    })),
-    vehicles: activeVehicles,
-    policeUnits: world.policeUnits,
-    projectiles: world.projectiles,
-    explosions: world.explosions,
-    hitEvents: world.hitEvents,
-    trainProgress: world.train.progress,
-    lastToast: world.lastToast,
+    t: Math.round(world.elapsedMs),
+    p: world.players.map((p) => {
+      const flags =
+        (p.hasJetpack ? 1 : 0) |
+        (p.jetpackActive ? 2 : 0) |
+        (p.infinityHealth ? 4 : 0);
+      const wIdx = Math.max(0, WEAPON_LIST.indexOf(p.weapon));
+      const oIdx = Math.max(0, OUTFIT_LIST.indexOf(p.outfitId));
+      return [
+        p.id,
+        r2(p.x),
+        r2(p.y),
+        r2(p.z),
+        r1(p.vy),
+        r2(p.rotY),
+        r1(p.speed),
+        p.vehicleId,
+        p.seatIndex ?? 0,
+        flags,
+        Math.round(p.health),
+        r1(p.wastedTimer ?? 0),
+        p.wantedStars,
+        wIdx,
+        oIdx,
+        p.stars,
+        Math.round(p.stuntScore),
+      ];
+    }),
+    v: activeVehicles,
+    tr: Math.round(world.train.progress * 10000) / 10000,
   };
+
+  if (world.policeUnits.length > 0) delta.pol = world.policeUnits;
+  if (world.projectiles.length > 0) delta.pr = world.projectiles;
+  if (world.explosions.length > 0) delta.ex = world.explosions;
+  if (world.hitEvents && world.hitEvents.length > 0) delta.hi = world.hitEvents;
+  if (world.lastToast) delta.lt = world.lastToast;
+
+  return delta;
 }
 
 export function mergeOpenWorldFastDelta(
   prev: OpenWorldSnapshot,
   delta: OpenWorldFastDelta
 ): OpenWorldSnapshot {
-  const playerMap = new Map(delta.players.map((p) => [p.id, p]));
-  const vehMap = new Map(delta.vehicles.map((v) => [v.id, v]));
+  const playerMap = new Map(delta.p.map((row) => [row[0], row]));
+  const vehMap = new Map(delta.v.map((row) => [row[0], row]));
 
   const nextPlayers = prev.players.map((p) => {
     const dp = playerMap.get(p.id);
     if (!dp) return p;
-    return { ...p, ...dp };
+    const flags = dp[9];
+    return {
+      ...p,
+      x: dp[1],
+      y: dp[2],
+      z: dp[3],
+      vy: dp[4],
+      rotY: dp[5],
+      speed: dp[6],
+      vehicleId: dp[7],
+      seatIndex: dp[8],
+      hasJetpack: Boolean(flags & 1),
+      jetpackActive: Boolean(flags & 2),
+      infinityHealth: Boolean(flags & 4),
+      health: dp[10],
+      wastedTimer: dp[11],
+      wantedStars: dp[12],
+      weapon: WEAPON_LIST[dp[13]] || 'fists',
+      outfitId: OUTFIT_LIST[dp[14]] || 'casual',
+      stars: dp[15],
+      stuntScore: dp[16],
+    };
   });
 
   const nextVehicles = prev.vehicles.map((v) => {
     const dv = vehMap.get(v.id);
     if (!dv) return v;
-    return { ...v, ...dv };
+    return {
+      ...v,
+      x: dv[1],
+      y: dv[2],
+      z: dv[3],
+      vy: dv[4],
+      rotY: dv[5],
+      pitch: dv[6],
+      roll: dv[7],
+      speed: dv[8],
+      steerAngle: dv[9],
+      driverId: dv[10],
+      passengerIds: dv[11],
+      color: dv[12],
+    };
   });
 
   return {
     ...prev,
-    elapsedMs: delta.elapsedMs,
+    elapsedMs: delta.t,
     players: nextPlayers,
     vehicles: nextVehicles,
-    policeUnits: delta.policeUnits,
-    projectiles: delta.projectiles,
-    explosions: delta.explosions,
-    hitEvents: delta.hitEvents,
-    train: sampleTrainTransform(delta.trainProgress),
-    lastToast: delta.lastToast,
+    policeUnits: delta.pol ?? [],
+    projectiles: delta.pr ?? [],
+    explosions: delta.ex ?? [],
+    hitEvents: delta.hi ?? [],
+    train: sampleTrainTransform(delta.tr),
+    lastToast: delta.lt ?? prev.lastToast,
   };
 }

@@ -1,25 +1,27 @@
 import * as THREE from 'three';
 import { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { withBasePath } from '@/lib/basePath';
 
 const loader = new GLTFLoader();
 const templateCache = new Map<string, Promise<GLTF>>();
 
 export function loadGlbTemplate(url: string): Promise<GLTF> {
-  let cached = templateCache.get(url);
+  const resolvedUrl = withBasePath(url);
+  let cached = templateCache.get(resolvedUrl);
   if (!cached) {
     cached = new Promise<GLTF>((resolve, reject) => {
       loader.load(
-        url,
+        resolvedUrl,
         (gltf) => resolve(gltf),
         undefined,
         (err) => {
-          templateCache.delete(url);
+          templateCache.delete(resolvedUrl);
           reject(err);
         }
       );
     });
-    templateCache.set(url, cached);
+    templateCache.set(resolvedUrl, cached);
   }
   return cached;
 }

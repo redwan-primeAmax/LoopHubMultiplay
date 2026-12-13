@@ -1,12 +1,23 @@
 import type Peer from 'peerjs';
 import type { DataConnection } from 'peerjs';
 import {
+  CharacterProfile,
+  loadCharacterProfile,
+  makeBotCharacterProfile,
+  sanitizeCharacterProfile,
+} from '@/lib/character/characterProfile';
+import {
+  ActivityLogEntry,
+  AntiCheatReport,
   ChatMessage,
+  ChatVoiceChunkPayload,
   DiscoveredLocalRoom,
+  IntegrityLevel,
   MAX_PLAYERS,
   P2PMessage,
   PLAYER_PALETTE,
   PlayerInfo,
+  PlayerIntegrityStatus,
   RoomState,
 } from './types';
 import {
@@ -38,6 +49,37 @@ interface ConnectedPeerLink {
   fastPeerConn?: DataConnection;
   lastPongAt: number;
 }
+
+interface VoiceAssemblyBuffer {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderColor: string;
+  senderSlot: number;
+  audioMime: string;
+  durationSec: number;
+  createdAt: number;
+  totalChunks: number;
+  chunks: Map<number, string>;
+  updatedAt: number;
+}
+
+interface PlayerTelemetry {
+  windowStartAt: number;
+  windowPackets: number;
+  packetRateHz: number;
+  lastX?: number;
+  lastZ?: number;
+  lastPoseAt?: number;
+  maxSpeed: number;
+  teleportCount: number;
+  speedViolations: number;
+  tamperedPackets: number;
+  floodWarnings: number;
+}
+
+const VOICE_CHUNK_CHARS = 9500; // Strictly under 16KB WebRTC SCTP safe frame limit across Android/iOS/DuckDuckGo
+const MAX_VOICE_BASE64_CHARS = 560_000; // Comfortably supports 35-40s Opus/AAC voice notes
 
 // Verified fast STUN servers (including port 80 for strict WiFi firewalls) alongside direct LAN host candidates.
 // Explicitly avoids PeerJS's unresponsive built-in turn:eu-0.turn.peerjs.com which can stall ICE gathering.
@@ -159,11 +201,13 @@ export class LocalMultiplayerController {
   public readonly localId: string;
   public role: 'none' | 'host' | 'guest' = 'none';
   public room: RoomState | null = null;
+  public localAvatar: CharacterProfile;
 
   private callbacks: ControllerCallbacks;
   private roomChannel: BroadcastChannel | null = null;
   private discoveryChannel: BroadcastChannel | null = null;
   private discoveryTimer: ReturnType<typeof setInterval> | null = null;
+  private lanRegistryTimer: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
 
   // Host-side transports (PeerJS WiFi room code + manual WebRTC QR + BroadcastChannel)
@@ -189,14 +233,42 @@ export class LocalMultiplayerController {
   private lastGameStateTick = -1;
   private lastSentInputKey = '';
   private lastSentInputAt = 0;
+
+  // Human-only Chat + Chunked Voice
   private chatHistory: ChatMessage[] = [];
   private seenChatIds = new Set<string>();
   private chatListeners = new Set<(msg: ChatMessage, history: ChatMessage[]) => void>();
+  private voiceBuffers = new Map<string, VoiceAssemblyBuffer>();
+
+  // Left-side Borderless Activity Log
+  private activityLogs: ActivityLogEntry[] = [];
+  private seenLogIds = new Set<string>();
+  private activityListeners = new Set<(logs: ActivityLogEntry[]) => void>();
+
+  // Host Anti-Cheat Telemetry
+  private telemetry = new Map<string, PlayerTelemetry>();
+  private antiCheatListeners = new Set<(report: AntiCheatReport) => void>();
+
   private cleanupUnload: (() => void) | null = null;
 
   constructor(callbacks: ControllerCallbacks = {}) {
     this.localId = makeId('p');
     this.callbacks = callbacks;
+    this.localAvatar = loadCharacterProfile();
+  }
+
+  public getPeerCount(): number {
+    return this.peers.size;
+  }
+
+  /**
+   * Adaptive tick interval optimized so 10 simultaneous phones stay fluid and low-heat.
+   */
+  public getRecommendedSyncIntervalMs(): number {
+    const count = this.peers.size;
+    if (count <= 2) return 42;
+    if (count <= 5) return 52;
+    return 65;
   }
 
   private bindUnloadLeave() {
@@ -208,6 +280,8 @@ export class LocalMultiplayerController {
         } catch {
           // Ignore unload send failure
         }
+      } else if (this.role === 'host' && this.room) {
+        this.unregisterLanRoom(this.room.roomCode);
       }
     };
     window.addEventListener('pagehide', onUnload);
@@ -217,6 +291,42 @@ export class LocalMultiplayerController {
       window.removeEventListener('beforeunload', onUnload);
       this.cleanupUnload = null;
     };
+  }
+
+  private publishLanRoom() {
+    if (typeof window === 'undefined' || this.role !== 'host' || !this.room) return;
+    const roomsApi = process.env.NEXT_PUBLIC_ROOMS_API?.trim();
+    if (!roomsApi) return;
+    const payload = {
+      roomCode: this.room.roomCode,
+      hostName: this.room.hostName,
+      gameId: this.room.gameId,
+      playerCount: this.room.players.length,
+      maxPlayers: this.room.maxPlayers,
+      phase: this.room.phase,
+    };
+    void fetch(roomsApi, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).catch(() => {
+      // Ignore offline/network error — BroadcastChannel & QR still work
+    });
+  }
+
+  private unregisterLanRoom(roomCode: string) {
+    if (typeof window === 'undefined' || !roomCode) return;
+    const roomsApi = process.env.NEXT_PUBLIC_ROOMS_API?.trim();
+    if (!roomsApi) return;
+    try {
+      const sep = roomsApi.includes('?') ? '&' : '?';
+      void fetch(`${roomsApi}${sep}code=${encodeURIComponent(roomCode)}`, {
+        method: 'DELETE',
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      // Ignore
+    }
   }
 
   private sendLeaveSignal() {
@@ -288,13 +398,81 @@ export class LocalMultiplayerController {
     this.emitPacketStatsThrottled();
   }
 
+  // ---------------- CUSTOM CHARACTER AVATAR ----------------
+
+  public updateLocalAvatar(avatar: CharacterProfile) {
+    const clean = sanitizeCharacterProfile(avatar);
+    this.localAvatar = clean;
+    if (!this.room) return;
+    const me = this.room.players.find((p) => p.id === this.localId);
+    if (me) {
+      me.avatar = clean;
+      if (this.role === 'host') {
+        this.syncLobby();
+      } else if (this.role === 'guest') {
+        this.emitRoom();
+        this.sendFromGuest(
+          { type: 'PLAYER_AVATAR_UPDATE', playerId: this.localId, avatar: clean },
+          false
+        );
+      }
+    }
+  }
+
+  // ---------------- LEFT BORDERLESS ACTIVITY LOG ----------------
+
+  public getActivityLogs(): ActivityLogEntry[] {
+    return [...this.activityLogs];
+  }
+
+  public subscribeActivityLog(listener: (logs: ActivityLogEntry[]) => void): () => void {
+    this.activityListeners.add(listener);
+    return () => {
+      this.activityListeners.delete(listener);
+    };
+  }
+
+  private recordActivityEntry(entry: ActivityLogEntry): boolean {
+    if (!entry || !entry.id || !entry.text || this.seenLogIds.has(entry.id)) return false;
+    this.seenLogIds.add(entry.id);
+    if (this.seenLogIds.size > 120) {
+      const oldest = this.seenLogIds.values().next().value;
+      if (oldest) this.seenLogIds.delete(oldest);
+    }
+    this.activityLogs = [...this.activityLogs.slice(-14), entry];
+    const snap = [...this.activityLogs];
+    for (const cb of this.activityListeners) {
+      try {
+        cb(snap);
+      } catch {
+        // Ignore subscriber error
+      }
+    }
+    return true;
+  }
+
+  public pushActivityLog(text: string, color?: string, broadcast = false) {
+    const clean = text.trim().slice(0, 140);
+    if (!clean) return;
+    const entry: ActivityLogEntry = {
+      id: makeId('log'),
+      text: clean,
+      color,
+      createdAt: Date.now(),
+    };
+    this.recordActivityEntry(entry);
+    if (broadcast && this.role === 'host') {
+      this.broadcastFromHost({ type: 'ACTIVITY_LOG', entry }, true);
+    }
+  }
+
   // ---------------- HOST FLOW ----------------
 
   public createHostRoom(
     hostName: string,
-    gameId = 'subway-dash',
+    gameId = 'open-world',
     customCode?: string,
-    options?: { skipPeerJs?: boolean }
+    options?: { skipPeerJs?: boolean; avatar?: CharacterProfile }
   ): RoomState {
     this.disconnect();
 
@@ -302,6 +480,11 @@ export class LocalMultiplayerController {
     const roomCode = (customCode || makeRoomCode()).trim().toUpperCase();
     this.role = 'host';
     const nonce = ++this.sessionNonce;
+    const avatar = sanitizeCharacterProfile(
+      options?.avatar ?? this.localAvatar,
+      PLAYER_PALETTE[0].hex
+    );
+    this.localAvatar = avatar;
 
     const hostPlayer: PlayerInfo = {
       id: this.localId,
@@ -312,6 +495,7 @@ export class LocalMultiplayerController {
       ready: true,
       connected: true,
       pingMs: 0,
+      avatar,
     };
 
     this.room = {
@@ -326,8 +510,11 @@ export class LocalMultiplayerController {
       wifiStatus: options?.skipPeerJs ? 'offline' : 'connecting',
     };
 
+    this.bindUnloadLeave();
     this.openHostBroadcastChannels(roomCode);
     this.startHostHeartbeat();
+    this.publishLanRoom();
+    this.lanRegistryTimer = setInterval(() => this.publishLanRoom(), 4500);
     this.emitRoom();
 
     if (!options?.skipPeerJs && typeof window !== 'undefined') {
@@ -365,6 +552,7 @@ export class LocalMultiplayerController {
       peer.on('open', () => {
         if (this.sessionNonce !== nonce || !this.room) return;
         this.room.wifiStatus = 'ready';
+        this.publishLanRoom();
         this.emitRoom();
       });
 
@@ -394,13 +582,15 @@ export class LocalMultiplayerController {
 
       peer.on('error', (err: { type?: string }) => {
         if (this.sessionNonce !== nonce || !this.room) return;
-        // If 4-digit room code is already in use on signaling network, rotate code automatically
         if (err?.type === 'unavailable-id' && allowCodeRetry && attempt < 3) {
+          const prevCode = this.room.roomCode;
           const freshCode = makeRoomCode();
+          this.unregisterLanRoom(prevCode);
           this.room.roomCode = freshCode;
           this.room.wifiStatus = 'connecting';
           this.closeBroadcastChannelsOnly();
           this.openHostBroadcastChannels(freshCode);
+          this.publishLanRoom();
           this.emitRoom();
           void this.openHostPeerJs(freshCode, nonce, true, attempt + 1);
           return;
@@ -436,9 +626,8 @@ export class LocalMultiplayerController {
         const pid = boundPlayerId;
         boundPlayerId = null;
         const activePeer = this.peers.get(pid);
-        // Only remove if this closed connection is still the active connection for pid
         if (!activePeer || !activePeer.peerConn || activePeer.peerConn === conn) {
-          this.removePlayer(pid);
+          this.removePlayer(pid, false);
         }
       }
     };
@@ -466,7 +655,9 @@ export class LocalMultiplayerController {
           'webrtc',
           undefined,
           undefined,
-          conn
+          conn,
+          undefined,
+          msg.avatar
         );
         if (added) {
           boundPlayerId = added.id;
@@ -479,7 +670,7 @@ export class LocalMultiplayerController {
           clearTimeout(disconnectTimer);
           disconnectTimer = null;
         }
-        this.removePlayer(msg.playerId);
+        this.removePlayer(msg.playerId, false);
       } else {
         if (boundPlayerId) {
           const peer = this.peers.get(boundPlayerId);
@@ -582,6 +773,7 @@ export class LocalMultiplayerController {
         maxPlayers: this.room.maxPlayers,
         phase: this.room.phase,
         lastSeen: Date.now(),
+        sameLan: true,
       };
       this.discoveryChannel?.postMessage(summary);
     };
@@ -672,7 +864,8 @@ export class LocalMultiplayerController {
             channel,
             invite.pc,
             undefined,
-            fastChannel
+            fastChannel,
+            msg.avatar
           );
           if (added) onJoinRegistered(added);
         } else {
@@ -683,7 +876,7 @@ export class LocalMultiplayerController {
       channel.onclose = () => {
         for (const [pid, link] of this.peers.entries()) {
           if (link.dc === channel) {
-            this.removePlayer(pid);
+            this.removePlayer(pid, false);
             break;
           }
         }
@@ -713,7 +906,8 @@ export class LocalMultiplayerController {
     dc?: RTCDataChannel,
     pc?: RTCPeerConnection,
     peerConn?: DataConnection,
-    fastDc?: RTCDataChannel
+    fastDc?: RTCDataChannel,
+    avatar?: CharacterProfile
   ): PlayerInfo | null {
     if (!this.room) return null;
 
@@ -721,6 +915,9 @@ export class LocalMultiplayerController {
     const existing = this.room.players.find((p) => p.id === playerId);
     if (existing) {
       existing.connected = true;
+      if (avatar) {
+        existing.avatar = sanitizeCharacterProfile(avatar, existing.color);
+      }
       const prevLink = this.peers.get(playerId);
       const pendingFast = this.pendingFastConns.get(playerId);
       if (pendingFast) this.pendingFastConns.delete(playerId);
@@ -735,6 +932,13 @@ export class LocalMultiplayerController {
         lastPongAt: Date.now(),
       });
       this.sendToTarget(playerId, { type: 'JOIN_ACCEPT', slot: existing.slot, room: this.room });
+      if (this.room.phase === 'PLAYING') {
+        this.sendToTarget(playerId, {
+          type: 'GAME_START',
+          gameId: this.room.gameId,
+          seed: this.room.seed,
+        });
+      }
       this.syncLobby();
       return existing;
     }
@@ -757,16 +961,18 @@ export class LocalMultiplayerController {
     }
 
     const palette = PLAYER_PALETTE[slot - 1] || PLAYER_PALETTE[0];
+    const isMatchLive = this.room.phase === 'PLAYING';
     const player: PlayerInfo = {
       id: playerId,
       slot,
       name: name.trim().slice(0, 18) || `Player ${slot}`,
       color: palette.hex,
       kind: transport,
-      // Guests always start Not Ready so they explicitly tap the Ready button in lobby
-      ready: false,
+      // Auto-ready if joining directly into a live in-progress match!
+      ready: isMatchLive,
       connected: true,
       pingMs: transport === 'broadcast' ? 1 : 6,
+      avatar: sanitizeCharacterProfile(avatar, palette.hex),
     };
 
     this.room.players.push(player);
@@ -791,6 +997,17 @@ export class LocalMultiplayerController {
       slot,
       room: this.room,
     });
+
+    // Live Join-in-Progress: drop guest straight into the running match without returning anyone to lobby!
+    if (isMatchLive) {
+      this.sendToTarget(playerId, {
+        type: 'GAME_START',
+        gameId: this.room.gameId,
+        seed: this.room.seed,
+      });
+      this.pushActivityLog(`${player.name} joined the match`, player.color, true);
+    }
+
     this.syncLobby();
     return player;
   }
@@ -809,6 +1026,7 @@ export class LocalMultiplayerController {
       ready: true,
       connected: true,
       pingMs: 0,
+      avatar: makeBotCharacterProfile(slot, palette.hex),
     };
     this.room.players.push(bot);
     this.room.players.sort((a, b) => a.slot - b.slot);
@@ -829,21 +1047,58 @@ export class LocalMultiplayerController {
     this.syncLobby();
   }
 
-  public removePlayer(playerId: string) {
+  public removePlayer(playerId: string, kickedByHost = true) {
     if (this.role !== 'host' || !this.room) return;
     if (playerId === this.localId) return;
 
+    const target = this.room.players.find((p) => p.id === playerId);
     const peer = this.peers.get(playerId);
-    if (peer) {
-      peer.fastPeerConn?.close();
-      peer.peerConn?.close();
-      peer.fastDc?.close();
-      peer.dc?.close();
-      peer.pc?.close();
-      this.peers.delete(playerId);
+
+    if (kickedByHost && peer) {
+      try {
+        this.sendToTarget(playerId, {
+          type: 'KICKED',
+          reason: 'You were kicked from the room by the Host.',
+        });
+      } catch {
+        // Ignore send errors
+      }
     }
+
+    this.peers.delete(playerId);
+    this.telemetry.delete(playerId);
     this.room.players = this.room.players.filter((p) => p.id !== playerId);
+
+    if (target && this.room.phase === 'PLAYING') {
+      this.pushActivityLog(
+        kickedByHost
+          ? `${target.name} was kicked by Host`
+          : `${target.name} left the match`,
+        '#F87171',
+        true
+      );
+    }
+
     this.syncLobby();
+
+    if (peer) {
+      const closePeer = () => {
+        try {
+          peer.fastPeerConn?.close();
+          peer.peerConn?.close();
+          peer.fastDc?.close();
+          peer.dc?.close();
+          peer.pc?.close();
+        } catch {
+          // Ignore
+        }
+      };
+      if (kickedByHost && typeof window !== 'undefined') {
+        window.setTimeout(closePeer, 100);
+      } else {
+        closePeer();
+      }
+    }
   }
 
   public selectGame(gameId: string) {
@@ -857,6 +1112,7 @@ export class LocalMultiplayerController {
     if (this.role !== 'host' || !this.room) return;
     this.room.phase = 'PLAYING';
     this.room.seed = seed;
+    this.telemetry.clear();
     this.syncLobby();
     this.broadcastFromHost({
       type: 'GAME_START',
@@ -869,7 +1125,6 @@ export class LocalMultiplayerController {
   public returnToLobby() {
     if (this.role !== 'host' || !this.room) return;
     this.room.phase = 'LOBBY';
-    // Reset human guests' ready state for the next round
     for (const p of this.room.players) {
       if (p.kind !== 'host' && p.kind !== 'bot') {
         p.ready = false;
@@ -900,6 +1155,7 @@ export class LocalMultiplayerController {
   private syncLobby() {
     if (!this.room) return;
     this.emitRoom();
+    this.publishLanRoom();
     this.broadcastFromHost({
       type: 'LOBBY_SYNC',
       room: this.room,
@@ -931,7 +1187,7 @@ export class LocalMultiplayerController {
     return dc.bufferedAmount > 16384;
   }
 
-  private broadcastFromHost(msg: P2PMessage, forceReliable = false) {
+  private broadcastFromHost(msg: P2PMessage, forceReliable = false, excludePlayerId?: string) {
     let sentBroadcast = false;
     const isDroppable = (!forceReliable && msg.type === 'GAME_STATE') || msg.type === 'PING';
     let serialized: string | null = null;
@@ -939,8 +1195,6 @@ export class LocalMultiplayerController {
       if (serialized === null) serialized = JSON.stringify(msg);
       return serialized;
     };
-    // Keep oversized full-world snapshots on the reliable channel so a single lost WiFi UDP fragment
-    // never discards the whole initial/full sync; small fast ticks (<8KB) fly over unordered UDP channel!
     let preferFast = msg.type === 'GAME_STATE' && !forceReliable;
     if (preferFast && this.peers.size > 0) {
       const hasWebRtcPeer = Array.from(this.peers.values()).some((p) => p.transport === 'webrtc');
@@ -950,6 +1204,7 @@ export class LocalMultiplayerController {
     }
 
     for (const peer of this.peers.values()) {
+      if (excludePlayerId && peer.playerId === excludePlayerId) continue;
       try {
         if (preferFast && peer.fastPeerConn && peer.fastPeerConn.open) {
           const fastDc = (peer.fastPeerConn as unknown as { dataChannel?: RTCDataChannel })
@@ -991,12 +1246,182 @@ export class LocalMultiplayerController {
         msg.type === 'GAME_START' ||
         msg.type === 'GAME_RETURN_LOBBY' ||
         msg.type === 'GAME_SELECT' ||
-        msg.type === 'CHAT_MESSAGE')
+        msg.type === 'CHAT_MESSAGE' ||
+        msg.type === 'CHAT_VOICE_CHUNK' ||
+        msg.type === 'ACTIVITY_LOG' ||
+        msg.type === 'ANTI_CHEAT_SCAN_RES')
     ) {
       this.roomChannel.postMessage(msg);
       this.bumpSent();
     }
   }
+
+  // ---------------- ANTI-CHEAT TELEMETRY & SCANNER ----------------
+
+  private recordPlayerInputTelemetry(playerId: string, payload: unknown) {
+    const now = Date.now();
+    let rec = this.telemetry.get(playerId);
+    if (!rec) {
+      rec = {
+        windowStartAt: now,
+        windowPackets: 0,
+        packetRateHz: 0,
+        maxSpeed: 0,
+        teleportCount: 0,
+        speedViolations: 0,
+        tamperedPackets: 0,
+        floodWarnings: 0,
+      };
+      this.telemetry.set(playerId, rec);
+    }
+
+    rec.windowPackets++;
+    const elapsed = now - rec.windowStartAt;
+    if (elapsed >= 1000) {
+      rec.packetRateHz = Math.round((rec.windowPackets * 1000) / elapsed);
+      if (rec.packetRateHz > 95) {
+        rec.floodWarnings++;
+      }
+      rec.windowStartAt = now;
+      rec.windowPackets = 0;
+    }
+
+    if (payload && typeof payload === 'object') {
+      const p = payload as Record<string, unknown>;
+      const pose = p.clientPose as
+        | { x?: number; y?: number; z?: number; vx?: number; vz?: number; speed?: number }
+        | undefined;
+      if (pose && typeof pose === 'object') {
+        const x = Number(pose.x);
+        const z = Number(pose.z);
+        if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > 4500 || Math.abs(z) > 4500) {
+          rec.tamperedPackets++;
+        } else {
+          if (
+            rec.lastX !== undefined &&
+            rec.lastZ !== undefined &&
+            rec.lastPoseAt !== undefined
+          ) {
+            const dtSec = Math.max(0.016, (now - rec.lastPoseAt) / 1000);
+            const dist = Math.hypot(x - rec.lastX, z - rec.lastZ);
+            const speed = dist / dtSec;
+            if (dtSec < 0.25 && dist > 55) {
+              rec.teleportCount++;
+            } else if (speed > rec.maxSpeed && speed < 350) {
+              rec.maxSpeed = Math.round(speed);
+            }
+            if (speed > 92 && dtSec < 0.5) {
+              rec.speedViolations++;
+            }
+          }
+          rec.lastX = x;
+          rec.lastZ = z;
+          rec.lastPoseAt = now;
+        }
+      }
+    }
+  }
+
+  public computeAntiCheatReport(): AntiCheatReport {
+    const now = Date.now();
+    const roomPlayers = this.room?.players ?? [];
+    const players: PlayerIntegrityStatus[] = roomPlayers.map((p) => {
+      const tel = this.telemetry.get(p.id);
+      const anomalies: string[] = [];
+      let status: IntegrityLevel = 'CLEAN';
+
+      if (p.kind !== 'bot' && tel) {
+        if (tel.tamperedPackets > 0) {
+          anomalies.push(`Invalid coordinate payload (${tel.tamperedPackets}x)`);
+          status = 'SUSPICIOUS';
+        }
+        if (tel.teleportCount >= 3) {
+          anomalies.push(`Sudden position warp detected (${tel.teleportCount}x)`);
+          status = 'SUSPICIOUS';
+        } else if (tel.teleportCount > 0) {
+          anomalies.push(`Minor position jump (${tel.teleportCount}x)`);
+          if (status === 'CLEAN') status = 'WARNING';
+        }
+        if (tel.speedViolations >= 4) {
+          anomalies.push(`Abnormal speed spike (${tel.maxSpeed} m/s)`);
+          status = 'SUSPICIOUS';
+        }
+        if (tel.floodWarnings >= 2) {
+          anomalies.push(`High input flood (${tel.packetRateHz} pkt/s)`);
+          if (status === 'CLEAN') status = 'WARNING';
+        }
+      }
+
+      if (p.kind !== 'bot' && p.kind !== 'host' && p.pingMs > 380) {
+        anomalies.push(`High network jitter (${p.pingMs}ms)`);
+        if (status === 'CLEAN') status = 'WARNING';
+      }
+
+      return {
+        playerId: p.id,
+        name: p.name,
+        slot: p.slot,
+        color: p.color,
+        kind: p.kind,
+        pingMs: p.pingMs,
+        packetRateHz: tel?.packetRateHz ?? 0,
+        maxObservedSpeed: tel?.maxSpeed ?? 0,
+        anomalies,
+        status,
+      };
+    });
+
+    const suspiciousCount = players.filter((p) => p.status === 'SUSPICIOUS').length;
+    const warningCount = players.filter((p) => p.status === 'WARNING').length;
+    const overallStatus: IntegrityLevel =
+      suspiciousCount > 0 ? 'SUSPICIOUS' : warningCount > 0 ? 'WARNING' : 'CLEAN';
+
+    const summary =
+      suspiciousCount > 0
+        ? `${suspiciousCount} player(s) flagged for unusual activity or modified packets.`
+        : warningCount > 0
+        ? `${warningCount} minor network/sync warning(s). No active hacks detected.`
+        : `All ${players.length} player(s) verified clean — zero hacks or anomalies detected.`;
+
+    return {
+      scannedAt: now,
+      overallStatus,
+      summary,
+      players,
+    };
+  }
+
+  public subscribeAntiCheatReport(listener: (report: AntiCheatReport) => void): () => void {
+    this.antiCheatListeners.add(listener);
+    return () => {
+      this.antiCheatListeners.delete(listener);
+    };
+  }
+
+  private emitAntiCheatReport(report: AntiCheatReport) {
+    for (const cb of this.antiCheatListeners) {
+      try {
+        cb(report);
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  public requestAntiCheatScan(): AntiCheatReport | null {
+    if (!this.room) return null;
+    if (this.role === 'host') {
+      const report = this.computeAntiCheatReport();
+      this.emitAntiCheatReport(report);
+      return report;
+    }
+    if (this.role === 'guest') {
+      this.sendFromGuest({ type: 'ANTI_CHEAT_SCAN_REQ', requesterId: this.localId }, false);
+    }
+    return null;
+  }
+
+  // ---------------- HUMAN-ONLY CHAT & 35s CHUNKED VOICE ----------------
 
   public getChatHistory(): ChatMessage[] {
     return [...this.chatHistory];
@@ -1017,6 +1442,13 @@ export class LocalMultiplayerController {
       if (oldest) this.seenChatIds.delete(oldest);
     }
     this.chatHistory = [...this.chatHistory.slice(-39), message];
+
+    // Auto-emit plain-text left activity log for every voice message!
+    if (message.kind === 'voice') {
+      const dur = message.durationSec ? ` (${message.durationSec}s)` : '';
+      this.pushActivityLog(`${message.senderName} sent a voice message${dur}`, message.senderColor);
+    }
+
     const snapshot = [...this.chatHistory];
     for (const cb of this.chatListeners) {
       try {
@@ -1028,20 +1460,44 @@ export class LocalMultiplayerController {
     return true;
   }
 
+  private sendVoiceChunksOut(
+    chunks: ChatVoiceChunkPayload[],
+    asHost: boolean,
+    excludePlayerId?: string
+  ) {
+    chunks.forEach((chunk, idx) => {
+      const sendNow = () => {
+        if (this.role === 'none') return;
+        const msg: P2PMessage = { type: 'CHAT_VOICE_CHUNK', chunk };
+        if (asHost) {
+          this.broadcastFromHost(msg, true, excludePlayerId);
+        } else {
+          this.sendFromGuest(msg, false);
+        }
+      };
+      if (idx === 0) {
+        sendNow();
+      } else if (typeof window !== 'undefined') {
+        window.setTimeout(sendNow, idx * 8);
+      } else {
+        sendNow();
+      }
+    });
+  }
+
   public sendChatMessage(
     input:
       | { kind: 'text'; text: string }
-      | { kind: 'voice'; audioDataUrl: string; durationSec: number }
+      | { kind: 'voice'; audioBase64?: string; audioMime?: string; audioDataUrl?: string; durationSec: number }
   ): ChatMessage | null {
     if (!this.room || this.role === 'none') return null;
     const me = this.room.players.find((p) => p.id === this.localId);
     if (!me || me.kind === 'bot') return null;
 
-    let message: ChatMessage;
     if (input.kind === 'text') {
       const cleanText = input.text.trim().slice(0, 260);
       if (!cleanText) return null;
-      message = {
+      const message: ChatMessage = {
         id: makeId('msg'),
         senderId: me.id,
         senderName: me.name,
@@ -1051,35 +1507,178 @@ export class LocalMultiplayerController {
         text: cleanText,
         createdAt: Date.now(),
       };
-    } else {
-      if (
-        !input.audioDataUrl ||
-        !input.audioDataUrl.startsWith('data:audio/') ||
-        input.audioDataUrl.length > 260_000
-      ) {
-        return null;
+      this.recordChatMessage(message);
+      if (this.role === 'host') {
+        this.broadcastFromHost({ type: 'CHAT_MESSAGE', message }, true);
+      } else if (this.role === 'guest') {
+        this.sendFromGuest({ type: 'CHAT_MESSAGE', message }, false);
       }
-      message = {
-        id: makeId('vox'),
-        senderId: me.id,
-        senderName: me.name,
-        senderColor: me.color,
-        senderSlot: me.slot,
-        kind: 'voice',
-        audioDataUrl: input.audioDataUrl,
-        durationSec: Math.max(1, Math.min(12, Math.round(input.durationSec))),
-        createdAt: Date.now(),
-      };
+      return message;
     }
 
-    this.recordChatMessage(message);
-    if (this.role === 'host') {
-      // Relay strictly to connected human peers (bots are never in this.peers)
-      this.broadcastFromHost({ type: 'CHAT_MESSAGE', message }, true);
-    } else if (this.role === 'guest') {
-      this.sendFromGuest({ type: 'CHAT_MESSAGE', message }, false);
+    // Voice path: normalize into base64 + clean mime and split into 9.5KB SCTP-safe chunks
+    let base64 = input.audioBase64 || '';
+    let mime = input.audioMime || 'audio/webm';
+    if (!base64 && input.audioDataUrl && input.audioDataUrl.includes(',')) {
+      const [header, b64] = input.audioDataUrl.split(',', 2);
+      base64 = b64 || '';
+      const match = /^data:([^;]+)/i.exec(header);
+      if (match?.[1]) mime = match[1];
     }
+    if (!base64 || base64.length > MAX_VOICE_BASE64_CHARS) {
+      return null;
+    }
+
+    const durationSec = Math.max(1, Math.min(40, Math.round(input.durationSec)));
+    const createdAt = Date.now();
+    const msgId = makeId('vox');
+    const audioDataUrl = `data:${mime};base64,${base64}`;
+    const message: ChatMessage = {
+      id: msgId,
+      senderId: me.id,
+      senderName: me.name,
+      senderColor: me.color,
+      senderSlot: me.slot,
+      kind: 'voice',
+      audioDataUrl,
+      audioMime: mime,
+      durationSec,
+      createdAt,
+    };
+
+    this.recordChatMessage(message);
+
+    // Split into WebRTC-safe SCTP chunks (< 10KB each) so 35-second audio delivers reliably on every phone!
+    const totalChunks = Math.max(1, Math.ceil(base64.length / VOICE_CHUNK_CHARS));
+    const transferId = msgId;
+    const chunks: ChatVoiceChunkPayload[] = [];
+    for (let i = 0; i < totalChunks; i++) {
+      const slice = base64.slice(i * VOICE_CHUNK_CHARS, (i + 1) * VOICE_CHUNK_CHARS);
+      chunks.push(
+        i === 0
+          ? {
+              transferId,
+              chunkIndex: 0,
+              totalChunks,
+              data: slice,
+              id: msgId,
+              senderId: me.id,
+              senderName: me.name,
+              senderColor: me.color,
+              senderSlot: me.slot,
+              audioMime: mime,
+              durationSec,
+              createdAt,
+            }
+          : {
+              transferId,
+              chunkIndex: i,
+              totalChunks,
+              data: slice,
+              senderId: me.id,
+            }
+      );
+    }
+
+    this.sendVoiceChunksOut(chunks, this.role === 'host');
     return message;
+  }
+
+  private handleIncomingVoiceChunk(chunk: ChatVoiceChunkPayload, relayFromHost: boolean) {
+    if (!chunk || !chunk.transferId || chunk.totalChunks < 1 || chunk.totalChunks > 80) return;
+
+    // Prune stale incomplete voice buffers older than 25s
+    const now = Date.now();
+    for (const [tid, buf] of this.voiceBuffers.entries()) {
+      if (now - buf.updatedAt > 25_000) {
+        this.voiceBuffers.delete(tid);
+      }
+    }
+
+    let senderName = chunk.senderName || 'Player';
+    let senderColor = chunk.senderColor || '#F59E0B';
+    let senderSlot = chunk.senderSlot || 1;
+
+    if (relayFromHost && this.room) {
+      const sender = this.room.players.find((p) => p.id === chunk.senderId);
+      if (!sender || sender.kind === 'bot') return;
+      senderName = sender.name;
+      senderColor = sender.color;
+      senderSlot = sender.slot;
+    }
+
+    let buf = this.voiceBuffers.get(chunk.transferId);
+    if (!buf) {
+      buf = {
+        id: chunk.id || chunk.transferId,
+        senderId: chunk.senderId,
+        senderName,
+        senderColor,
+        senderSlot,
+        audioMime: chunk.audioMime || 'audio/webm',
+        durationSec: chunk.durationSec || 1,
+        createdAt: chunk.createdAt || now,
+        totalChunks: chunk.totalChunks,
+        chunks: new Map<number, string>(),
+        updatedAt: now,
+      };
+      this.voiceBuffers.set(chunk.transferId, buf);
+    } else {
+      buf.updatedAt = now;
+      if (chunk.chunkIndex === 0) {
+        buf.audioMime = chunk.audioMime || buf.audioMime;
+        buf.durationSec = chunk.durationSec || buf.durationSec;
+        buf.senderName = senderName;
+        buf.senderColor = senderColor;
+        buf.senderSlot = senderSlot;
+      }
+    }
+
+    buf.chunks.set(chunk.chunkIndex, chunk.data);
+
+    // Relay chunk immediately from Host to other human peers
+    if (relayFromHost) {
+      const sanitizedChunk: ChatVoiceChunkPayload =
+        chunk.chunkIndex === 0
+          ? {
+              ...chunk,
+              senderName,
+              senderColor,
+              senderSlot,
+            }
+          : chunk;
+      this.broadcastFromHost(
+        { type: 'CHAT_VOICE_CHUNK', chunk: sanitizedChunk },
+        true,
+        chunk.senderId
+      );
+    }
+
+    if (buf.chunks.size >= buf.totalChunks) {
+      const ordered: string[] = [];
+      for (let i = 0; i < buf.totalChunks; i++) {
+        const part = buf.chunks.get(i);
+        if (part === undefined) return;
+        ordered.push(part);
+      }
+      this.voiceBuffers.delete(chunk.transferId);
+      const fullBase64 = ordered.join('');
+      if (!fullBase64 || fullBase64.length > MAX_VOICE_BASE64_CHARS) return;
+
+      const message: ChatMessage = {
+        id: buf.id,
+        senderId: buf.senderId,
+        senderName: buf.senderName,
+        senderColor: buf.senderColor,
+        senderSlot: buf.senderSlot,
+        kind: 'voice',
+        audioDataUrl: `data:${buf.audioMime};base64,${fullBase64}`,
+        audioMime: buf.audioMime,
+        durationSec: buf.durationSec,
+        createdAt: buf.createdAt,
+      };
+      this.recordChatMessage(message);
+    }
   }
 
   private handleHostIncomingMessage(
@@ -1094,11 +1693,20 @@ export class LocalMultiplayerController {
 
     switch (msg.type) {
       case 'JOIN_REQUEST': {
-        this.registerRemotePlayer(msg.playerId, msg.name, transport, dc, pc, peerConn);
+        this.registerRemotePlayer(
+          msg.playerId,
+          msg.name,
+          transport,
+          dc,
+          pc,
+          peerConn,
+          undefined,
+          msg.avatar
+        );
         break;
       }
       case 'LEAVE': {
-        this.removePlayer(msg.playerId);
+        this.removePlayer(msg.playerId, false);
         break;
       }
       case 'PLAYER_READY': {
@@ -1109,13 +1717,21 @@ export class LocalMultiplayerController {
         }
         break;
       }
+      case 'PLAYER_AVATAR_UPDATE': {
+        const player = this.room.players.find((p) => p.id === msg.playerId);
+        if (player) {
+          player.avatar = sanitizeCharacterProfile(msg.avatar, player.color);
+          this.syncLobby();
+        }
+        break;
+      }
       case 'GAME_INPUT': {
+        this.recordPlayerInputTelemetry(msg.playerId, msg.payload);
         this.callbacks.onGameInput?.(msg.playerId, msg.payload, msg.seq);
         break;
       }
       case 'CHAT_MESSAGE': {
         const sender = this.room.players.find((p) => p.id === msg.message?.senderId);
-        // Strictly human-to-human only: ignore any non-human/unknown sender
         if (!sender || sender.kind === 'bot') break;
         const sanitized: ChatMessage = {
           ...msg.message,
@@ -1124,8 +1740,17 @@ export class LocalMultiplayerController {
           senderSlot: sender.slot,
         };
         if (this.recordChatMessage(sanitized)) {
-          this.broadcastFromHost({ type: 'CHAT_MESSAGE', message: sanitized }, true);
+          this.broadcastFromHost({ type: 'CHAT_MESSAGE', message: sanitized }, true, sender.id);
         }
+        break;
+      }
+      case 'CHAT_VOICE_CHUNK': {
+        this.handleIncomingVoiceChunk(msg.chunk, true);
+        break;
+      }
+      case 'ANTI_CHEAT_SCAN_REQ': {
+        const report = this.computeAntiCheatReport();
+        this.sendToTarget(msg.requesterId, { type: 'ANTI_CHEAT_SCAN_RES', report });
         break;
       }
       case 'PING': {
@@ -1141,7 +1766,6 @@ export class LocalMultiplayerController {
         const player = this.room.players.find((p) => p.id === msg.senderId);
         if (player) {
           player.pingMs = rtt;
-          // Suppress React lobby tree re-renders during active 3D gameplay
           if (this.room.phase !== 'PLAYING') {
             this.emitRoom();
           }
@@ -1155,28 +1779,27 @@ export class LocalMultiplayerController {
 
   // ---------------- GUEST FLOW ----------------
 
-  /**
-   * Unified Room-Code Join:
-   * 1) Checks same-device BroadcastChannel first (fast 350ms path for multi-tab play)
-   * 2) Automatically connects across different phones/laptops on the same WiFi/Hotspot via WebRTC P2P!
-   */
-  public async joinRoomByCode(roomCode: string, playerName: string): Promise<RoomState> {
+  public async joinRoomByCode(
+    roomCode: string,
+    playerName: string,
+    avatar?: CharacterProfile
+  ): Promise<RoomState> {
     const cleanCode = roomCode.trim().toUpperCase();
     const cleanName = playerName.trim() || 'Player';
     if (!cleanCode) {
       throw new Error('Please enter a 4-digit Room Code.');
     }
+    if (avatar) {
+      this.localAvatar = sanitizeCharacterProfile(avatar);
+    }
 
-    // Fast path: check same-device BroadcastChannel (350ms)
     if (typeof BroadcastChannel !== 'undefined') {
       try {
         return await this.joinBroadcastRoom(cleanCode, cleanName, 350);
       } catch (err) {
-        // If room explicitly rejected (e.g. full), surface that immediately
         if (err instanceof Error && err.message.includes('Room is full')) {
           throw err;
         }
-        // Otherwise fall through to Cross-Device WiFi P2P!
       }
     }
 
@@ -1238,6 +1861,7 @@ export class LocalMultiplayerController {
         playerId: this.localId,
         name: cleanName,
         transport: 'broadcast',
+        avatar: this.localAvatar,
       };
       this.bumpSent();
       channel.postMessage(joinMsg);
@@ -1297,7 +1921,7 @@ export class LocalMultiplayerController {
           try {
             peer.reconnect();
           } catch {
-            // Keep active WebRTC DataConnection alive even if signaling drops briefly
+            // Keep active WebRTC DataConnection alive
           }
         }
       });
@@ -1317,6 +1941,7 @@ export class LocalMultiplayerController {
             playerId: this.localId,
             name: playerName,
             transport: 'webrtc',
+            avatar: this.localAvatar,
           };
           this.bumpSent();
           conn.send(req);
@@ -1339,7 +1964,6 @@ export class LocalMultiplayerController {
             this.room = { ...msg.room, wifiStatus: 'ready' };
             this.lastGameStateTick = -1;
             this.emitRoom();
-            // Open companion unordered UDP-style channel for zero head-of-line blocking GAME_STATE/GAME_INPUT
             try {
               const fastConn = peer.connect(targetPeerId, {
                 reliable: false,
@@ -1353,7 +1977,7 @@ export class LocalMultiplayerController {
                 try {
                   fastConn.send({ type: 'FAST_HELLO', playerId: this.localId });
                 } catch {
-                  // Ignore transient open send
+                  // Ignore
                 }
               });
               fastConn.on('data', (fastRaw) => {
@@ -1367,7 +1991,7 @@ export class LocalMultiplayerController {
                 }
               });
             } catch {
-              // Fall back cleanly to primary channel if browser blocks second DataChannel
+              // Fall back cleanly to primary channel
             }
             resolve(this.room);
             return;
@@ -1424,7 +2048,7 @@ export class LocalMultiplayerController {
   public async startWebRtcJoinWithOffer(
     offerToken: string,
     playerName: string,
-    options?: WebRtcGatherOptions
+    options?: WebRtcGatherOptions & { avatar?: CharacterProfile }
   ): Promise<{
     answerToken: string;
     roomCode: string;
@@ -1434,6 +2058,9 @@ export class LocalMultiplayerController {
   }> {
     this.disconnect();
     const cleanName = playerName.trim() || 'Player';
+    if (options?.avatar) {
+      this.localAvatar = sanitizeCharacterProfile(options.avatar);
+    }
     this.role = 'guest';
     this.bindUnloadLeave();
 
@@ -1489,8 +2116,10 @@ export class LocalMultiplayerController {
         };
 
         dc.onclose = () => {
-          this.callbacks.onError?.('Disconnected from Host.');
-          this.disconnect();
+          if (this.role === 'guest') {
+            this.callbacks.onError?.('Disconnected from Host.');
+            this.disconnect();
+          }
         };
 
         const req: P2PMessage = {
@@ -1498,6 +2127,7 @@ export class LocalMultiplayerController {
           playerId: this.localId,
           name: cleanName,
           transport: 'webrtc',
+          avatar: this.localAvatar,
         };
         this.bumpSent();
         dc.send(JSON.stringify(req));
@@ -1508,7 +2138,7 @@ export class LocalMultiplayerController {
       answerToken: session.answerToken,
       roomCode: session.offerMeta.r || 'WIFI',
       hostName: session.offerMeta.h || 'Host',
-      gameId: session.offerMeta.g || 'subway-dash',
+      gameId: session.offerMeta.g || 'open-world',
       waitForConnection,
     };
   }
@@ -1532,6 +2162,12 @@ export class LocalMultiplayerController {
     this.bumpReceived();
 
     switch (msg.type) {
+      case 'KICKED': {
+        const reason = msg.reason || 'You were kicked from the room by the Host.';
+        this.callbacks.onError?.(reason);
+        this.disconnect();
+        break;
+      }
       case 'LOBBY_SYNC': {
         this.room = { ...msg.room, wifiStatus: this.guestPeerConn ? 'ready' : msg.room.wifiStatus };
         this.emitRoom();
@@ -1572,7 +2208,6 @@ export class LocalMultiplayerController {
             typeof msg.payload === 'object' &&
             (msg.payload as { __full?: boolean }).__full === true
         );
-        // Drop stale out-of-order UDP-like snapshots while ALWAYS accepting reliable full syncs & fresh resets
         if (
           !isFullSync &&
           this.lastGameStateTick >= 0 &&
@@ -1590,6 +2225,22 @@ export class LocalMultiplayerController {
       case 'CHAT_MESSAGE': {
         if (msg.message) {
           this.recordChatMessage(msg.message);
+        }
+        break;
+      }
+      case 'CHAT_VOICE_CHUNK': {
+        this.handleIncomingVoiceChunk(msg.chunk, false);
+        break;
+      }
+      case 'ACTIVITY_LOG': {
+        if (msg.entry) {
+          this.recordActivityEntry(msg.entry);
+        }
+        break;
+      }
+      case 'ANTI_CHEAT_SCAN_RES': {
+        if (msg.report) {
+          this.emitAntiCheatReport(msg.report);
         }
         break;
       }
@@ -1677,9 +2328,13 @@ export class LocalMultiplayerController {
   public disconnect() {
     this.sessionNonce++;
     const wasGuest = this.role === 'guest';
+    const wasHostCode = this.role === 'host' ? this.room?.roomCode : undefined;
 
     if (wasGuest) {
       this.sendLeaveSignal();
+    }
+    if (wasHostCode) {
+      this.unregisterLanRoom(wasHostCode);
     }
 
     this.cleanupUnload?.();
@@ -1687,12 +2342,15 @@ export class LocalMultiplayerController {
       clearInterval(this.discoveryTimer);
       this.discoveryTimer = null;
     }
+    if (this.lanRegistryTimer) {
+      clearInterval(this.lanRegistryTimer);
+      this.lanRegistryTimer = null;
+    }
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
 
-    // Capture handles so a departing guest's LEAVE frame flushes cleanly before sockets tear down
     const prevRoomChannel = this.roomChannel;
     const prevDiscoveryChannel = this.discoveryChannel;
     const prevPeers = Array.from(this.peers.values());
@@ -1722,6 +2380,10 @@ export class LocalMultiplayerController {
     this.lastSentInputKey = '';
     this.chatHistory = [];
     this.seenChatIds.clear();
+    this.voiceBuffers.clear();
+    this.activityLogs = [];
+    this.seenLogIds.clear();
+    this.telemetry.clear();
 
     this.role = 'none';
     this.room = null;

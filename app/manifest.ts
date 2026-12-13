@@ -1,14 +1,19 @@
 import type { MetadataRoute } from 'next';
+import { BASE_PATH, withBasePath } from '@/lib/basePath';
+
+export const dynamic = 'force-static';
 
 export default function manifest(): MetadataRoute.Manifest {
+  const rootUrl = BASE_PATH ? `${BASE_PATH}/` : '/';
+
   return {
-    id: '/',
+    id: rootUrl,
     name: 'LanPlay Arcade',
     short_name: 'LanPlay',
     description:
       'Offline-ready 1–10 player local WiFi and hotspot 3D multiplayer arcade games.',
-    start_url: '/',
-    scope: '/',
+    start_url: rootUrl,
+    scope: rootUrl,
     display: 'standalone',
     orientation: 'any',
     background_color: '#0B1120',
@@ -16,19 +21,19 @@ export default function manifest(): MetadataRoute.Manifest {
     categories: ['games', 'entertainment'],
     icons: [
       {
-        src: '/pwa-192x192.png',
+        src: withBasePath('/pwa-192x192.png'),
         sizes: '192x192',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/pwa-512x512.png',
+        src: withBasePath('/pwa-512x512.png'),
         sizes: '512x512',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/pwa-maskable-512x512.png',
+        src: withBasePath('/pwa-maskable-512x512.png'),
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',

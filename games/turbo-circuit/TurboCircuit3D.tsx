@@ -280,6 +280,63 @@ export default function TurboCircuit3D({
     setMuted(!muted);
   };
 
+  // Live Join-in-Progress & Kick/Leave Roster Sync on Host
+  useEffect(() => {
+    if (!isHost) return;
+    const activeIds = new Set(room.players.map((p) => p.id));
+    let changed = false;
+    const kept = worldRef.current.racers.filter((r) => {
+      if (!activeIds.has(r.id)) {
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+    const keptIds = new Set(kept.map((r) => r.id));
+    const refRacer = kept[0];
+    for (const p of room.players) {
+      if (!keptIds.has(p.id)) {
+        changed = true;
+        kept.push({
+          id: p.id,
+          slot: p.slot,
+          name: p.name,
+          isBot: p.kind === 'bot',
+          ready: worldRef.current.phase !== 'GARAGE' || p.kind === 'bot',
+          x: (refRacer?.x ?? 0) + (p.slot % 2 === 0 ? 3.5 : -3.5),
+          z: (refRacer?.z ?? 0) + 4,
+          rotY: refRacer?.rotY ?? 0,
+          speed: 0,
+          steerAngle: 0,
+          boostFuel: 100,
+          boosting: false,
+          drifting: false,
+          lap: refRacer?.lap ?? 1,
+          trackT: refRacer?.trackT ?? 0,
+          checkpoint: refRacer?.checkpoint ?? 0,
+          progressScore: refRacer?.progressScore ?? 0,
+          finished: false,
+          finishTime: null,
+          customization: {
+            ...DEFAULT_CAR_CUSTOMIZATION,
+            paintColor: p.avatar?.shirtColor || p.color,
+            accentColor: p.avatar?.accentColor || DEFAULT_CAR_CUSTOMIZATION.accentColor,
+          },
+        });
+      }
+    }
+    if (changed) {
+      worldRef.current = { ...worldRef.current, racers: kept };
+      tickRef.current += 1;
+      controller.broadcastGameState(
+        tickRef.current,
+        { ...worldRef.current, __full: true },
+        { reliable: true }
+      );
+      setSnapshot({ ...worldRef.current });
+    }
+  }, [isHost, room.players, controller]);
+
   // Sync customization changes to localInputRef & P2P host
   useEffect(() => {
     localInputRef.current.customization = custom;

@@ -17,6 +17,7 @@ import {
   Play,
   QrCode,
   Trash2,
+  UserCog,
   UserPlus,
   Wifi,
   WifiOff,
@@ -28,6 +29,7 @@ import { inspectSdpCandidates } from '@/lib/p2p/sdpCodec';
 import { GAME_REGISTRY, GameDefinition, getGameById } from '@/games/registry';
 import { QrCodeDisplay, QrScannerModal } from './QrPairWidgets';
 import { GameSquircleIcon } from './GameRoomGate';
+import { withBasePath } from '@/lib/basePath';
 
 interface HostLobbyPanelProps {
   controller: LocalMultiplayerController;
@@ -35,6 +37,8 @@ interface HostLobbyPanelProps {
   localPlayerId: string;
   isHost: boolean;
   onStartGame: () => void;
+  onRejoinMatch?: () => void;
+  onEditCharacter?: () => void;
   onLeaveRoom: () => void;
 }
 
@@ -44,6 +48,8 @@ export default function HostLobbyPanel({
   localPlayerId,
   isHost,
   onStartGame,
+  onRejoinMatch,
+  onEditCharacter,
   onLeaveRoom,
 }: HostLobbyPanelProps) {
   const [copiedCode, setCopiedCode] = useState(false);
@@ -118,14 +124,16 @@ export default function HostLobbyPanel({
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="mx-auto w-full max-w-5xl min-w-0 space-y-5 sm:space-y-6">
       {/* Room Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#131C31] p-5">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+      <div className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#131C31] p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-5">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
             <span className="inline-flex items-center gap-1 font-medium text-amber-400">
-              {isHost ? <Crown className="h-3.5 w-3.5" /> : null}
-              {isHost ? 'You are Host' : `Host: ${room.hostName}`}
+              {isHost ? <Crown className="h-3.5 w-3.5 shrink-0" /> : null}
+              <span className="truncate max-w-[160px]">
+                {isHost ? 'You are Host' : `Host: ${room.hostName}`}
+              </span>
             </span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums">
@@ -134,31 +142,31 @@ export default function HostLobbyPanel({
             <span aria-hidden="true">·</span>
             {room.wifiStatus === 'ready' ? (
               <span className="inline-flex items-center gap-1 text-emerald-400">
-                <Wifi className="h-3.5 w-3.5" />
-                WiFi Room Code Active
+                <Wifi className="h-3.5 w-3.5 shrink-0" />
+                WiFi Code Active
               </span>
             ) : room.wifiStatus === 'connecting' ? (
               <span className="inline-flex items-center gap-1 text-amber-300">
-                <Wifi className="h-3.5 w-3.5" />
-                Activating WiFi Code...
+                <Wifi className="h-3.5 w-3.5 shrink-0" />
+                Activating WiFi...
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-slate-400">
-                <WifiOff className="h-3.5 w-3.5" />
-                Local Tab / Offline QR
+                <WifiOff className="h-3.5 w-3.5 shrink-0" />
+                Local / Offline QR
               </span>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="font-display text-3xl font-bold tracking-wide text-white">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white">
               Room{' '}
               <span className="font-mono text-amber-400 tabular-nums">{room.roomCode}</span>
             </h2>
             <button
               type="button"
               onClick={copyRoomCode}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B1120] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B1120] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
             >
               {copiedCode ? (
                 <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -170,13 +178,24 @@ export default function HostLobbyPanel({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {onEditCharacter && (
+            <button
+              type="button"
+              data-testid="lobby-edit-character-btn"
+              onClick={onEditCharacter}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition-colors whitespace-nowrap shrink-0"
+            >
+              <UserCog className="h-3.5 w-3.5" />
+              Edit Your Character
+            </button>
+          )}
           {isHost && (
             <a
-              href={`/?room=${room.roomCode}`}
+              href={withBasePath(`/?room=${room.roomCode}`)}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               Open 2nd Tab
@@ -185,18 +204,27 @@ export default function HostLobbyPanel({
           <button
             type="button"
             onClick={onLeaveRoom}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-rose-500/15 hover:text-rose-200 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-rose-500/15 hover:text-rose-200 transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="h-3.5 w-3.5" />
             Leave
           </button>
 
-          {isHost ? (
+          {room.phase === 'PLAYING' && onRejoinMatch ? (
+            <button
+              type="button"
+              onClick={onRejoinMatch}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Rejoin Live Match
+            </button>
+          ) : isHost ? (
             <button
               type="button"
               onClick={onStartGame}
               disabled={!allGuestsReady}
-              className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-300 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-300 transition-colors whitespace-nowrap shrink-0"
             >
               <Play className="h-3.5 w-3.5" />
               {allGuestsReady
@@ -207,33 +235,33 @@ export default function HostLobbyPanel({
             <button
               type="button"
               onClick={() => controller.setLocalReady(!myReady)}
-              className={`inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 myReady
                   ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
               }`}
             >
               <CheckCircle2 className="h-4 w-4" />
-              {myReady ? 'Ready (Tap to Cancel)' : 'Ready'}
+              {myReady ? 'Ready (Cancel)' : 'Ready'}
             </button>
           )}
         </div>
       </div>
 
       {/* Step 2 Inside Room: Compact App-Icon Game Picker with Corner ? Details Modal */}
-      <section className="rounded-2xl border border-white/10 bg-[#131C31] p-5 space-y-4">
+      <section className="rounded-2xl border border-white/10 bg-[#131C31] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-          <div>
-            <h3 className="font-display text-xl font-bold text-white">
+          <div className="min-w-0">
+            <h3 className="font-display text-lg sm:text-xl font-bold text-white">
               {isHost ? 'Choose a Game' : 'Game Selected by Host'}
             </h3>
             <p className="text-xs text-slate-400">
               {isHost
                 ? 'Tap a game icon to select it. Tap (?) on any game to view controls & rules.'
-                : `Host ${room.hostName} selects the game. Tap (?) to read game details, then Tap Ready.`}
+                : `Host ${room.hostName} selects the game. Tap (?) to read details, then Tap Ready.`}
             </p>
           </div>
-          <span className="text-xs font-medium text-amber-400 whitespace-nowrap">
+          <span className="text-xs font-medium text-amber-400 break-words">
             Active: {selectedGame.title}
           </span>
         </div>

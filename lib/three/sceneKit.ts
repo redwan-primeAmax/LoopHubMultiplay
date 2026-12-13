@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { CharacterProfile } from '@/lib/character/characterProfile';
 
 let cachedSoftwareWebGL: boolean | null = null;
 
@@ -212,28 +213,34 @@ export interface RunnerRig {
  * Smooth, anatomically proportioned 3D human character rig pivoted at bottom-center (y = 0).
  * Uses CapsuleGeometry, SphereGeometry, and tapered CylinderGeometry for realistic Play-Store visuals at 60fps.
  */
-export function createRunnerAvatar(colorHex: string, label: string): RunnerRig {
+export function createRunnerAvatar(
+  colorHex: string,
+  label: string,
+  avatar?: CharacterProfile
+): RunnerRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
   const jacketMat = new THREE.MeshLambertMaterial({
-    color: new THREE.Color(colorHex),
+    color: new THREE.Color(avatar?.shirtColor || colorHex),
   });
   const shirtInnerMat = new THREE.MeshLambertMaterial({
-    color: 0xf1f5f9,
+    color: new THREE.Color(avatar?.accentColor || '#F1F5F9'),
   });
   const pantsMat = new THREE.MeshLambertMaterial({
-    color: 0x1e293b,
+    color: new THREE.Color(avatar?.pantsColor || '#1E293B'),
   });
   const skinMat = new THREE.MeshLambertMaterial({
-    color: 0xdca57c,
+    color: new THREE.Color(avatar?.skinTone || '#DCA57C'),
   });
   const hairMat = new THREE.MeshLambertMaterial({
-    color: 0x18181b,
+    color: new THREE.Color(avatar?.hairColor || '#18181B'),
   });
   const visorMat = new THREE.MeshStandardMaterial({
-    color: 0x090d16,
+    color: avatar?.accessory === 'visor' ? 0x38bdf8 : 0x090d16,
+    emissive: avatar?.accessory === 'visor' ? 0x0284c7 : 0x000000,
+    emissiveIntensity: avatar?.accessory === 'visor' ? 0.7 : 0,
     roughness: 0.14,
     metalness: 0.85,
   });
@@ -295,12 +302,30 @@ export function createRunnerAvatar(colorHex: string, label: string): RunnerRig {
   bodyGroup.add(head);
 
   const hairCrown = new THREE.Mesh(
-    new THREE.SphereGeometry(0.196, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    new THREE.SphereGeometry(
+      avatar?.hairStyle === 'helmet' ? 0.225 : 0.196,
+      14,
+      10,
+      0,
+      Math.PI * 2,
+      0,
+      avatar?.hairStyle === 'helmet' ? Math.PI * 0.82 : Math.PI * 0.56
+    ),
     hairMat
   );
   hairCrown.scale.set(0.95, 1.08, 1.02);
   hairCrown.position.set(0, 1.73, 0.01);
   bodyGroup.add(hairCrown);
+
+  if (avatar?.hairStyle === 'cap') {
+    const brim = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.16), shirtInnerMat);
+    brim.position.set(0, 1.77, -0.18);
+    bodyGroup.add(brim);
+  } else if (avatar?.hairStyle === 'mohawk') {
+    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 0.3), hairMat);
+    crest.position.set(0, 1.9, 0.01);
+    bodyGroup.add(crest);
+  }
 
   // Styled front hair quiff + back hair fade
   const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), hairMat);
@@ -308,10 +333,12 @@ export function createRunnerAvatar(colorHex: string, label: string): RunnerRig {
   hairBack.position.set(0, 1.69, 0.09);
   bodyGroup.add(hairBack);
 
-  const glasses = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.17, 4, 8), visorMat);
-  glasses.rotation.z = Math.PI / 2;
-  glasses.position.set(0, 1.72, -0.17);
-  bodyGroup.add(glasses);
+  if (avatar?.accessory !== 'none') {
+    const glasses = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.17, 4, 8), visorMat);
+    glasses.rotation.z = Math.PI / 2;
+    glasses.position.set(0, 1.72, -0.17);
+    bodyGroup.add(glasses);
+  }
 
   // Smooth Articulated Arms (pivoted at shoulder)
   const makeArm = (side: -1 | 1) => {
@@ -635,11 +662,17 @@ export function createLowPolyCar(colorHex: string): {
 /**
  * Composite 8-part low-poly Bumper Kart for Bumper Ring 3D.
  */
-export function createBumperKart(colorHex: string, label: string): THREE.Group {
+export function createBumperKart(
+  colorHex: string,
+  label: string,
+  avatar?: CharacterProfile
+): THREE.Group {
   const root = new THREE.Group();
 
+  const primaryColor = avatar?.shirtColor || colorHex;
+  const accentColor = avatar?.accentColor || colorHex;
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(colorHex),
+    color: new THREE.Color(primaryColor),
     roughness: 0.3,
     metalness: 0.45,
   });
@@ -649,13 +682,13 @@ export function createBumperKart(colorHex: string, label: string): THREE.Group {
     metalness: 0.15,
   });
   const glowMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(colorHex),
-    emissive: new THREE.Color(colorHex),
+    color: new THREE.Color(accentColor),
+    emissive: new THREE.Color(accentColor),
     emissiveIntensity: 0.6,
     roughness: 0.2,
   });
   const helmetMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
+    color: new THREE.Color(avatar?.hairColor || '#F8FAFC'),
     roughness: 0.25,
     metalness: 0.3,
   });

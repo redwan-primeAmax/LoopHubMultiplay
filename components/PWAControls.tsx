@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Download, Globe, Smartphone, WifiOff, X } from 'lucide-react';
+import { BASE_PATH, withBasePath } from '@/lib/basePath';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -9,12 +10,12 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const KEY_MODELS_TO_WARM = [
-  '/models/trex.glb',
-  '/models/raptor.glb',
-  '/models/horse.glb',
-  '/models/dog.glb',
-  '/models/house-1.glb',
-  '/models/tree-1.glb',
+  withBasePath('/models/trex.glb'),
+  withBasePath('/models/raptor.glb'),
+  withBasePath('/models/horse.glb'),
+  withBasePath('/models/dog.glb'),
+  withBasePath('/models/house-1.glb'),
+  withBasePath('/models/tree-1.glb'),
 ];
 
 export function usePWAInstall() {
@@ -83,7 +84,9 @@ export function PWARegister() {
 
     const register = async () => {
       try {
-        await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        await navigator.serviceWorker.register(withBasePath('/sw.js'), {
+          scope: BASE_PATH ? `${BASE_PATH}/` : '/',
+        });
         // Quietly warm frequently used 3D models into the SW cache after idle so offline play works immediately
         if (!cancelled && navigator.onLine) {
           window.setTimeout(() => {
@@ -155,10 +158,11 @@ export function PWAInstallButton() {
         type="button"
         data-testid="pwa-install-btn"
         onClick={() => void handleClick()}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1.5 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-semibold text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
       >
-        <Download className="h-3.5 w-3.5" />
-        Install App
+        <Download className="h-3.5 w-3.5 shrink-0" />
+        <span className="sm:hidden">Install</span>
+        <span className="hidden sm:inline">Install App</span>
       </button>
 
       {guideOpen && (

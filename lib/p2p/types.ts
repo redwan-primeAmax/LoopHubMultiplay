@@ -1,3 +1,5 @@
+import type { CharacterProfile } from '@/lib/character/characterProfile';
+
 export const MAX_PLAYERS = 10;
 
 export interface PlayerPaletteEntry {
@@ -30,6 +32,7 @@ export interface PlayerInfo {
   ready: boolean;
   connected: boolean;
   pingMs: number;
+  avatar?: CharacterProfile;
 }
 
 export type RoomPhase = 'LOBBY' | 'PLAYING';
@@ -55,6 +58,7 @@ export interface DiscoveredLocalRoom {
   maxPlayers: number;
   phase: RoomPhase;
   lastSeen: number;
+  sameLan?: boolean;
 }
 
 export interface ChatMessage {
@@ -66,23 +70,81 @@ export interface ChatMessage {
   kind: 'text' | 'voice';
   text?: string;
   audioDataUrl?: string;
+  audioMime?: string;
   durationSec?: number;
   createdAt: number;
 }
 
+export interface ActivityLogEntry {
+  id: string;
+  text: string;
+  color?: string;
+  createdAt: number;
+}
+
+export type IntegrityLevel = 'CLEAN' | 'WARNING' | 'SUSPICIOUS';
+
+export interface PlayerIntegrityStatus {
+  playerId: string;
+  name: string;
+  slot: number;
+  color: string;
+  kind: PlayerTransportKind;
+  pingMs: number;
+  packetRateHz: number;
+  maxObservedSpeed: number;
+  anomalies: string[];
+  status: IntegrityLevel;
+}
+
+export interface AntiCheatReport {
+  scannedAt: number;
+  overallStatus: IntegrityLevel;
+  summary: string;
+  players: PlayerIntegrityStatus[];
+}
+
+export interface ChatVoiceChunkPayload {
+  transferId: string;
+  chunkIndex: number;
+  totalChunks: number;
+  data: string;
+  // Metadata included on chunkIndex === 0
+  id?: string;
+  senderId: string;
+  senderName?: string;
+  senderColor?: string;
+  senderSlot?: number;
+  audioMime?: string;
+  durationSec?: number;
+  createdAt?: number;
+}
+
 export type P2PMessage =
-  | { type: 'JOIN_REQUEST'; playerId: string; name: string; transport: 'webrtc' | 'broadcast' }
+  | {
+      type: 'JOIN_REQUEST';
+      playerId: string;
+      name: string;
+      transport: 'webrtc' | 'broadcast';
+      avatar?: CharacterProfile;
+    }
   | { type: 'JOIN_ACCEPT'; slot: number; room: RoomState }
   | { type: 'JOIN_REJECT'; reason: string }
   | { type: 'LEAVE'; playerId: string }
+  | { type: 'KICKED'; reason: string }
   | { type: 'LOBBY_SYNC'; room: RoomState }
   | { type: 'PLAYER_READY'; playerId: string; ready: boolean }
+  | { type: 'PLAYER_AVATAR_UPDATE'; playerId: string; avatar: CharacterProfile }
   | { type: 'GAME_SELECT'; gameId: string }
   | { type: 'GAME_START'; gameId: string; seed: number }
   | { type: 'GAME_RETURN_LOBBY' }
   | { type: 'GAME_INPUT'; playerId: string; seq: number; payload: unknown }
   | { type: 'GAME_STATE'; tick: number; payload: unknown }
   | { type: 'CHAT_MESSAGE'; message: ChatMessage }
+  | { type: 'CHAT_VOICE_CHUNK'; chunk: ChatVoiceChunkPayload }
+  | { type: 'ACTIVITY_LOG'; entry: ActivityLogEntry }
+  | { type: 'ANTI_CHEAT_SCAN_REQ'; requesterId: string }
+  | { type: 'ANTI_CHEAT_SCAN_RES'; report: AntiCheatReport }
   | { type: 'FAST_HELLO'; playerId: string }
   | { type: 'PING'; ts: number; senderId: string }
   | { type: 'PONG'; ts: number; senderId: string };
