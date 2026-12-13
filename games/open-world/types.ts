@@ -614,6 +614,7 @@ export interface OpenWorldSnapshot {
   stuntRings?: StuntRing[];
   streetRace?: StreetRaceState;
   missionState?: MissionState;
+  mission?: MissionState;
   dragRace?: DragRaceState;
   train: TrainState;
   lastToast: CheatToast | null;

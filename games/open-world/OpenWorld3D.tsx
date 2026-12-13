@@ -1837,7 +1837,7 @@ export default function OpenWorld3D({
           const glbVehUrl =
             v.category === 'tank'
               ? '/models/tank.glb'
-              : isTwoWheelerCategory(v.category) && v.category !== 'bicycle' && v.category !== 'scooter'
+              : isTwoWheelerCategory(v.category) && v.category !== 'cycle' && v.category !== 'scooter'
               ? '/models/moto.glb'
               : null;
           if (glbVehUrl) {

@@ -171,7 +171,7 @@ export default function BaperRasta3D({
     const down = (e: KeyboardEvent) => {
       if (document.activeElement?.tagName === 'INPUT') return;
       keysRef.current[e.code] = true;
-      if (e.code === 'KeyH') { seqRef.current.horn += 1; pendingInputRef.current.hornSeq = seqRef.current.horn; controller.broadcastHorn(localPlayerId); }
+      if (e.code === 'KeyH') { seqRef.current.horn += 1; pendingInputRef.current.hornSeq = seqRef.current.horn; const lp = worldRef.current.players.find((pl) => pl.id === localPlayerId); controller.broadcastHorn(lp?.x ?? 0, lp?.z ?? 0, 'car'); }
       if (e.code === 'KeyB') { seqRef.current.bomb += 1; pendingInputRef.current.soundBombSeq = seqRef.current.bomb; }
       if (e.code === 'KeyE') { seqRef.current.swVeh += 1; pendingInputRef.current.switchVehicleSeq = seqRef.current.swVeh; }
       if (e.code === 'KeyV') setCameraMode((c) => ((c + 1) % 6) as CameraViewMode);
@@ -313,7 +313,7 @@ export default function BaperRasta3D({
   };
 
   return (
-    <LandscapeGameShell title="Baper Rasta 3D">
+    <LandscapeGameShell gameTitle="Baper Rasta 3D">
       <div
         className="relative h-full w-full overflow-hidden bg-slate-950 select-none"
         onPointerDown={(e) => { orbitRef.current.active = true; orbitRef.current.lastX = e.clientX; orbitRef.current.lastY = e.clientY; }}
@@ -373,7 +373,7 @@ export default function BaperRasta3D({
           onToggleMute={() => { const next = !muted; setMuted(next); baperAudio.setMuted(next); if (next) setBeatOn(false); }}
           onToggleBeat={() => setBeatOn(baperAudio.toggleBeatLoop())}
           onSwitchVehicle={() => { seqRef.current.swVeh += 1; pendingInputRef.current.switchVehicleSeq = seqRef.current.swVeh; }}
-          onHorn={() => { seqRef.current.horn += 1; pendingInputRef.current.hornSeq = seqRef.current.horn; controller.broadcastHorn(localPlayerId); }}
+          onHorn={() => { seqRef.current.horn += 1; pendingInputRef.current.hornSeq = seqRef.current.horn; controller.broadcastHorn(localPlayer?.x ?? 0, localPlayer?.z ?? 0, 'car'); }}
           onSoundBomb={() => { seqRef.current.bomb += 1; pendingInputRef.current.soundBombSeq = seqRef.current.bomb; }}
           onBribeBay={() => { seqRef.current.bribeNow += 1; pendingInputRef.current.bribeNowSeq = seqRef.current.bribeNow; }}
           onHaggle={(action) => { seqRef.current.haggle += 1; pendingInputRef.current.haggleChoice = { action, seq: seqRef.current.haggle }; }}

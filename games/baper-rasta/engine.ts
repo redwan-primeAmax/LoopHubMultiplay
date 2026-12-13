@@ -1,3 +1,4 @@
+import { DEFAULT_CHARACTER_PROFILE } from '@/lib/character/characterProfile';
 import { pushFeed, stepStreetEventsForPlayer } from './engineEvents';
 import {
   BAPER_LOOP_LEN,
@@ -64,7 +65,7 @@ export function stepBaperWorld(
         tracker.startModeSeq.set(pid, inp.startMode.seq);
         const infoList = prev.players.map((pl, idx) => ({
           id: pl.id, slot: pl.slot, name: pl.name, color: pl.color, kind: pl.kind, ready: true, connected: true, pingMs: 0,
-          avatar: idx >= 0 ? { hat: 'none' as const, glasses: 'none' as const, skinTone: '#F1C27D', shirtColor: pl.color } : undefined,
+          avatar: idx >= 0 ? { ...DEFAULT_CHARACTER_PROFILE, skinTone: '#F1C27D', shirtColor: pl.color, accessory: 'none' as const } : undefined,
         }));
         return {
           next: createInitialBaperWorld(infoList, Math.floor(Date.now() % 99999), {

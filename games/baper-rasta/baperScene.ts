@@ -209,7 +209,7 @@ export function createBaperSceneRuntime(
     else if (pr.kind === 'pedestrian') built = createPedestrianMesh(pool, pr.color || '#38bdf8');
     else if (pr.kind === 'cone') {
       const g = new THREE.Group();
-      const c = new THREE.Mesh(pool.unitCone, pool.coneMat);
+      const c = new THREE.Mesh(pool.unitCone, pool.getPaintMat('#f97316'));
       c.scale.set(0.42, 0.75, 0.42);
       c.position.y = 0.37;
       g.add(c);
