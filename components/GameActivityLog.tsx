@@ -38,7 +38,7 @@ export default function GameActivityLog({ controller }: GameActivityLogProps) {
   return (
     <div
       data-testid="game-activity-log"
-      className="pointer-events-none fixed left-3 top-20 z-[55] flex max-w-[240px] sm:max-w-[300px] flex-col gap-1 select-none"
+      className="pointer-events-none fixed left-3 top-28 sm:top-32 z-[55] flex max-w-[240px] sm:max-w-[300px] flex-col gap-1 select-none"
     >
       {visible.map((entry) => (
         <p

@@ -130,16 +130,34 @@ export function OfflineIndicator() {
     () => navigator.onLine,
     () => true
   );
+  const [dismissed, setDismissed] = useState(false);
 
-  if (isOnline) return null;
+  useEffect(() => {
+    if (isOnline) {
+      setDismissed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setDismissed(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [isOnline]);
+
+  if (isOnline || dismissed) return null;
 
   return (
     <div
       data-testid="offline-indicator"
-      className="fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-xl border border-amber-400/50 bg-[#070D19]/95 px-3 py-2 text-xs font-semibold text-amber-300 shadow-xl"
+      className="fixed top-2 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full border border-amber-400/45 bg-[#070D19]/90 px-3 py-1 text-[11px] font-semibold text-amber-300 shadow-lg "
     >
-      <WifiOff className="h-3.5 w-3.5 shrink-0" />
-      <span>Offline Mode — Playing from cached files</span>
+      <WifiOff className="h-3 w-3 shrink-0" />
+      <span>Offline Mode — Cached</span>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label="Dismiss offline notice"
+        className="ml-1 rounded-full p-0.5 text-amber-200/70 hover:text-white"
+      >
+        <X className="h-3 w-3" />
+      </button>
     </div>
   );
 }

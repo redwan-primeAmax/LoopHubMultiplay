@@ -19,6 +19,7 @@ import {
   Radio,
   RotateCcw,
   RotateCw,
+  Search,
   Shirt,
   Signal,
   Sparkles,
@@ -182,6 +183,7 @@ export default function PhoneCheatModal({
   const [cheatFilter, setCheatFilter] = useState<
     'Bikes' | 'Cars & Monsters' | 'Air & Heavy' | 'Dinos & Powers'
   >('Bikes');
+  const [cheatSearch, setCheatSearch] = useState('');
   const [rgsInput, setRgsInput] = useState('');
   const [rgsLog, setRgsLog] = useState<string[]>([
     'RGS Tool Ready. Try: m1, c6, c7, car rgb, house cyan, npdance, drone, save',
@@ -272,7 +274,12 @@ export default function PhoneCheatModal({
   };
 
   const vehMods: VehicleModState = activeVehicle?.mods ?? DEFAULT_MODS;
-  const filteredCheats = CHEAT_DIRECTORY.filter((c) => c.group === cheatFilter);
+  const qTrim = cheatSearch.trim().toLowerCase();
+  const filteredCheats = qTrim
+    ? CHEAT_DIRECTORY.filter(
+        (c) => c.label.toLowerCase().includes(qTrim) || c.code.toLowerCase().includes(qTrim)
+      )
+    : CHEAT_DIRECTORY.filter((c) => c.group === cheatFilter);
   const frameHex = modifiers.phoneColor || '#1E293B';
 
   const APPS: Array<{
@@ -302,7 +309,7 @@ export default function PhoneCheatModal({
     <div
       data-testid="bd3d-phone-modal"
       style={{ borderColor: frameHex }}
-      className="pointer-events-auto fixed top-2 bottom-2 left-2 z-40 flex w-[min(278px,calc(100vw-16px))] sm:w-[304px] max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-[26px] border-[4px] bg-[#070B14] shadow-2xl"
+      className="pointer-events-auto fixed top-2 bottom-2 left-2 z-40 flex w-[min(282px,calc(100vw-16px))] sm:w-[308px] max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-[28px] border-[3px] bg-gradient-to-b from-[#0b1326] via-[#070B14] to-[#050811] shadow-[0_24px_60px_rgba(0,0,0,0.8)] ring-1 ring-white/15"
     >
       {/* Realistic Smartphone Notch & Status Bar */}
       <div className="relative flex shrink-0 items-center justify-between border-b border-white/10 bg-[#0F172A] px-3.5 pt-2 pb-1.5 text-[10px] font-semibold text-slate-200">
@@ -485,10 +492,10 @@ export default function PhoneCheatModal({
             </div>
 
             {dialerTab === 'pad' ? (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1.5">
                 <div className="flex items-center gap-1.5">
-                  <div className="flex h-10 flex-1 items-center justify-between rounded-xl border border-white/10 bg-[#0D1424] px-2.5">
-                    <span className="font-mono text-lg font-bold tracking-[0.14em] text-white tabular-nums">
+                  <div className="flex h-9 flex-1 items-center justify-between rounded-xl border border-white/15 bg-[#0D1424] px-2.5 shadow-inner">
+                    <span className="font-mono text-base font-bold tracking-[0.14em] text-white tabular-nums">
                       {dialValue || (
                         <span className="font-sans text-[11px] tracking-normal text-slate-500">
                           Code (3000, 1#, 0701)
@@ -503,7 +510,7 @@ export default function PhoneCheatModal({
                         aria-label="Backspace"
                         className="p-0.5 text-slate-400 hover:text-white"
                       >
-                        <Delete className="h-4 w-4" />
+                        <Delete className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
@@ -513,21 +520,21 @@ export default function PhoneCheatModal({
                     disabled={!dialValue.trim()}
                     onClick={handleCall}
                     aria-label="Call Cheat Code"
-                    className="flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl bg-emerald-500 px-3 text-xs font-black text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                    className="flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl bg-emerald-500 px-3 text-xs font-black text-slate-950 shadow-lg hover:bg-emerald-400 disabled:opacity-40"
                   >
                     <PhoneCall className="h-3.5 w-3.5" />
                     Call
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-1">
                   {KEYPAD.map((digit) => (
                     <button
                       key={digit}
                       type="button"
                       tabIndex={-1}
                       onClick={() => handleDigit(digit)}
-                      className="flex h-9 items-center justify-center rounded-xl border border-white/10 bg-[#131C31] font-mono text-sm font-bold text-white hover:bg-[#1E293B] active:scale-95"
+                      className="flex h-8 items-center justify-center rounded-xl border border-white/10 bg-[#131C31]/90 font-mono text-sm font-bold text-white shadow-sm hover:bg-[#1E293B] active:scale-95"
                     >
                       {digit}
                     </button>
@@ -544,7 +551,7 @@ export default function PhoneCheatModal({
                         onDialCheat(q.code);
                         onClose();
                       }}
-                      className="rounded-lg border border-white/10 bg-[#131C31] py-1 text-center hover:border-emerald-400/50"
+                      className="rounded-lg border border-white/10 bg-[#131C31] py-1 text-center hover:border-emerald-400/50 active:scale-95"
                     >
                       <span className="block font-mono text-[10px] font-bold text-emerald-400 leading-tight">
                         {q.code}
@@ -553,12 +560,22 @@ export default function PhoneCheatModal({
                     </button>
                   ))}
                 </div>
-                <p className="text-center text-[10px] text-slate-400">
-                  Tip: Prefix <span className="font-mono text-amber-300">0</span> to any car for Monster Truck (e.g. 09191)
+                <p className="text-center text-[9px] text-slate-400 leading-tight">
+                  Tip: Prefix <span className="font-mono text-amber-300">0</span> to cars for Monster Truck (e.g. 09191)
                 </p>
               </div>
             ) : (
               <div className="space-y-1.5">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={cheatSearch}
+                    onChange={(e) => setCheatSearch(e.target.value)}
+                    placeholder="Search bike, car, dino, code..."
+                    className="h-8 w-full rounded-xl border border-white/15 bg-[#0D1424] pr-2.5 pl-8 text-[11px] text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
                 <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#131C31] p-1">
                   {(['Bikes', 'Cars & Monsters', 'Air & Heavy', 'Dinos & Powers'] as const).map(
                     (grp) => (

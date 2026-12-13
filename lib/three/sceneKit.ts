@@ -50,13 +50,13 @@ function createWebGLRendererWithFallback(
     {
       antialias: !isSoftwareGl && !isTouchMobile,
       powerPreference: isSoftwareGl ? 'default' : 'high-performance',
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
       failIfMajorPerformanceCaveat: false,
     },
     {
       antialias: false,
       powerPreference: 'default',
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
       failIfMajorPerformanceCaveat: false,
     },
     {
@@ -96,7 +96,7 @@ export function createStudioRenderer(
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    const maxDpr = options?.maxPixelRatio ?? (isTouchMobile ? 1.25 : 1.5);
+    const maxDpr = options?.maxPixelRatio ?? (isTouchMobile ? 1.0 : 1.35);
     renderer.setPixelRatio(
       isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr)
     );
@@ -117,7 +117,7 @@ export function createStudioRenderer(
 
   // Zero-dependency procedural studio environment map on hardware GPUs
   let envTex: THREE.Texture | null = null;
-  if (!isSoftwareGl) {
+  if (!isSoftwareGl && !isTouchMobile) {
     try {
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
       envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;

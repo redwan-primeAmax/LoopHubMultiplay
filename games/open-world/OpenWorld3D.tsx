@@ -58,6 +58,7 @@ import {
   createLabelSprite,
   createStudioRenderer,
 } from '@/lib/three/sceneKit';
+import { AnimatedGlbHandle, instantiateAnimatedGlb, instantiateStaticGlb } from '@/lib/three/glbLibrary';
 import {
   createProceduralHeroCharacter,
   ProceduralCharacterHandle,
@@ -1091,24 +1092,111 @@ export default function OpenWorld3D({
       return m;
     };
 
-    // 1. Extended 3-Zone Grassland Terrain (1040x1040)
+    // 0. Atmospheric Gradient SkyDome, Sun/Moon & Drifting Clouds
+    const skyUniforms = {
+      uTopColor: { value: new THREE.Color(0x1d4ed8) },
+      uHorizonColor: { value: new THREE.Color(0xbae6fd) },
+    };
+    const skyDome = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(430, 24, 16)),
+      trackMat(
+        new THREE.ShaderMaterial({
+          side: THREE.BackSide,
+          depthWrite: false,
+          uniforms: skyUniforms,
+          vertexShader: `
+            varying vec3 vWorldPos;
+            void main() {
+              vec4 wp = modelMatrix * vec4(position, 1.0);
+              vWorldPos = position;
+              gl_Position = projectionMatrix * viewMatrix * wp;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 uTopColor;
+            uniform vec3 uHorizonColor;
+            varying vec3 vWorldPos;
+            void main() {
+              float h = normalize(vWorldPos).y;
+              float t = pow(max(0.0, h), 0.55);
+              gl_FragColor = vec4(mix(uHorizonColor, uTopColor, t), 1.0);
+            }
+          `,
+        })
+      )
+    );
+    scene.add(skyDome);
+
+    const celestialMat = trackMat(
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, fog: false })
+    );
+    const celestialDisc = new THREE.Mesh(
+      trackGeo(new THREE.CircleGeometry(14, 24)),
+      celestialMat
+    );
+    celestialDisc.position.set(160, 210, -240);
+    celestialDisc.lookAt(0, 0, 0);
+    scene.add(celestialDisc);
+
+    const cloudMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.78,
+        fog: false,
+      })
+    );
+    const cloudGroup = new THREE.Group();
+    const cloudGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    for (let i = 0; i < 12; i++) {
+      const c = new THREE.Group();
+      const ang = (i / 12) * Math.PI * 2;
+      const rad = 120 + (i % 3) * 55;
+      c.position.set(Math.cos(ang) * rad, 85 + (i % 4) * 14, Math.sin(ang) * rad);
+      for (let p = 0; p < 3; p++) {
+        const puff = new THREE.Mesh(cloudGeo, cloudMat);
+        puff.position.set((p - 1) * 7, p === 1 ? 1.8 : 0, (p % 2) * 2.5);
+        puff.scale.set(12 + (p === 1 ? 5 : 0), 3.4 + (p === 1 ? 1.8 : 0), 8);
+        c.add(puff);
+      }
+      cloudGroup.add(c);
+    }
+    scene.add(cloudGroup);
+
+    // 1. Extended 3-Zone Grassland Terrain (1040x1040) with Smooth 512px Texture
+    const maxAniso = Math.min(4, studio.renderer.capabilities.getMaxAnisotropy());
     const grassCanvas = document.createElement('canvas');
-    grassCanvas.width = 128;
-    grassCanvas.height = 128;
+    grassCanvas.width = 512;
+    grassCanvas.height = 512;
     const gctx = grassCanvas.getContext('2d');
     if (gctx) {
-      gctx.fillStyle = '#4a7c4c';
-      gctx.fillRect(0, 0, 128, 128);
-      for (let i = 0; i < 240; i++) {
-        gctx.fillStyle = i % 2 === 0 ? '#558b57' : '#3e6b41';
-        gctx.fillRect((i * 37) % 128, (i * 53) % 128, 6, 6);
+      gctx.fillStyle = '#3d6e40';
+      gctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 140; i++) {
+        const x = (i * 197) % 512;
+        const y = (i * 313) % 512;
+        const r = 18 + (i % 24);
+        const grad = gctx.createRadialGradient(x, y, 2, x, y, r);
+        grad.addColorStop(0, i % 2 === 0 ? 'rgba(84,142,80,0.24)' : 'rgba(42,82,45,0.22)');
+        grad.addColorStop(1, 'rgba(61,110,64,0)');
+        gctx.fillStyle = grad;
+        gctx.beginPath();
+        gctx.arc(x, y, r, 0, Math.PI * 2);
+        gctx.fill();
+      }
+      for (let i = 0; i < 3200; i++) {
+        const x = (i * 137) % 512;
+        const y = (i * 263) % 512;
+        gctx.fillStyle = i % 2 === 0 ? 'rgba(110,170,98,0.14)' : 'rgba(34,70,38,0.14)';
+        gctx.fillRect(x, y, 1, 2);
       }
     }
     const grassTex = new THREE.CanvasTexture(grassCanvas);
     grassTex.colorSpace = THREE.SRGBColorSpace;
     grassTex.wrapS = THREE.RepeatWrapping;
     grassTex.wrapT = THREE.RepeatWrapping;
-    grassTex.repeat.set(58, 58);
+    grassTex.repeat.set(64, 64);
+    grassTex.anisotropy = maxAniso;
     ownedTex.push(grassTex);
 
     const grass = new THREE.Mesh(
@@ -1156,18 +1244,22 @@ export default function OpenWorld3D({
 
     // 3. Textured Asphalt Road Network across City 1, City 2 & City 3
     const asphaltCanvas = document.createElement('canvas');
-    asphaltCanvas.width = 128;
-    asphaltCanvas.height = 128;
+    asphaltCanvas.width = 512;
+    asphaltCanvas.height = 512;
     const actx = asphaltCanvas.getContext('2d');
     if (actx) {
-      actx.fillStyle = '#252e3d';
-      actx.fillRect(0, 0, 128, 128);
+      actx.fillStyle = '#202836';
+      actx.fillRect(0, 0, 512, 512);
+      // Concrete curbs & crisp white shoulder stripes
+      actx.fillStyle = '#64748b';
+      actx.fillRect(0, 0, 14, 512);
+      actx.fillRect(498, 0, 14, 512);
       actx.fillStyle = '#e2e8f0';
-      actx.fillRect(4, 0, 4, 128);
-      actx.fillRect(120, 0, 4, 128);
-      for (let i = 0; i < 160; i++) {
-        actx.fillStyle = i % 2 === 0 ? '#2e384a' : '#1e2633';
-        actx.fillRect(10 + ((i * 29) % 108), (i * 47) % 128, 3, 4);
+      actx.fillRect(20, 0, 8, 512);
+      actx.fillRect(484, 0, 8, 512);
+      for (let i = 0; i < 1800; i++) {
+        actx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.08)';
+        actx.fillRect(32 + ((i * 173) % 448), (i * 251) % 512, 3, 3);
       }
     }
     const asphaltTex = new THREE.CanvasTexture(asphaltCanvas);
@@ -1175,6 +1267,7 @@ export default function OpenWorld3D({
     asphaltTex.wrapS = THREE.RepeatWrapping;
     asphaltTex.wrapT = THREE.RepeatWrapping;
     asphaltTex.repeat.set(1, 26);
+    asphaltTex.anisotropy = maxAniso;
     ownedTex.push(asphaltTex);
 
     const roadMat = trackMat(new THREE.MeshLambertMaterial({ map: asphaltTex }));
@@ -1408,8 +1501,38 @@ export default function OpenWorld3D({
         !b.isMilitaryBase &&
         !b.isRailwayStation
     );
+    const facadeCanvas = document.createElement('canvas');
+    facadeCanvas.width = 256;
+    facadeCanvas.height = 256;
+    const fctx = facadeCanvas.getContext('2d');
+    if (fctx) {
+      fctx.fillStyle = '#eef2f6';
+      fctx.fillRect(0, 0, 256, 256);
+      // Horizontal floor bands
+      for (let row = 0; row < 8; row++) {
+        const y = row * 32;
+        fctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
+        fctx.fillRect(0, y, 256, 4);
+        for (let col = 0; col < 6; col++) {
+          const x = 10 + col * 40;
+          fctx.fillStyle = '#1e293b';
+          fctx.fillRect(x, y + 7, 26, 20);
+          fctx.fillStyle = (row + col) % 3 === 0 ? '#bae6fd' : '#38bdf8';
+          fctx.globalAlpha = (row + col) % 4 === 0 ? 0.45 : 0.28;
+          fctx.fillRect(x + 2, y + 9, 22, 16);
+          fctx.globalAlpha = 1;
+        }
+      }
+    }
+    const facadeTex = new THREE.CanvasTexture(facadeCanvas);
+    facadeTex.colorSpace = THREE.SRGBColorSpace;
+    facadeTex.wrapS = THREE.RepeatWrapping;
+    facadeTex.wrapT = THREE.RepeatWrapping;
+    facadeTex.repeat.set(1, 2);
+    ownedTex.push(facadeTex);
+
     const bldgGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
-    const bldgMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    const bldgMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff, map: facadeTex }));
     const bldgInst = new THREE.InstancedMesh(bldgGeo, bldgMat, Math.max(1, cityBuildings.length));
     const bldgRoofInst = new THREE.InstancedMesh(bldgGeo, bldgMat, Math.max(1, cityBuildings.length));
     const bldgIndexById = new Map<number, number>();
@@ -1668,7 +1791,7 @@ export default function OpenWorld3D({
     const vehiclePool = new VehicleAssetPool();
     const vehicleHandles = new Map<
       string,
-      { handle: VehicleMeshHandle; lastColor: string; hbRoot: THREE.Group; hb: HealthBarRig }
+      { handle: VehicleMeshHandle; lastColor: string; lastModSig: string; hbRoot: THREE.Group; hb: HealthBarRig }
     >();
     const aiRacerHandles = new Map<string, VehicleMeshHandle>();
     const policeHandles = new Map<
@@ -1708,13 +1831,56 @@ export default function OpenWorld3D({
           const hb = createHealthBarRig(hbY, 1.35);
           hbRoot.add(hb.group);
           scene.add(handle.root, hbRoot);
-          entry = { handle, lastColor: v.color, hbRoot, hb };
+          entry = { handle, lastColor: v.color, lastModSig: '', hbRoot, hb };
           vehicleHandles.set(v.id, entry);
+          // Attach real 3D GLB models for Motorcycles & Tanks asynchronously (cached after first load)
+          const glbVehUrl =
+            v.category === 'tank'
+              ? '/models/tank.glb'
+              : isTwoWheelerCategory(v.category) && v.category !== 'bicycle' && v.category !== 'scooter'
+              ? '/models/moto.glb'
+              : null;
+          if (glbVehUrl) {
+            const targetH = v.category === 'tank' ? 2.6 : 1.15;
+            void instantiateStaticGlb(glbVehUrl, { targetHeight: targetH, yawOffset: Math.PI })
+              .then((glbMesh) => {
+                if (disposed || !vehicleHandles.has(v.id)) return;
+                for (const ch of [...handle.chassisPivot.children]) {
+                  if (ch !== handle.underglowMesh && ch !== handle.headlightCones) {
+                    ch.visible = false;
+                  }
+                }
+                for (const wg of [...handle.frontWheelGroups, ...handle.rearWheelGroups]) {
+                  wg.visible = false;
+                }
+                if (v.category !== 'tank') {
+                  const tint = new THREE.Color(v.color);
+                  glbMesh.traverse((obj) => {
+                    if ((obj as THREE.Mesh).isMesh) {
+                      const m = obj as THREE.Mesh;
+                      const mats = Array.isArray(m.material) ? m.material : [m.material];
+                      mats.forEach((mat) => {
+                        const sm = mat as THREE.MeshStandardMaterial;
+                        if (sm && sm.color && sm.color.r + sm.color.g + sm.color.b > 0.45) {
+                          sm.color.lerp(tint, 0.72);
+                        }
+                      });
+                    }
+                  });
+                }
+                handle.chassisPivot.add(glbMesh);
+              })
+              .catch(() => {});
+          }
         }
-        if (entry.lastColor !== v.color) {
+        const modSig = v.mods
+          ? `${v.color}|${v.mods.finish}|${v.mods.frontWheelScale}|${v.mods.rearWheelScale}|${v.mods.rimStyle}|${v.mods.suspensionLift}|${v.mods.underglow}|${v.mods.underglowColor}|${v.mods.headlightsOn}`
+          : v.color;
+        if (entry.lastModSig !== modSig || v.mods?.finish === 'rgb') {
+          entry.lastModSig = modSig;
           entry.lastColor = v.color;
+          entry.handle.applyMods(v.mods, v.color, elapsedSec);
         }
-        entry.handle.applyMods(v.mods, v.color, elapsedSec);
 
         entry.handle.root.position.set(v.x, v.y, v.z);
         entry.handle.root.rotation.y = v.rotY;
@@ -1784,7 +1950,7 @@ export default function OpenWorld3D({
         }
 
         const camDist = camera.position.distanceTo(entry.handle.root.position);
-        const showVehHb = v.hp < v.maxHp || camDist < 26;
+        const showVehHb = v.hp < v.maxHp;
         entry.hbRoot.visible = showVehHb;
         if (showVehHb) {
           entry.hbRoot.position.set(v.x, v.y, v.z);
@@ -1802,6 +1968,14 @@ export default function OpenWorld3D({
     };
 
     // Procedural Player Rigs
+    const heroGlbForOutfit = (outfit: OutfitId): string => {
+      if (outfit === 'suit') return '/models/hero-suit.glb';
+      if (outfit === 'swat' || outfit === 'police') return '/models/hero-swat.glb';
+      if (outfit === 'punk' || outfit === 'cyber') return '/models/hero-punk.glb';
+      if (outfit === 'army' || outfit === 'soldier') return '/models/hero-worker.glb';
+      return '/models/hero-casual.glb';
+    };
+
     interface PlayerCharRig {
       container: THREE.Group;
       jetpack: THREE.Group;
@@ -1813,6 +1987,8 @@ export default function OpenWorld3D({
       weapon: WeaponId;
       avatarSig: string;
       char: ProceduralCharacterHandle;
+      glbChar?: AnimatedGlbHandle;
+      glbOutfit?: OutfitId;
     }
     const playerRigs = new Map<string, PlayerCharRig>();
 
@@ -1846,6 +2022,22 @@ export default function OpenWorld3D({
           char,
         };
         playerRigs.set(p.id, rig);
+        const targetOutfit = p.outfitId;
+        void instantiateAnimatedGlb(heroGlbForOutfit(targetOutfit), {
+          targetHeight: 1.82,
+          yawOffset: Math.PI,
+        })
+          .then((glbHandle) => {
+            if (disposed || !playerRigs.has(p.id) || rig!.outfitId !== targetOutfit) {
+              glbHandle.dispose();
+              return;
+            }
+            rig!.glbChar = glbHandle;
+            rig!.glbOutfit = targetOutfit;
+            rig!.char.root.visible = false;
+            rig!.container.add(glbHandle.root);
+          })
+          .catch(() => {});
       } else {
         if (rig.avatarSig !== avatarSig) {
           rig.avatarSig = avatarSig;
@@ -1854,6 +2046,28 @@ export default function OpenWorld3D({
         if (rig.outfitId !== p.outfitId) {
           rig.outfitId = p.outfitId;
           rig.char.setOutfit(p.outfitId);
+          if (rig.glbChar) {
+            rig.container.remove(rig.glbChar.root);
+            rig.glbChar.dispose();
+            rig.glbChar = undefined;
+          }
+          rig.char.root.visible = true;
+          const nextOutfit = p.outfitId;
+          void instantiateAnimatedGlb(heroGlbForOutfit(nextOutfit), {
+            targetHeight: 1.82,
+            yawOffset: Math.PI,
+          })
+            .then((glbHandle) => {
+              if (disposed || !playerRigs.has(p.id) || rig!.outfitId !== nextOutfit) {
+                glbHandle.dispose();
+                return;
+              }
+              rig!.glbChar = glbHandle;
+              rig!.glbOutfit = nextOutfit;
+              rig!.char.root.visible = false;
+              rig!.container.add(glbHandle.root);
+            })
+            .catch(() => {});
         }
         if (rig.weapon !== p.weapon) {
           rig.weapon = p.weapon;
@@ -1876,6 +2090,7 @@ export default function OpenWorld3D({
         container: THREE.Group;
         kind: WorldCreature['kind'];
         creatureRig?: ProceduralCreatureRig;
+        glbCreature?: AnimatedGlbHandle;
         npcChar?: ProceduralCharacterHandle;
         bossMesh?: THREE.Group;
         hb: HealthBarRig;
@@ -2194,12 +2409,18 @@ export default function OpenWorld3D({
         }
         (scene.background as THREE.Color).copy(_currentSky);
         fog.color.copy(_currentSky);
+        skyUniforms.uTopColor.value.setHex(0x1d4ed8).lerp(new THREE.Color(0x020617), nightBlend);
+        skyUniforms.uHorizonColor.value.copy(_currentSky);
+        celestialMat.color.setHex(0xfef08a).lerp(new THREE.Color(0xe2e8f0), nightBlend);
+        cloudMat.opacity = THREE.MathUtils.lerp(0.78, 0.16, nightBlend);
         hemi.color.copy(_dayHemiSky).lerp(_nightHemiSky, nightBlend);
         hemi.intensity = THREE.MathUtils.lerp(1.1, 0.42, nightBlend);
         sun.color.copy(_daySunColor).lerp(_nightSunColor, nightBlend);
         sun.intensity = THREE.MathUtils.lerp(1.55, 0.45, nightBlend);
         bulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.25, 2.8, nightBlend);
       }
+      cloudGroup.rotation.y = elapsedSec * 0.008;
+      skyDome.position.set(camera.position.x, 0, camera.position.z);
 
       // Water wave shimmer
       riverWaterMat.emissiveIntensity = 0.16 + Math.sin(elapsedSec * 2.2) * 0.06;
@@ -2669,16 +2890,49 @@ export default function OpenWorld3D({
             entry = { container: grp, kind: c.kind, bossMesh, hb };
           } else if (c.kind === 'npc') {
             const npcOutfits: OutfitId[] = ['casual', 'suit', 'swat', 'punk'];
-            const npcChar = createProceduralHeroCharacter(
-              npcOutfits[c.variant % npcOutfits.length],
-              true
-            );
+            const npcOutfit = npcOutfits[c.variant % npcOutfits.length];
+            const npcChar = createProceduralHeroCharacter(npcOutfit, true);
             grp.add(npcChar.root);
             entry = { container: grp, kind: c.kind, npcChar, hb };
+            void instantiateAnimatedGlb(heroGlbForOutfit(npcOutfit), {
+              targetHeight: 1.78,
+              yawOffset: Math.PI,
+            })
+              .then((glbNpc) => {
+                if (disposed || !creatureRigs.has(c.id)) {
+                  glbNpc.dispose();
+                  return;
+                }
+                npcChar.root.visible = false;
+                grp.add(glbNpc.root);
+                entry!.glbCreature = glbNpc;
+              })
+              .catch(() => {});
           } else {
             const creatureRig = createProceduralCreatureRig(c.kind, c.variant);
             grp.add(creatureRig.root);
             entry = { container: grp, kind: c.kind, creatureRig, hb };
+            const crGlbMap: Partial<Record<WorldCreature['kind'], { url: string; h: number }>> = {
+              dog: { url: '/models/dog.glb', h: 0.72 },
+              horse: { url: '/models/horse.glb', h: 1.65 },
+              raptor: { url: '/models/raptor.glb', h: 1.75 },
+              trex: { url: '/models/trex.glb', h: 4.5 },
+              spinosaurus: { url: '/models/trex.glb', h: 4.8 },
+            };
+            const crSpec = crGlbMap[c.kind];
+            if (crSpec) {
+              void instantiateAnimatedGlb(crSpec.url, { targetHeight: crSpec.h, yawOffset: Math.PI })
+                .then((glbCr) => {
+                  if (disposed || !creatureRigs.has(c.id)) {
+                    glbCr.dispose();
+                    return;
+                  }
+                  creatureRig.root.visible = false;
+                  grp.add(glbCr.root);
+                  entry!.glbCreature = glbCr;
+                })
+                .catch(() => {});
+            }
           }
           creatureRigs.set(c.id, entry);
         }
@@ -2686,7 +2940,7 @@ export default function OpenWorld3D({
         entry.container.position.set(c.x, c.y, c.z);
         entry.container.rotation.y = c.rotY;
         const cDist = camera.position.distanceTo(entry.container.position);
-        const showCreatureHb = c.hp < c.maxHp || cDist < 34 || isGodzilla;
+        const showCreatureHb = c.hp < c.maxHp || isGodzilla;
         entry.hb.group.visible = showCreatureHb;
         if (showCreatureHb) {
           updateHealthBarRig(entry.hb, c.hp, c.maxHp);
@@ -2695,10 +2949,17 @@ export default function OpenWorld3D({
           entry.bossMesh.position.y = Math.sin(elapsedSec * 2.2) * 0.25;
         } else if (entry.npcChar) {
           const spdNorm = c.state === 'idle' || c.state === 'dance' ? 0 : c.state === 'run' || c.state === 'flee' ? 0.95 : 0.45;
-          entry.npcChar.update(dt, spdNorm, phaseBase + c.variant, {
-            dancing: c.state === 'dance',
-            elapsedSec,
-          });
+          if (entry.glbCreature) {
+            entry.glbCreature.update(dt, spdNorm, phaseBase + c.variant, { elapsedSec });
+          } else {
+            entry.npcChar.update(dt, spdNorm, phaseBase + c.variant, {
+              dancing: c.state === 'dance',
+              elapsedSec,
+            });
+          }
+        } else if (entry.glbCreature) {
+          const crSpd = c.state === 'idle' ? 0 : c.state === 'run' || c.state === 'flee' || c.state === 'attack' ? 0.95 : 0.45;
+          entry.glbCreature.update(dt, crSpd, phaseBase + c.variant, { elapsedSec });
         } else if (entry.creatureRig) {
           entry.creatureRig.update(dt, c.state, phaseBase + c.variant);
           if (c.kind === 'dragon' && Math.random() < dt * 10) {
@@ -2711,6 +2972,7 @@ export default function OpenWorld3D({
           scene.remove(entry.container);
           entry.hb.mat.dispose();
           entry.creatureRig?.dispose();
+          entry.glbCreature?.dispose();
           entry.npcChar?.dispose();
           creatureRigs.delete(cid);
         }
@@ -2860,6 +3122,7 @@ export default function OpenWorld3D({
         if (!activePlayerIds.has(pid)) {
           scene.remove(rig.container);
           rig.char.dispose();
+          rig.glbChar?.dispose();
           playerRigs.delete(pid);
         }
       }
@@ -2885,11 +3148,16 @@ export default function OpenWorld3D({
           _seatWorld.copy(mountRig.seatAnchor).applyAxisAngle(new THREE.Vector3(0, 1, 0), mountCr.rotY);
           rig.container.position.set(mountCr.x + _seatWorld.x, mountCr.y + _seatWorld.y, mountCr.z + _seatWorld.z);
           rig.container.rotation.set(0, mountCr.rotY, 0);
-          rig.char.update(dt, 0, stride, {
-            ridingCreature: true,
-            rgbMode: p.outfitId === 'rgb',
-            elapsedSec,
-          });
+          if (rig.glbChar) {
+            rig.glbChar.root.position.y = -0.35;
+            rig.glbChar.update(dt, 0, stride, { ridingBike: true, rgbMode: p.outfitId === 'rgb', elapsedSec });
+          } else {
+            rig.char.update(dt, 0, stride, {
+              ridingCreature: true,
+              rgbMode: p.outfitId === 'rgb',
+              elapsedSec,
+            });
+          }
         } else if (veh && vehEntry) {
           const isBike = isTwoWheelerCategory(veh.category);
           const isOpaqueHeavy = veh.category === 'tank' || veh.category === 'truck' || veh.category === 'heavy_machinery';
@@ -2909,13 +3177,18 @@ export default function OpenWorld3D({
           rig.container.position.set(veh.x + _seatWorld.x, veh.y + _seatWorld.y, veh.z + _seatWorld.z);
           rig.container.rotation.set(veh.pitch * 0.8, veh.rotY, veh.roll * 0.8, 'YXZ');
 
-          rig.char.update(dt, 0, stride, {
-            ridingBike: isBike,
-            seatedCar: !isBike,
-            seatIsDriver: seatIdx === 0,
-            rgbMode: p.outfitId === 'rgb',
-            elapsedSec,
-          });
+          if (rig.glbChar) {
+            rig.glbChar.root.position.y = -0.35;
+            rig.glbChar.update(dt, 0, stride, { ridingBike: true, rgbMode: p.outfitId === 'rgb', elapsedSec });
+          } else {
+            rig.char.update(dt, 0, stride, {
+              ridingBike: isBike,
+              seatedCar: !isBike,
+              seatIsDriver: seatIdx === 0,
+              rgbMode: p.outfitId === 'rgb',
+              elapsedSec,
+            });
+          }
         } else {
           rig.container.visible = !hideForOwnFpp;
           rig.shadow.visible = p.y < 10 && !hideForOwnFpp;
@@ -2930,15 +3203,25 @@ export default function OpenWorld3D({
             p.id === localPlayerId
               ? aimActiveRef.current || localInputRef.current.fire || p.fireCooldown > 0
               : p.weapon !== 'fists' && p.fireCooldown > 0;
-          rig.char.update(dt, spdNorm, stride + p.slot, {
-            airborne: p.y > 0.35,
-            aiming: p.weapon !== 'fists' && isAimingNow,
-            punching: (p.punchTimer ?? 0) > 0,
-            dancing: (p.danceTimer ?? 0) > 0,
-            ragdoll: (p.ragdollTimer ?? 0) > 0,
-            rgbMode: p.outfitId === 'rgb',
-            elapsedSec,
-          });
+          if (rig.glbChar) {
+            rig.glbChar.root.position.y = 0;
+            rig.glbChar.update(dt, spdNorm, stride + p.slot, {
+              airborne: p.y > 0.35,
+              aiming: p.weapon !== 'fists' && isAimingNow,
+              rgbMode: p.outfitId === 'rgb',
+              elapsedSec,
+            });
+          } else {
+            rig.char.update(dt, spdNorm, stride + p.slot, {
+              airborne: p.y > 0.35,
+              aiming: p.weapon !== 'fists' && isAimingNow,
+              punching: (p.punchTimer ?? 0) > 0,
+              dancing: (p.danceTimer ?? 0) > 0,
+              ragdoll: (p.ragdollTimer ?? 0) > 0,
+              rgbMode: p.outfitId === 'rgb',
+              elapsedSec,
+            });
+          }
           if (p.isSwimming && Math.abs(p.speed) > 1.2 && Math.random() < dt * 12) {
             fx.spawnSplashBurst(p.x, isInHouse1Pool(p.x, p.y, p.z) ? 0.35 : 0.2, p.z, 3);
           }
@@ -3098,9 +3381,10 @@ export default function OpenWorld3D({
 
       fx.update(dt);
 
-      if (now - lastUiSync > 100) {
+      if (now - lastUiSync > 120) {
         lastUiSync = now;
-        setNitroPct(Math.round(nitroPctRef.current));
+        const roundedNitro = Math.round(nitroPctRef.current);
+        setNitroPct((prev) => (prev === roundedNitro ? prev : roundedNitro));
         setSnapshot(world);
       }
 
@@ -3472,7 +3756,7 @@ export default function OpenWorld3D({
               onClick={() => setMapOpen(true)}
               aria-label="Open Full Interactive Map"
               title="Tap to expand 3-Zone Map & Fast Travel (M)"
-              className="relative h-28 w-28 sm:h-32 sm:w-32 shrink-0 overflow-hidden rounded-2xl border-2 border-amber-400/55 bg-[#172C22] shadow-xl hover:border-amber-300 text-left"
+              className="relative h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-2xl border-2 border-white/25 bg-[#0e221b]/85 shadow-[0_8px_28px_rgba(0,0,0,0.5)]  hover:border-amber-300 text-left"
             >
               {/* Water Zone */}
               <div
@@ -3588,7 +3872,7 @@ export default function OpenWorld3D({
             {/* Compact Status Bars + Menu/Settings + Wanted Stars + Chat */}
             <div className="flex flex-col items-start gap-1.5">
               <div className="flex items-center">
-                <div className="flex items-center gap-1.5 rounded-l-xl border border-r-0 border-white/15 bg-[#070D19]/92 px-2 py-1.5">
+                <div className="flex items-center gap-1.5 rounded-l-2xl border border-r-0 border-white/15 bg-black/50 px-2 py-1.5  shadow-lg">
                   <button
                     type="button"
                     tabIndex={-1}
@@ -3641,7 +3925,7 @@ export default function OpenWorld3D({
                     ৳{me?.cash ?? 0}
                   </span>
                 </div>
-                <div className="flex items-center rounded-r-xl border border-l-0 border-white/15 bg-[#070D19]/92 pr-1 py-1">
+                <div className="flex items-center rounded-r-2xl border border-l-0 border-white/15 bg-black/50 pr-1 py-1  shadow-lg">
                   <GameChatInbox
                     controller={controller}
                     room={room}
@@ -3748,19 +4032,35 @@ export default function OpenWorld3D({
               </button>
             </div>
 
-            {/* Digital Speedometer + Gear / Altitude + Seat Occupancy */}
+            {/* IBD3D Digital Speedometer + RPM Bar + Gear / Altitude */}
             {(inControlMount || isJetpackMode) && (
-              <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#070D19]/92 px-3 py-1 font-mono text-xs font-bold tabular-nums">
-                {currentVehicle && (
-                  <span className="inline-flex items-center gap-1 text-amber-300">
-                    <Users className="h-3 w-3" />
-                    {occCount}/{currentVehicle.maxSeats ?? 2}
+              <div
+                data-testid="ibd3d-speedometer"
+                className="flex flex-col gap-1 rounded-2xl border border-white/20 bg-black/55 px-3 py-1.5  shadow-xl min-w-[132px]"
+              >
+                <div className="flex items-baseline justify-between gap-2.5 font-mono tabular-nums">
+                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black text-amber-300 border border-amber-400/35">
+                    {isFlyingAir || isJetpackMode ? `${altitudeM}m` : gearLabel}
                   </span>
-                )}
-                <span className="text-sky-300">
-                  {isFlyingAir || isJetpackMode ? `${altitudeM}m` : gearLabel}
-                </span>
-                <span className="text-emerald-300">{speedKmh} km/h</span>
+                  <div className="flex items-baseline gap-1">
+                    <span className="text-xl font-black leading-none text-white">{speedKmh}</span>
+                    <span className="text-[9px] font-bold text-emerald-400 uppercase">km/h</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 transition-[width] duration-75"
+                      style={{ width: `${Math.min(100, Math.round((speedKmh / 180) * 100))}%` }}
+                    />
+                  </div>
+                  {currentVehicle && (
+                    <span className="inline-flex items-center gap-0.5 font-mono text-[9px] font-bold text-slate-300">
+                      <Users className="h-2.5 w-2.5 text-amber-300" />
+                      {occCount}/{currentVehicle.maxSeats ?? 2}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
@@ -3890,16 +4190,18 @@ export default function OpenWorld3D({
                 setPhoneOpen((v) => !v);
                 setPhoneBadgeCount(0);
               }}
-              className={`relative flex h-11 w-11 items-center justify-center rounded-xl border-2 shadow-xl transition-transform active:scale-95 touch-none select-none ${
+              className={`relative flex h-12 w-10 flex-col items-center justify-between rounded-xl border-2 p-1 shadow-[0_8px_24px_rgba(0,0,0,0.55)] transition-transform active:scale-95 touch-none select-none ${
                 phoneOpen
                   ? 'border-emerald-300 bg-emerald-500 text-slate-950'
-                  : 'border-emerald-400/70 bg-[#070D19]/92 text-emerald-400 hover:bg-[#131C31]'
+                  : 'border-slate-300/60 bg-gradient-to-b from-[#111c33] to-[#060b16] text-emerald-400 hover:border-emerald-400'
               }`}
               title="Open BD3D Smartphone (P)"
             >
-              <Phone className="h-5 w-5" />
+              <span className="h-0.5 w-3 rounded-full bg-current opacity-60" />
+              <Phone className="h-4 w-4" />
+              <span className="h-1 w-1 rounded-full bg-current opacity-60" />
               {phoneBadgeCount > 0 && !phoneOpen && (
-                <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono text-[9px] font-black text-slate-950">
+                <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono text-[9px] font-black text-slate-950 shadow">
                   {phoneBadgeCount}
                 </span>
               )}
@@ -3936,24 +4238,24 @@ export default function OpenWorld3D({
                   Tilt Gyro Steering Active
                 </div>
               ) : (
-                <div className="flex items-center gap-2.5 rounded-2xl border border-white/15 bg-[#070D19]/85 p-1.5">
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
                     tabIndex={-1}
                     aria-label="Steer Left"
                     {...holdKey('left')}
-                    className="flex h-14 w-16 sm:h-16 sm:w-20 items-center justify-center rounded-xl border-2 border-white/20 bg-white/10 text-white shadow-lg transition-all duration-150 active:scale-95 active:border-amber-400 active:bg-amber-500/35 select-none touch-none"
+                    className="flex h-14 w-16 sm:h-16 sm:w-20 items-center justify-center rounded-2xl border-2 border-white/25 bg-black/45 text-white shadow-xl  transition-all duration-100 active:scale-95 active:border-amber-400 active:bg-amber-500/45 select-none touch-none"
                   >
-                    <ArrowLeft className="h-7 w-7" />
+                    <ArrowLeft className="h-8 w-8 drop-shadow" />
                   </button>
                   <button
                     type="button"
                     tabIndex={-1}
                     aria-label="Steer Right"
                     {...holdKey('right')}
-                    className="flex h-14 w-16 sm:h-16 sm:w-20 items-center justify-center rounded-xl border-2 border-white/20 bg-white/10 text-white shadow-lg transition-all duration-150 active:scale-95 active:border-amber-400 active:bg-amber-500/35 select-none touch-none"
+                    className="flex h-14 w-16 sm:h-16 sm:w-20 items-center justify-center rounded-2xl border-2 border-white/25 bg-black/45 text-white shadow-xl  transition-all duration-100 active:scale-95 active:border-amber-400 active:bg-amber-500/45 select-none touch-none"
                   >
-                    <ArrowRight className="h-7 w-7" />
+                    <ArrowRight className="h-8 w-8 drop-shadow" />
                   </button>
                 </div>
               )
@@ -4314,14 +4616,16 @@ export default function OpenWorld3D({
                         aria-label="Brake or Reverse"
                         title="Brake / Reverse / Stoppie"
                         {...holdKey('down')}
-                        className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-rose-400/75 bg-rose-600/85 text-white shadow-lg active:scale-95 select-none touch-none"
+                        className="flex h-14 w-14 flex-col items-center justify-between rounded-xl border-2 border-rose-400/75 bg-gradient-to-b from-slate-800/90 to-rose-950/90 p-1.5 text-rose-200 shadow-xl  active:scale-95 active:border-rose-300 select-none touch-none"
                       >
-                        <ArrowDown className="h-6 w-6" />
+                        <span className="h-1 w-9 rounded-full bg-rose-400/50" />
+                        <span className="h-1 w-9 rounded-full bg-rose-400/35" />
+                        <span className="text-[9px] font-black tracking-wider text-rose-300">BRAKE</span>
                       </button>
                       {!isFlyingAir && !mountedCreature && (
                         <div
                           aria-label="Nitro Gauge"
-                          className="flex h-14 w-2 items-start overflow-hidden rounded-full border border-white/20 bg-slate-900/90"
+                          className="flex h-14 w-2 items-start overflow-hidden rounded-full border border-white/20 bg-black/65"
                         >
                           <div
                             className="w-full bg-gradient-to-b from-amber-300 to-orange-500 transition-[height] duration-75"
@@ -4359,7 +4663,7 @@ export default function OpenWorld3D({
                         onLostPointerCapture={() => {
                           localInputRef.current.boost = false;
                         }}
-                        className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-amber-300 bg-amber-500 text-slate-950 shadow-lg active:scale-95 select-none touch-none"
+                        className="flex h-14 w-12 items-center justify-center rounded-xl border-2 border-amber-300/90 bg-gradient-to-b from-amber-400 to-orange-500 text-slate-950 shadow-xl active:scale-95 select-none touch-none"
                       >
                         {isFlyingAir ? <ArrowUp className="h-6 w-6" /> : <Flame className="h-6 w-6" />}
                       </button>
@@ -4370,9 +4674,12 @@ export default function OpenWorld3D({
                         aria-label="Accelerate"
                         title="Accelerate"
                         {...holdKey('up')}
-                        className="flex h-16 w-14 sm:w-16 items-center justify-center rounded-2xl border-2 border-emerald-300 bg-emerald-500 text-slate-950 shadow-xl active:scale-95 select-none touch-none"
+                        className="flex h-20 w-13 sm:w-14 flex-col items-center justify-between rounded-xl border-2 border-emerald-300/85 bg-gradient-to-b from-slate-800/90 via-emerald-950/90 to-emerald-900/95 p-1.5 text-emerald-300 shadow-2xl  active:scale-95 active:border-emerald-200 select-none touch-none"
                       >
-                        <ChevronsUp className="h-8 w-8" />
+                        <span className="h-1 w-8 rounded-full bg-emerald-400/60" />
+                        <span className="h-1 w-8 rounded-full bg-emerald-400/45" />
+                        <span className="h-1 w-8 rounded-full bg-emerald-400/35" />
+                        <span className="text-[9px] font-black tracking-wider text-emerald-300">GAS</span>
                       </button>
                     </div>
                   )

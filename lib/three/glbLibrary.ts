@@ -249,7 +249,7 @@ export async function instantiateAnimatedGlb(
   };
 
   let bones: QuaterniusBones | null = null;
-  if (clips.length === 0) {
+  {
     const hips = findBone('Hips');
     const torso = findBone('Torso');
     const shoulderL = findBone('Shoulder.L');
@@ -342,7 +342,17 @@ export async function instantiateAnimatedGlb(
   };
 
   const update: AnimatedGlbHandle['update'] = (dt, speedNorm, phase, options) => {
-    if (mixer) {
+    if (options?.ridingBike && bones) {
+      if (bones.hips) bones.hips.position.y = bones.baseHipsY - 0.0028;
+      if (bones.torso) {
+        tmpDelta.setFromAxisAngle(tmpAxisX, 0.28);
+        bones.torso.quaternion.copy(tmpDelta).multiply(bones.qTorso);
+      }
+      poseLegAndKnee(bones.upperLegL, bones.lowerLegL, bones.qLegL, bones.qLowLegL, 1.25, 1.45);
+      poseLegAndKnee(bones.upperLegR, bones.lowerLegR, bones.qLegR, bones.qLowLegR, 1.25, 1.45);
+      poseArmInChest(bones.upperArmL, bones.qShL, bones.qShLInv, bones.qArmL, 0, -1.18, -0.35);
+      poseArmInChest(bones.upperArmR, bones.qShR, bones.qShRInv, bones.qArmR, 0, 1.18, 0.35);
+    } else if (mixer) {
       if (options?.ridingBike) {
         setClip('idle');
       } else if (options?.airborne && actions.jump) {
