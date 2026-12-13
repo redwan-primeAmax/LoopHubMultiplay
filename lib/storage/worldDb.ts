@@ -5,11 +5,13 @@ export type WorldPropKind =
   | 'square_prop'
   | 'triangle_prop'
   | 'barrier'
-  | 'boost_pad';
+  | 'boost_pad'
+  | string;
 
 export interface SavedWorldProp {
   id: string;
   kind: WorldPropKind;
+  code?: string;
   x: number;
   z: number;
   yaw: number;
@@ -32,6 +34,8 @@ export interface SavedOpenWorld {
   updatedAt: number;
   dynamicRamps: SavedWorldRamp[];
   props: SavedWorldProp[];
+  houseColor?: string;
+  phoneColor?: string;
 }
 
 const DB_NAME = 'lanplay_worlds_db';
@@ -96,8 +100,8 @@ export async function saveWorldRecord(world: SavedOpenWorld): Promise<SavedOpenW
     ...world,
     name: world.name.trim().slice(0, 32) || 'Dhaka World',
     updatedAt: Date.now(),
-    dynamicRamps: Array.isArray(world.dynamicRamps) ? world.dynamicRamps.slice(0, 40) : [],
-    props: Array.isArray(world.props) ? world.props.slice(0, 80) : [],
+    dynamicRamps: Array.isArray(world.dynamicRamps) ? world.dynamicRamps.slice(0, 60) : [],
+    props: Array.isArray(world.props) ? world.props.slice(0, 160) : [],
   };
   try {
     const db = await openWorldDb();

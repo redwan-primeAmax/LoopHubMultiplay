@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import type { CharacterProfile } from '@/lib/character/characterProfile';
-import { OutfitId, WeaponId } from './types';
+import { OutfitId, PlayerScaleMode, WeaponId } from './types';
 
 export interface ProceduralCharacterHandle {
   root: THREE.Group;
   setOutfit: (outfitId: OutfitId) => void;
   setWeapon: (weapon: WeaponId) => void;
+  setScaleMode: (scaleMode: PlayerScaleMode) => void;
   applyProfile: (profile?: CharacterProfile) => void;
   update: (
     dt: number,
@@ -13,11 +14,14 @@ export interface ProceduralCharacterHandle {
     stride: number,
     opts?: {
       ridingBike?: boolean;
+      ridingCreature?: boolean;
       seatedCar?: boolean;
       seatIsDriver?: boolean;
       airborne?: boolean;
       aiming?: boolean;
       punching?: boolean;
+      dancing?: boolean;
+      ragdoll?: boolean;
       rgbMode?: boolean;
       elapsedSec?: number;
     }
@@ -27,19 +31,25 @@ export interface ProceduralCharacterHandle {
 
 const OUTFIT_COLORS: Record<
   OutfitId,
-  { jacket: number; pants: number; accent: number; skin: number }
+  { jacket: number; pants: number; accent: number; skin: number; sleeveless?: boolean; emissive?: boolean }
 > = {
   casual: { jacket: 0x0f172a, pants: 0x1e3a8a, accent: 0xf59e0b, skin: 0xd99b66 },
+  tattoo002: { jacket: 0xd99b66, pants: 0x111827, accent: 0x0f172a, skin: 0xd99b66, sleeveless: true },
+  police: { jacket: 0x1d4ed8, pants: 0x1e293b, accent: 0xfacc15, skin: 0xd99b66 },
+  army: { jacket: 0x3f6212, pants: 0x365314, accent: 0xa3e635, skin: 0xd99b66 },
+  stunt: { jacket: 0xdc2626, pants: 0x18181b, accent: 0xf8fafc, skin: 0xd99b66 },
+  cyber: { jacket: 0x0f172a, pants: 0x1e1b4b, accent: 0x22d3ee, skin: 0xd99b66, emissive: true },
   suit: { jacket: 0x1e293b, pants: 0x0f172a, accent: 0xe11d48, skin: 0xd99b66 },
   swat: { jacket: 0x1e293b, pants: 0x334155, accent: 0x38bdf8, skin: 0xd99b66 },
   punk: { jacket: 0x991b1b, pants: 0x18181b, accent: 0xfacc15, skin: 0xd99b66 },
   soldier: { jacket: 0x3f6212, pants: 0x365314, accent: 0x84cc16, skin: 0xd99b66 },
-  rgb: { jacket: 0x06b6d4, pants: 0x1e1b4b, accent: 0xf43f5e, skin: 0xd99b66 },
+  rgb: { jacket: 0x06b6d4, pants: 0x1e1b4b, accent: 0xf43f5e, skin: 0xd99b66, emissive: true },
 };
 
 /**
  * Ultra-fast, articulated Three.js 3D Character rig (zero .glb clone stalls).
- * Supports unified custom CharacterProfile across every game.
+ * Supports all IBD3D outfits (including Tattoo 002, Police, Army, Stunt, Cyber),
+ * all 8 IBD3D weapons (incl. Shotgun, Sniper, Minigun, Sticky Bomb), scales, dance & ragdoll.
  * Faces -Z by default to match OpenWorld player heading rotY.
  */
 export function createProceduralHeroCharacter(
@@ -92,6 +102,7 @@ export function createProceduralHeroCharacter(
     roughness: 0.35,
     metalness: 0.75,
   });
+  const tattooMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
 
   // Hips / Waist
   const hips = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.24), pantsMat);
@@ -106,6 +117,12 @@ export function createProceduralHeroCharacter(
   const collarStripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.28), accentMat);
   collarStripe.position.set(0, 1.23, 0);
   bodyRoot.add(collarStripe);
+
+  // Tattoo chest/shoulder tribal markings for Tattoo 002 skin
+  const tattooChest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.275), tattooMat);
+  tattooChest.position.set(0, 1.28, -0.005);
+  tattooChest.visible = false;
+  bodyRoot.add(tattooChest);
 
   const shoulderPadL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.26), accentMat);
   shoulderPadL.position.set(-0.28, 1.47, 0);
@@ -124,7 +141,6 @@ export function createProceduralHeroCharacter(
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.28), skinMat);
   headGroup.add(head);
 
-  // Hair / Hat variants
   const hairFade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.31), hairMat);
   hairFade.position.set(0, 0.13, 0.01);
 
@@ -217,7 +233,10 @@ export function createProceduralHeroCharacter(
   armMeshL.position.y = -0.26;
   const handL = new THREE.Mesh(handGeo, skinMat);
   handL.position.y = -0.56;
-  armL.add(armMeshL, handL);
+  const armTatL = new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.22, 0.168), tattooMat);
+  armTatL.position.y = -0.24;
+  armTatL.visible = false;
+  armL.add(armMeshL, handL, armTatL);
 
   const armR = new THREE.Group();
   armR.position.set(0.32, 1.42, 0);
@@ -225,7 +244,10 @@ export function createProceduralHeroCharacter(
   armMeshR.position.y = -0.26;
   const handR = new THREE.Mesh(handGeo, skinMat);
   handR.position.y = -0.56;
-  armR.add(armMeshR, handR);
+  const armTatR = new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.22, 0.168), tattooMat);
+  armTatR.position.y = -0.24;
+  armTatR.visible = false;
+  armR.add(armMeshR, handR, armTatR);
 
   // 3D Weapon Meshes attached to Right Hand
   const weaponGroup = new THREE.Group();
@@ -243,8 +265,9 @@ export function createProceduralHeroCharacter(
     roughness: 0.45,
     metalness: 0.25,
   });
+  const stickyLedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
 
-  // Pistol (slide + grip)
+  // 1. Pistol
   const pistolGroup = new THREE.Group();
   const pistolSlide = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.075, 0.26), darkGunSteelMat);
   const pistolGrip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.13, 0.08), woodGunMat);
@@ -253,7 +276,23 @@ export function createProceduralHeroCharacter(
   pistolGroup.add(pistolSlide, pistolGrip);
   pistolGroup.visible = false;
 
-  // Detailed Iconic AK-47 Rifle (Wood Stock, Receiver, Pistol Grip, Curved Banana Mag, Handguard, Gas Tube, Barrel, Front Sight)
+  // 2. Shotgun (pump-action)
+  const shotgunGroup = new THREE.Group();
+  const sgBody = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.1, 0.42), darkGunSteelMat);
+  const sgStock = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.12, 0.24), woodGunMat);
+  sgStock.position.set(0, -0.04, 0.26);
+  sgStock.rotation.x = 0.18;
+  const sgBarrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.024, 0.024, 0.46, 8).rotateX(Math.PI / 2),
+    darkGunSteelMat
+  );
+  sgBarrel.position.set(0, 0.02, -0.35);
+  const sgPump = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 0.2), woodGunMat);
+  sgPump.position.set(0, -0.025, -0.26);
+  shotgunGroup.add(sgBody, sgStock, sgBarrel, sgPump);
+  shotgunGroup.visible = false;
+
+  // 3. AK-47 Rifle
   const akGroup = new THREE.Group();
   const akReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.11, 0.34), darkGunSteelMat);
   const akStock = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.125, 0.26), woodGunMat);
@@ -262,14 +301,12 @@ export function createProceduralHeroCharacter(
   const akGrip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.14, 0.075), woodGunMat);
   akGrip.position.set(0, -0.1, 0.09);
   akGrip.rotation.x = 0.28;
-  // Curved banana magazine (2-segment curved steel clip)
   const akMagTop = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.13, 0.085), darkGunSteelMat);
   akMagTop.position.set(0, -0.11, -0.06);
   akMagTop.rotation.x = -0.18;
   const akMagBot = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.12, 0.08), darkGunSteelMat);
   akMagBot.position.set(0, -0.21, -0.095);
   akMagBot.rotation.x = -0.45;
-  // Wooden front handguard + upper gas tube
   const akHandguard = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.09, 0.24), woodGunMat);
   akHandguard.position.set(0, 0.005, -0.27);
   const akGasTube = new THREE.Mesh(
@@ -277,7 +314,6 @@ export function createProceduralHeroCharacter(
     darkGunSteelMat
   );
   akGasTube.position.set(0, 0.06, -0.27);
-  // Long steel barrel + front sight post + muzzle brake
   const akBarrel = new THREE.Mesh(
     new THREE.CylinderGeometry(0.017, 0.019, 0.34, 8).rotateX(Math.PI / 2),
     darkGunSteelMat
@@ -285,25 +321,64 @@ export function createProceduralHeroCharacter(
   akBarrel.position.set(0, 0.022, -0.49);
   const akSight = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.065, 0.03), darkGunSteelMat);
   akSight.position.set(0, 0.065, -0.58);
-  akGroup.add(
-    akReceiver,
-    akStock,
-    akGrip,
-    akMagTop,
-    akMagBot,
-    akHandguard,
-    akGasTube,
-    akBarrel,
-    akSight
-  );
+  akGroup.add(akReceiver, akStock, akGrip, akMagTop, akMagBot, akHandguard, akGasTube, akBarrel, akSight);
   akGroup.visible = false;
 
+  // 4. Sniper Rifle (long fluted barrel + optic scope)
+  const sniperGroup = new THREE.Group();
+  const snBody = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.1, 0.44), darkGunSteelMat);
+  const snBarrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.015, 0.018, 0.68, 8).rotateX(Math.PI / 2),
+    darkGunSteelMat
+  );
+  snBarrel.position.set(0, 0.02, -0.52);
+  const snScope = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.036, 0.032, 0.32, 8).rotateX(Math.PI / 2),
+    gunMetalMat
+  );
+  snScope.position.set(0, 0.095, -0.05);
+  const snStock = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.12, 0.3), darkGunSteelMat);
+  snStock.position.set(0, -0.02, 0.3);
+  sniperGroup.add(snBody, snBarrel, snScope, snStock);
+  sniperGroup.visible = false;
+
+  // 5. Minigun (rotary multi-barrel + drum)
+  const minigunGroup = new THREE.Group();
+  const mgDrum = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.13, 0.13, 0.28, 10).rotateX(Math.PI / 2),
+    darkGunSteelMat
+  );
+  mgDrum.position.set(0, -0.04, 0.04);
+  const mgBarrels = new THREE.Group();
+  mgBarrels.position.set(0, -0.02, -0.38);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const b = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.015, 0.62, 6).rotateX(Math.PI / 2),
+      gunMetalMat
+    );
+    b.position.set(Math.cos(a) * 0.055, Math.sin(a) * 0.055, 0);
+    mgBarrels.add(b);
+  }
+  minigunGroup.add(mgDrum, mgBarrels);
+  minigunGroup.visible = false;
+
+  // 6. RPG / Bazooka
   const rpgMesh = new THREE.Mesh(
     new THREE.CylinderGeometry(0.07, 0.08, 0.92, 8).rotateX(Math.PI / 2),
     new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.45 })
   );
   rpgMesh.visible = false;
 
+  // 7. Sticky Bomb C4 pack
+  const stickyGroup = new THREE.Group();
+  const c4Block = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.07, 0.22), darkGunSteelMat);
+  const c4Led = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.025, 0.05), stickyLedMat);
+  c4Led.position.set(0, 0.04, -0.04);
+  stickyGroup.add(c4Block, c4Led);
+  stickyGroup.visible = false;
+
+  // 8. Frag Grenade
   const grenadeHandGroup = new THREE.Group();
   const gBody = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 8), grenadeMat);
   const gPin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.04), gunMetalMat);
@@ -311,10 +386,20 @@ export function createProceduralHeroCharacter(
   grenadeHandGroup.add(gBody, gPin);
   grenadeHandGroup.visible = false;
 
-  weaponGroup.add(pistolGroup, akGroup, rpgMesh, grenadeHandGroup);
+  weaponGroup.add(
+    pistolGroup,
+    shotgunGroup,
+    akGroup,
+    sniperGroup,
+    minigunGroup,
+    rpgMesh,
+    stickyGroup,
+    grenadeHandGroup
+  );
   bodyRoot.add(armL, armR);
 
   let activeProfile: CharacterProfile | undefined = initialProfile;
+  let currentOutfit: OutfitId = initialOutfit;
 
   const applyProfile = (profile?: CharacterProfile) => {
     activeProfile = profile;
@@ -341,6 +426,9 @@ export function createProceduralHeroCharacter(
     shoulderPadL.visible = profile.outfitStyle === 'racer' || profile.outfitStyle === 'tactical';
     shoulderPadR.visible = shoulderPadL.visible;
     hoodCollar.visible = profile.outfitStyle === 'hoodie';
+    tattooChest.visible = false;
+    armTatL.visible = false;
+    armTatR.visible = false;
 
     hairFade.visible = profile.hairStyle === 'fade';
     hairSpikyGroup.visible = profile.hairStyle === 'spiky';
@@ -360,6 +448,7 @@ export function createProceduralHeroCharacter(
   }
 
   const setOutfit = (outfitId: OutfitId) => {
+    currentOutfit = outfitId;
     if (outfitId === 'casual' && activeProfile) {
       applyProfile(activeProfile);
       return;
@@ -368,13 +457,47 @@ export function createProceduralHeroCharacter(
     jacketMat.color.setHex(pal.jacket);
     pantsMat.color.setHex(pal.pants);
     accentMat.color.setHex(pal.accent);
+
+    if (pal.emissive) {
+      jacketMat.emissive.setHex(pal.jacket);
+      jacketMat.emissiveIntensity = 0.28;
+      accentMat.emissive.setHex(pal.accent);
+      accentMat.emissiveIntensity = 0.55;
+    } else {
+      jacketMat.emissive.setHex(0x000000);
+      jacketMat.emissiveIntensity = 0;
+      accentMat.emissive.setHex(0x000000);
+      accentMat.emissiveIntensity = 0;
+    }
+
+    const isTattoo = outfitId === 'tattoo002';
+    tattooChest.visible = isTattoo;
+    armTatL.visible = isTattoo;
+    armTatR.visible = isTattoo;
+    shoulderPadL.visible = outfitId === 'stunt' || outfitId === 'swat' || outfitId === 'army';
+    shoulderPadR.visible = shoulderPadL.visible;
+    capGroup.visible = outfitId === 'police' || activeProfile?.hairStyle === 'cap';
+    if (outfitId === 'police') {
+      hairFade.visible = false;
+      helmetGroup.visible = false;
+    }
+    cyberVisor.visible = outfitId === 'cyber';
   };
 
   const setWeapon = (weapon: WeaponId) => {
     pistolGroup.visible = weapon === 'pistol';
+    shotgunGroup.visible = weapon === 'shotgun';
     akGroup.visible = weapon === 'ak47';
+    sniperGroup.visible = weapon === 'sniper';
+    minigunGroup.visible = weapon === 'minigun';
     rpgMesh.visible = weapon === 'rpg';
+    stickyGroup.visible = weapon === 'stickybomb';
     grenadeHandGroup.visible = weapon === 'grenade';
+  };
+
+  const setScaleMode = (scaleMode: PlayerScaleMode) => {
+    const f = scaleMode === 'small' ? 0.56 : scaleMode === 'giant' ? 2.05 : 1.0;
+    root.scale.setScalar(f);
   };
 
   let smoothAim = 0;
@@ -386,23 +509,45 @@ export function createProceduralHeroCharacter(
     stride: number,
     opts?: {
       ridingBike?: boolean;
+      ridingCreature?: boolean;
       seatedCar?: boolean;
       seatIsDriver?: boolean;
       airborne?: boolean;
       aiming?: boolean;
       punching?: boolean;
+      dancing?: boolean;
+      ragdoll?: boolean;
       rgbMode?: boolean;
       elapsedSec?: number;
     }
   ) => {
-    if (opts?.rgbMode) {
-      const hue = ((opts.elapsedSec || 0) * 0.45) % 1;
+    const t = opts?.elapsedSec || 0;
+    if (opts?.rgbMode || currentOutfit === 'rgb') {
+      const hue = (t * 0.45) % 1;
       jacketMat.color.setHSL(hue, 0.85, 0.48);
     }
+    if (stickyGroup.visible) {
+      stickyLedMat.color.setHex(Math.floor(t * 4) % 2 === 0 ? 0xef4444 : 0x450a0a);
+    }
+    if (minigunGroup.visible && opts?.aiming) {
+      mgBarrels.rotation.z += dt * 18;
+    }
+
+    if (opts?.ragdoll) {
+      bodyRoot.position.y = 0.52;
+      bodyRoot.rotation.set(Math.PI / 2, 0, Math.sin(t * 14) * 0.35);
+      legL.rotation.set(0.4, 0, -0.35);
+      legR.rotation.set(-0.35, 0, 0.35);
+      armL.rotation.set(-0.8, 0, -0.6);
+      armR.rotation.set(0.6, 0, 0.6);
+      return;
+    }
+    bodyRoot.rotation.z = 0;
 
     if (opts?.ridingBike) {
       bodyRoot.position.y = -0.56;
       bodyRoot.rotation.x = opts.seatIsDriver === false ? -0.14 : -0.24;
+      bodyRoot.rotation.y = 0;
       legL.rotation.set(0.95, 0, -0.2);
       legR.rotation.set(0.95, 0, 0.2);
       armL.rotation.x = opts.seatIsDriver === false ? 0.72 : 1.05;
@@ -410,9 +555,21 @@ export function createProceduralHeroCharacter(
       return;
     }
 
+    if (opts?.ridingCreature) {
+      bodyRoot.position.y = -0.54;
+      bodyRoot.rotation.x = -0.12;
+      bodyRoot.rotation.y = 0;
+      legL.rotation.set(0.75, 0, -0.45);
+      legR.rotation.set(0.75, 0, 0.45);
+      armL.rotation.x = 0.92;
+      armR.rotation.x = 0.92;
+      return;
+    }
+
     if (opts?.seatedCar) {
       bodyRoot.position.y = -0.68;
       bodyRoot.rotation.x = 0.04;
+      bodyRoot.rotation.y = 0;
       legL.rotation.set(1.42, 0, 0);
       legR.rotation.set(1.42, 0, 0);
       armL.rotation.x = opts.seatIsDriver ? 1.15 : 0.48;
@@ -420,9 +577,23 @@ export function createProceduralHeroCharacter(
       return;
     }
 
+    if (opts?.dancing) {
+      const beat = t * 9.5;
+      bodyRoot.position.y = Math.abs(Math.sin(beat)) * 0.14;
+      bodyRoot.rotation.x = Math.sin(beat * 0.5) * 0.12;
+      bodyRoot.rotation.y = Math.sin(beat * 0.5) * 0.45;
+      legL.rotation.set(Math.sin(beat) * 0.45, 0, -0.15);
+      legR.rotation.set(-Math.sin(beat) * 0.45, 0, 0.15);
+      armL.rotation.set(-Math.PI * 0.55 + Math.sin(beat * 2) * 0.55, 0, -0.45);
+      armR.rotation.set(-Math.PI * 0.55 - Math.sin(beat * 2) * 0.55, 0, 0.45);
+      return;
+    }
+
     bodyRoot.rotation.x = 0;
     legL.rotation.z = 0;
     legR.rotation.z = 0;
+    armL.rotation.z = 0;
+    armR.rotation.z = 0;
     const isMoving = speedNorm > 0.06;
     const swing = isMoving ? Math.sin(stride) * 0.72 * Math.min(1, speedNorm) : 0;
     const bob = isMoving
@@ -435,6 +606,7 @@ export function createProceduralHeroCharacter(
       legR.rotation.x = -0.35;
       armL.rotation.x = -0.6;
       armR.rotation.x = -0.6;
+      bodyRoot.rotation.y = 0;
     } else {
       legL.rotation.x = swing;
       legR.rotation.x = -swing;
@@ -466,12 +638,15 @@ export function createProceduralHeroCharacter(
     woodGunMat.dispose();
     darkGunSteelMat.dispose();
     grenadeMat.dispose();
+    tattooMat.dispose();
+    stickyLedMat.dispose();
   };
 
   return {
     root,
     setOutfit,
     setWeapon,
+    setScaleMode,
     applyProfile,
     update,
     dispose,
