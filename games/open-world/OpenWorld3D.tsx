@@ -1000,7 +1000,19 @@ export default function OpenWorld3D({
       grp.rotation.y = r.rotY;
       return grp;
     };
-    for (const r of layout.ramps) scene.add(makeRampMesh(r));
+    for (const r of layout.ramps) {
+      scene.add(
+        makeRampMesh({
+          x: r.x,
+          z: r.z,
+          w: r.w,
+          l: r.l,
+          h: r.h,
+          rotY: r.rotY,
+          color: r.color,
+        })
+      );
+    }
     const dynamicRampMeshes = new Map<number, THREE.Group>();
     const rgsPropMeshes = new Map<number, THREE.Group>();
 
@@ -1963,7 +1975,7 @@ export default function OpenWorld3D({
       ownedTex.forEach((t) => t.dispose());
       studio.dispose();
     };
-  }, [buildLocalInputPayload, controller, isHost, layout, localPlayerId]);
+  }, [buildLocalInputPayload, controller, isHost, layout, localPlayerId, sampleAnalogControls]);
 
   let nearestVeh: OpenWorldVehicle | null = null;
   let nearestVehDist = Infinity;

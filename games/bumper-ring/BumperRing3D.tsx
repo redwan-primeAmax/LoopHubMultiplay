@@ -66,7 +66,9 @@ export default function BumperRing3D({
     ramLocalQueued: false,
   });
   const roomPlayersRef = useRef(room.players);
-  roomPlayersRef.current = room.players;
+  useEffect(() => {
+    roomPlayersRef.current = room.players;
+  }, [room.players]);
 
   // Live Join-in-Progress & Kick/Leave Roster Sync on Host
   useEffect(() => {

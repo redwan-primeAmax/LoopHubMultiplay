@@ -19,7 +19,6 @@ export default function GameActivityLog({ controller }: GameActivityLogProps) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    setEntries(controller.getActivityLogs());
     const unsub = controller.subscribeActivityLog((next) => {
       setEntries(next);
       setNow(Date.now());

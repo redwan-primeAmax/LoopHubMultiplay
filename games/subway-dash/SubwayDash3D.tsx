@@ -84,7 +84,9 @@ export default function SubwayDash3D({
   const localGuestActionRef = useRef<SubwayInputAction>({});
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const roomPlayersRef = useRef(room.players);
-  roomPlayersRef.current = room.players;
+  useEffect(() => {
+    roomPlayersRef.current = room.players;
+  }, [room.players]);
 
   // Live Join-in-Progress & Kick/Leave Roster Sync on Host
   useEffect(() => {

@@ -38,11 +38,20 @@ export default function CharacterEditorModal({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const charHandleRef = useRef<ProceduralCharacterHandle | null>(null);
   const dragRotRef = useRef({ dragging: false, lastX: 0, yaw: 0.35 });
+  const initialProfileRef = useRef(initialProfile);
+  useEffect(() => {
+    initialProfileRef.current = initialProfile;
+  }, [initialProfile]);
 
   useEffect(() => {
-    if (open) {
-      setDraft(initialProfile);
-    }
+    if (!open) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setDraft(initialProfile);
+    });
+    return () => {
+      active = false;
+    };
   }, [open, initialProfile]);
 
   useEffect(() => {
@@ -95,7 +104,7 @@ export default function CharacterEditorModal({
     ring.position.y = 0.01;
     scene.add(pedestal, ring);
 
-    const character = createProceduralHeroCharacter('casual', false, initialProfile);
+    const character = createProceduralHeroCharacter('casual', false, initialProfileRef.current);
     character.root.rotation.y = Math.PI + dragRotRef.current.yaw;
     scene.add(character.root);
     charHandleRef.current = character;

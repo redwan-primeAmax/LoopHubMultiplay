@@ -121,10 +121,6 @@ export default function GameChatInbox({
 
   useEffect(() => {
     activePanelRef.current = activePanel;
-    if (activePanel === 'chat') {
-      setUnreadCount(0);
-      setIncomingToast(null);
-    }
   }, [activePanel]);
 
   useEffect(() => {
@@ -195,7 +191,6 @@ export default function GameChatInbox({
   );
 
   useEffect(() => {
-    setMessages(controller.getChatHistory());
     const unsubChat = controller.subscribeChat((msg, history) => {
       setMessages(history);
       const isFromOtherHuman = msg.senderId !== localPlayerId;
@@ -405,7 +400,16 @@ export default function GameChatInbox({
           data-testid="game-inbox-btn"
           aria-label="Open Player Inbox"
           title="Player Text & Voice Inbox (Humans Only)"
-          onClick={() => setActivePanel((p) => (p === 'chat' ? 'none' : 'chat'))}
+          onClick={() =>
+            setActivePanel((p) => {
+              const next = p === 'chat' ? 'none' : 'chat';
+              if (next === 'chat') {
+                setUnreadCount(0);
+                setIncomingToast(null);
+              }
+              return next;
+            })
+          }
           className={`relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border shadow-xl transition-transform active:scale-95 ${
             chatOpen
               ? 'border-amber-300 bg-amber-500 text-slate-950'
@@ -453,6 +457,8 @@ export default function GameChatInbox({
               if (incomingToast.kind === 'voice') {
                 playVoiceMessage(incomingToast, true);
               }
+              setUnreadCount(0);
+              setIncomingToast(null);
               setActivePanel('chat');
             }}
             className="flex max-w-[180px] sm:max-w-[215px] items-center gap-1.5 rounded-xl border border-amber-400/50 bg-[#070D19]/95 px-2.5 py-1.5 text-left text-[11px] text-white shadow-xl"

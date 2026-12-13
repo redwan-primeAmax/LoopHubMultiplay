@@ -90,44 +90,44 @@ export default function ArcadeHub({
 
   // Restore saved Player Name, Character Profile & URL/last Room Code across reloads
   useEffect(() => {
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const urlRoom = (urlParams.get('room') || '').trim().toUpperCase();
-      const urlGame = (urlParams.get('game') || '').trim();
-      if (urlGame) {
-        setActiveGamePreset(urlGame);
-      }
-
-      const savedName = window.localStorage.getItem(STORAGE_PLAYER_NAME);
-      if (savedName && savedName.trim()) {
-        setPlayerName(savedName);
-      } else if (urlRoom || initialRoomCode) {
-        setPlayerName('Player 2');
-      }
-
-      const effectiveRoom = urlRoom || initialRoomCode;
-      if (effectiveRoom) {
-        setCodeInput(effectiveRoom.toUpperCase());
-      } else {
-        const savedCode = window.localStorage.getItem(STORAGE_LAST_ROOM_CODE);
-        if (savedCode && savedCode.trim()) {
-          setCodeInput(savedCode.toUpperCase());
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlRoom = (urlParams.get('room') || '').trim().toUpperCase();
+        const urlGame = (urlParams.get('game') || '').trim();
+        if (urlGame) {
+          setActiveGamePreset(urlGame);
         }
-      }
-      const loadedProfile = loadCharacterProfile();
-      setCharacterProfile(loadedProfile);
-      controller.updateLocalAvatar(loadedProfile);
-    } catch {
-      // Ignore storage access errors in private browsing
-    }
-  }, [initialRoomCode, controller]);
 
-  // If kicked or disconnected while in lobby/playing, return cleanly to home
-  useEffect(() => {
-    if (!room && activeView !== 'home') {
-      setActiveView('home');
-    }
-  }, [room, activeView]);
+        const savedName = window.localStorage.getItem(STORAGE_PLAYER_NAME);
+        if (savedName && savedName.trim()) {
+          setPlayerName(savedName);
+        } else if (urlRoom || initialRoomCode) {
+          setPlayerName('Player 2');
+        }
+
+        const effectiveRoom = urlRoom || initialRoomCode;
+        if (effectiveRoom) {
+          setCodeInput(effectiveRoom.toUpperCase());
+        } else {
+          const savedCode = window.localStorage.getItem(STORAGE_LAST_ROOM_CODE);
+          if (savedCode && savedCode.trim()) {
+            setCodeInput(savedCode.toUpperCase());
+          }
+        }
+        const loadedProfile = loadCharacterProfile();
+        setCharacterProfile(loadedProfile);
+        controller.updateLocalAvatar(loadedProfile);
+      } catch {
+        // Ignore storage access errors in private browsing
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialRoomCode, controller]);
 
   const handlePlayerNameChange = (nextName: string) => {
     setPlayerName(nextName);

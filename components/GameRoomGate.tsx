@@ -88,12 +88,19 @@ export default function GameRoomGate({
 
   useEffect(() => {
     if (initialRoomCode) return;
-    try {
-      const saved = window.localStorage.getItem('lanplay_last_room_code');
-      if (saved && saved.trim()) setCodeInput(saved.toUpperCase());
-    } catch {
-      // Ignore storage error
-    }
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const saved = window.localStorage.getItem('lanplay_last_room_code');
+        if (saved && saved.trim()) setCodeInput(saved.toUpperCase());
+      } catch {
+        // Ignore storage error
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [initialRoomCode]);
 
   const updateCodeInput = (val: string) => {

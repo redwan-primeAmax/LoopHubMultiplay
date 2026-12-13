@@ -9,16 +9,17 @@ export function useLocalRoomDiscovery(enabled = true): {
   scanning: boolean;
 } {
   const [rooms, setRooms] = useState<DiscoveredLocalRoom[]>([]);
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(enabled);
 
   useEffect(() => {
     if (!enabled) {
-      setScanning(false);
       return;
     }
 
     let cancelled = false;
-    setScanning(true);
+    queueMicrotask(() => {
+      if (!cancelled) setScanning(true);
+    });
 
     const localMap = new Map<string, DiscoveredLocalRoom>();
     const lanMap = new Map<string, DiscoveredLocalRoom>();

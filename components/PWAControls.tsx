@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { CheckCircle2, Download, Globe, Smartphone, WifiOff, X } from 'lucide-react';
 import { BASE_PATH, withBasePath } from '@/lib/basePath';
 
@@ -26,19 +26,23 @@ export function usePWAInstall() {
   >('chrome');
 
   useEffect(() => {
-    const standalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(standalone);
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      const standalone =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+      setIsInstalled(standalone);
 
-    const ua = window.navigator.userAgent.toLowerCase();
-    if (/opr\/|opera/.test(ua)) setBrowserName('opera');
-    else if (/edg\//.test(ua)) setBrowserName('edge');
-    else if (/firefox|fxios/.test(ua)) setBrowserName('firefox');
-    else if (/iphone|ipad|ipod/.test(ua) || (/safari/.test(ua) && !/chrome|crios/.test(ua))) {
-      setBrowserName('safari');
-    } else if (/chrome|crios/.test(ua)) setBrowserName('chrome');
-    else setBrowserName('other');
+      const ua = window.navigator.userAgent.toLowerCase();
+      if (/opr\/|opera/.test(ua)) setBrowserName('opera');
+      else if (/edg\//.test(ua)) setBrowserName('edge');
+      else if (/firefox|fxios/.test(ua)) setBrowserName('firefox');
+      else if (/iphone|ipad|ipod/.test(ua) || (/safari/.test(ua) && !/chrome|crios/.test(ua))) {
+        setBrowserName('safari');
+      } else if (/chrome|crios/.test(ua)) setBrowserName('chrome');
+      else setBrowserName('other');
+    });
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -52,6 +56,7 @@ export function usePWAInstall() {
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
     return () => {
+      active = false;
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
     };
@@ -110,20 +115,21 @@ export function PWARegister() {
   return null;
 }
 
-export function OfflineIndicator() {
-  const [isOnline, setIsOnline] = useState(true);
+function subscribeOnlineStatus(callback: () => void) {
+  window.addEventListener('online', callback);
+  window.addEventListener('offline', callback);
+  return () => {
+    window.removeEventListener('online', callback);
+    window.removeEventListener('offline', callback);
+  };
+}
 
-  useEffect(() => {
-    setIsOnline(navigator.onLine);
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
+export function OfflineIndicator() {
+  const isOnline = useSyncExternalStore(
+    subscribeOnlineStatus,
+    () => navigator.onLine,
+    () => true
+  );
 
   if (isOnline) return null;
 
