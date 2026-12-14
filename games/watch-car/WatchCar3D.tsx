@@ -1,9 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
 import LandscapeGameShell from '@/components/LandscapeGameShell';
-import { JoystickVector } from '@/components/VirtualGamepad';
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
 import { createInitialBattleSnapshot, stepBattleWorld } from './engine';
@@ -19,8 +17,6 @@ interface WatchCar3DProps {
   isHost: boolean;
   onExitToLobby: () => void;
 }
-
-const _camDir = new THREE.Vector3();
 
 function detectInitialQuality(): QualityPreset {
   if (typeof window === 'undefined') return 'low';
@@ -45,7 +41,7 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
   const controlModeRef = useRef<WatchControlMode>('direct');
   const guideOpenRef = useRef(false);
   const keysRef = useRef<Set<string>>(new Set());
-  const joystickRef = useRef<JoystickVector>({ x: 0, y: 0 });
+  const touchDriveRef = useRef({ gas: false, brake: false, left: false, right: false });
   const pendingSkillRef = useRef<SkillId | null>(null);
   const pendingDodgeRef = useRef<-1 | 0 | 1>(0);
 
@@ -102,13 +98,16 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
     pendingDodgeRef.current = dir;
   }, []);
 
-  const handleJoystickMove = useCallback((vec: JoystickVector) => {
-    joystickRef.current = vec;
-    if (controlModeRef.current === 'watch' && (Math.abs(vec.x) > 0.15 || Math.abs(vec.y) > 0.15)) {
-      controlModeRef.current = 'direct';
-      setControlMode('direct');
-    }
-  }, []);
+  const handleTouchDriveChange = useCallback(
+    (key: 'gas' | 'brake' | 'left' | 'right', held: boolean) => {
+      touchDriveRef.current[key] = held;
+      if (held && controlModeRef.current === 'watch') {
+        controlModeRef.current = 'direct';
+        setControlMode('direct');
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -183,18 +182,14 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
       const world = worldRef.current;
       if (!guideOpenRef.current) {
         const keys = keysRef.current;
-        const joy = joystickRef.current;
+        const touch = touchDriveRef.current;
         let throttle = 0;
         let steer = 0;
 
-        if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
-        else if (keys.has('KeyS') || keys.has('ArrowDown')) throttle = -1;
-
-        if (keys.has('KeyA') || keys.has('ArrowLeft')) steer = -1;
-        else if (keys.has('KeyD') || keys.has('ArrowRight')) steer = 1;
-
-        mgr.camera.getWorldDirection(_camDir);
-        const camLen = Math.hypot(_camDir.x, _camDir.z) || 1;
+        if (keys.has('KeyW') || keys.has('ArrowUp') || touch.gas) throttle += 1;
+        if (keys.has('KeyS') || keys.has('ArrowDown') || touch.brake) throttle -= 1;
+        if (keys.has('KeyA') || keys.has('ArrowLeft') || touch.left) steer -= 1;
+        if (keys.has('KeyD') || keys.has('ArrowRight') || touch.right) steer += 1;
 
         const skill = pendingSkillRef.current;
         pendingSkillRef.current = null;
@@ -203,16 +198,7 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
 
         stepBattleWorld(
           world,
-          {
-            throttle,
-            steer,
-            dodgeDir: dodge,
-            triggerSkill: skill,
-            joyX: throttle === 0 && steer === 0 ? joy.x : 0,
-            joyY: throttle === 0 && steer === 0 ? joy.y : 0,
-            camFx: _camDir.x / camLen,
-            camFz: _camDir.z / camLen,
-          },
+          { throttle, steer, dodgeDir: dodge, triggerSkill: skill },
           controlModeRef.current,
           dt
         );
@@ -262,7 +248,7 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
           onExitToLobby={onExitToLobby}
           onTriggerSkill={handleTriggerSkill}
           onDodge={handleDodge}
-          onJoystickMove={handleJoystickMove}
+          onTouchDriveChange={handleTouchDriveChange}
           onPlayAgain={handlePlayAgain}
         />
       </div>
