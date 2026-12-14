@@ -16,6 +16,8 @@ import {
   createDhakaLandmarks,
   createDhakaSideBuilding,
   createDhakaTreeAndLamp,
+  createCrossroadBlock,
+  createFootpathCluster,
   createStreetBunting,
   createElectricPoleMesh,
   createMetroTrainMesh,
@@ -94,18 +96,8 @@ export function createBaperSceneRuntime(
   road.rotation.x = -Math.PI / 2;
   scene.add(road);
 
-  const footpathGeo = new THREE.BoxGeometry(4.4, 0.18, 420);
-  const curbStripeGeo = new THREE.BoxGeometry(0.45, 0.22, 420);
-  for (const sx of [-17.8, 17.8]) {
-    const fp = new THREE.Mesh(footpathGeo, pool.footpathMat);
-    fp.position.set(sx, 0.09, 0);
-    scene.add(fp);
-  }
-  for (const cx of [-15.65, 15.65]) {
-    const cs = new THREE.Mesh(curbStripeGeo, pool.curbStripeMat);
-    cs.position.set(cx, 0.11, 0);
-    scene.add(cs);
-  }
+  const footpathGeo = new THREE.BoxGeometry(4.4, 0.18, 30);
+  const curbStripeGeo = new THREE.BoxGeometry(0.45, 0.22, 30);
   extraDisposables.push(() => {
     groundGeo.dispose(); groundMat.dispose();
     roadGeo.dispose(); roadMat.dispose();
@@ -122,7 +114,11 @@ export function createBaperSceneRuntime(
   const ekusheyGreen = pool.getPaintMat('#059669');
   for (let z = 0; z < BAPER_LOOP_LEN; z += 30) {
     const seg = new THREE.Group();
-    if (!isDividerBreak(z)) {
+    const isFourWay = z % 180 === 0;
+    const isTwoRoad = z % 180 === 90;
+    const isIntersection = isFourWay || isTwoRoad;
+
+    if (!isDividerBreak(z) && !isIntersection) {
       const div = new THREE.Mesh(pool.unitBox, pool.curbStripeMat);
       div.scale.set(1.2, 0.48, 22);
       div.position.set(0, 0.24, 0);
@@ -144,7 +140,6 @@ export function createBaperSceneRuntime(
     pier.scale.set(1.45, 9.6, 1.45);
     pier.position.set(0, 4.8, 0);
     seg.add(pier);
-    // Folk-art Dhaka mural wrap + Ekushey red-green band on metro pillars
     const mural = new THREE.Mesh(pool.unitBox, pool.metroMuralMat);
     mural.scale.set(1.52, 3.6, 1.52);
     mural.position.set(0, 3.2, 0);
@@ -157,23 +152,58 @@ export function createBaperSceneRuntime(
     deck.scale.set(4.8, 0.85, 30);
     deck.position.set(0, 9.9, 0);
     seg.add(deck);
-    // Footpath Krishnochura / Green Trees
-    const treeL = createDhakaTreeAndLamp(pool, (z / 30) % 3 === 0);
-    treeL.position.set(-18.6, 0.16, 10);
-    const treeR = createDhakaTreeAndLamp(pool, (z / 30) % 4 === 1);
-    treeR.position.set(18.6, 0.16, -10);
-    seg.add(treeL, treeR);
-    // Continuous Dhaka shopfronts & buildings on both sides every 30m
-    const bL = createDhakaSideBuilding(pool, Math.floor(z / 30) + 3, -1, extraDisposables);
-    bL.position.set(-25.5, 0, 0);
-    seg.add(bL);
-    const bR = createDhakaSideBuilding(pool, Math.floor(z / 30) + 7, 1, extraDisposables);
-    bR.position.set(25.5, 0, 0);
-    seg.add(bR);
-    if (z % 60 === 0) {
-      const bunting = createStreetBunting(pool);
-      bunting.position.set(0, 0, 12);
-      seg.add(bunting);
+
+    if (isIntersection) {
+      seg.add(createCrossroadBlock(pool, isFourWay, extraDisposables));
+      if (isTwoRoad) {
+        const fpL = new THREE.Mesh(footpathGeo, pool.footpathMat);
+        fpL.position.set(-17.8, 0.09, 0);
+        const csL = new THREE.Mesh(curbStripeGeo, pool.curbStripeMat);
+        csL.position.set(-15.65, 0.11, 0);
+        seg.add(fpL, csL);
+        for (const subZ of [-7.5, 7.5]) {
+          const bL = createDhakaSideBuilding(pool, Math.floor(z / 30) + (subZ > 0 ? 1 : 2), -1, extraDisposables);
+          bL.position.set(-25.2, 0, subZ);
+          seg.add(bL);
+        }
+      }
+    } else {
+      for (const sx of [-17.8, 17.8]) {
+        const fp = new THREE.Mesh(footpathGeo, pool.footpathMat);
+        fp.position.set(sx, 0.09, 0);
+        seg.add(fp);
+      }
+      for (const cx of [-15.65, 15.65]) {
+        const cs = new THREE.Mesh(curbStripeGeo, pool.curbStripeMat);
+        cs.position.set(cx, 0.11, 0);
+        seg.add(cs);
+      }
+      // Zero-gap continuous buildings (2 x 15m per 30m segment) + footpath shops, umbrellas & poles
+      const treeL = createDhakaTreeAndLamp(pool, (z / 30) % 3 === 0);
+      treeL.position.set(-19.0, 0.16, 11);
+      const treeR = createDhakaTreeAndLamp(pool, (z / 30) % 4 === 1);
+      treeR.position.set(19.0, 0.16, -11);
+      seg.add(treeL, treeR);
+
+      const fpL = createFootpathCluster(pool, Math.floor(z / 30) + 1, -1);
+      fpL.position.set(-17.4, 0.18, -3);
+      const fpR = createFootpathCluster(pool, Math.floor(z / 30) + 2, 1);
+      fpR.position.set(17.4, 0.18, 3);
+      seg.add(fpL, fpR);
+
+      for (const subZ of [-7.5, 7.5]) {
+        const bL = createDhakaSideBuilding(pool, Math.floor(z / 15) + (subZ > 0 ? 3 : 5), -1, extraDisposables);
+        bL.position.set(-25.2, 0, subZ);
+        seg.add(bL);
+        const bR = createDhakaSideBuilding(pool, Math.floor(z / 15) + (subZ > 0 ? 7 : 9), 1, extraDisposables);
+        bR.position.set(25.2, 0, subZ);
+        seg.add(bR);
+      }
+      if (z % 60 === 30) {
+        const bunting = createStreetBunting(pool);
+        bunting.position.set(0, 0, 0);
+        seg.add(bunting);
+      }
     }
     scene.add(seg);
     loopSegs.push({ worldZ: z, group: seg });
@@ -342,12 +372,20 @@ export function createBaperSceneRuntime(
         m.group.rotation.y = tf.dir > 0 ? Math.PI : 0;
       });
 
-      snap.props.forEach((pr) => {
+      snap.props.forEach((pr, idx) => {
         const entry = propMeshes.get(pr.id);
         if (!entry) return;
         const relZ = wrappedDeltaZ(pr.z, refZ);
         entry.group.visible = Math.abs(relZ) < 185 && !pr.smashed;
-        entry.group.position.set(pr.x, 0, relZ);
+        const walkY = pr.kind === 'pedestrian' ? Math.abs(Math.sin(elapsedMs * 0.009 + idx)) * 0.14 : 0;
+        entry.group.position.set(pr.x, walkY, relZ);
+        if (pr.kind === 'pedestrian') {
+          if (pr.id.startsWith('ped_jay_')) {
+            entry.group.rotation.y = (pr.speed ?? 1) > 0 ? Math.PI / 2 : -Math.PI / 2;
+          } else {
+            entry.group.rotation.y = (pr.speed ?? 1) > 0 ? Math.PI : 0;
+          }
+        }
         if (entry.lampMat) entry.lampMat.color.setHex(snap.signalRed ? 0xef4444 : 0x22c55e);
         if (entry.ring) entry.ring.rotation.z = elapsedMs * 0.002;
       });
@@ -400,7 +438,7 @@ export function createBaperSceneRuntime(
         camera.position.set(localP.x, 28, 8);
         camera.lookAt(localP.x, 0, -10);
       } else if (cameraMode === 5) {
-        camera.position.set(localP.x + Math.sin(elapsedMs * 0.0005) * 14, 15, 16);
+        camera.position.set(localP.x + Math.sin(rYaw) * 14, 15, Math.cos(rYaw) * 16);
         camera.lookAt(localP.x, 1, -6);
       } else {
         const dist = cameraMode === 1 ? 6.6 : 10.5;

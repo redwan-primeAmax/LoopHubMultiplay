@@ -229,17 +229,34 @@ export function createInitialBaperWorld(
   for (let i = 0; i < 6; i++) {
     props.push({ id: `bribe_${i}`, kind: 'bribe_bay', x: 13.1, z: wrapZ(1500 - i * 270), smashed: false, respawnTimer: 0 });
   }
-  const pedShirts = ['#38bdf8', '#f43f5e', '#facc15', '#4ade80', '#c084fc'];
-  for (let i = 0; i < 16; i++) {
+  const pedShirts = ['#38bdf8', '#f43f5e', '#facc15', '#4ade80', '#c084fc', '#fb923c', '#f8fafc'];
+  // 24 footpath walkers in natural clusters
+  for (let i = 0; i < 24; i++) {
     const onLeft = i % 2 === 0;
+    const clusterZ = wrapZ(1640 - Math.floor(i / 2) * 135 - (i % 2) * 9);
     props.push({
-      id: `ped_${i}`,
+      id: `ped_walk_${i}`,
       kind: 'pedestrian',
-      x: onLeft ? -(11.2 + rand() * 3.0) : 11.2 + rand() * 3.0,
-      z: wrapZ(1615 - i * 102),
+      x: onLeft ? -(16.3 + rand() * 1.9) : 16.3 + rand() * 1.9,
+      z: clusterZ,
       smashed: false,
       respawnTimer: 0,
       color: pedShirts[i % pedShirts.length],
+      speed: (i % 3 === 0 ? -1 : 1) * (1.4 + rand() * 0.8),
+    });
+  }
+  // 12 jaywalkers crossing unpredictably around markets/crossings (not everywhere)
+  const jayZones = [1590, 1440, 1270, 1080, 910, 740, 560, 390, 210, 90, 1510, 620];
+  for (let i = 0; i < 12; i++) {
+    props.push({
+      id: `ped_jay_${i}`,
+      kind: 'pedestrian',
+      x: (i % 2 === 0 ? -1 : 1) * (3.5 + rand() * 10),
+      z: wrapZ(jayZones[i]),
+      smashed: false,
+      respawnTimer: 0,
+      color: pedShirts[(i + 2) % pedShirts.length],
+      speed: (i % 2 === 0 ? 1 : -1) * (2.2 + rand() * 1.1),
     });
   }
   // Jatrabari potholes & manholes + Dhaka street events (oborodh, fota, thief)

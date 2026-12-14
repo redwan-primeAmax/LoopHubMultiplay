@@ -423,7 +423,7 @@ export function createDhakaSideBuilding(
   const awningColors = ['#dc2626', '#0284c7', '#059669', '#d97706', '#7c3aed'];
   const w = 10 + (seed % 3) * 1.2;
   const h = 8.5 + (seed % 4) * 1.8;
-  const d = 24;
+  const d = 15.0;
   const faceX = side === -1 ? w * 0.5 + 0.16 : -(w * 0.5 + 0.16);
   const faceRy = side === -1 ? Math.PI / 2 : -Math.PI / 2;
 
@@ -450,10 +450,11 @@ export function createDhakaSideBuilding(
   );
 
   // Bengali shop signboard mounted flush on the shopfront fascia
-  const [bg, border, label] = DHAKA_SHOP_SIGNS[seed % DHAKA_SHOP_SIGNS.length];
+  const sIdx = Math.abs(Math.floor(seed));
+  const [bg, border, label] = DHAKA_SHOP_SIGNS[sIdx % DHAKA_SHOP_SIGNS.length];
   const tex = makeCanvasLabelTexture(bg, border, label);
   const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
-  const geo = new THREE.PlaneGeometry(12.5, 1.45);
+  const geo = new THREE.PlaneGeometry(11.0, 1.45);
   const sign = new THREE.Mesh(geo, mat);
   sign.position.set(faceX + (side === -1 ? 0.12 : -0.12), 3.85, 0);
   sign.rotation.y = faceRy;
@@ -497,5 +498,82 @@ export function createDhakaTreeAndLamp(pool: BaperModelPool, isKrishnochura: boo
   canopy.scale.set(2.9, 2.2, 2.9);
   canopy.position.set(0, 3.7, 0);
   g.add(canopy);
+  return g;
+}
+
+export function createFootpathCluster(pool: BaperModelPool, seed: number, side: -1 | 1): THREE.Group {
+  const g = new THREE.Group();
+  const umbColors = ['#0284c7', '#dc2626', '#16a34a', '#d97706'];
+  // Hawker stall table + product crates + umbrella right on the footpath
+  if (seed % 2 === 0) {
+    addBox(g, pool, pool.tongWoodMat, 1.7, 0.82, 1.25, 0, 0.41, 0);
+    addBox(g, pool, pool.getPaintMat('#ef4444'), 0.45, 0.32, 0.45, -0.35, 0.98, 0.15);
+    addBox(g, pool, pool.getPaintMat('#facc15'), 0.45, 0.28, 0.45, 0.35, 0.96, -0.15);
+    const pole = new THREE.Mesh(pool.unitCyl, pool.chromeMat);
+    pole.scale.set(0.07, 2.35, 0.07);
+    pole.position.set(0, 1.18, 0);
+    g.add(pole);
+    const umb = new THREE.Mesh(pool.unitCone, pool.getPaintMat(umbColors[seed % umbColors.length]));
+    umb.scale.set(2.35, 0.72, 2.35);
+    umb.position.set(0, 2.38, 0);
+    g.add(umb);
+    const vendor = createPedestrianMesh(pool, umbColors[(seed + 1) % umbColors.length]).group;
+    vendor.position.set(side * 0.9, 0, 0.75);
+    g.add(vendor);
+  } else {
+    // Footpath electric utility pole + overhead wire + small dustbin/bench
+    const ep = new THREE.Mesh(pool.unitCyl, pool.poleConcreteMat);
+    ep.scale.set(0.24, 6.8, 0.24);
+    ep.position.set(-side * 0.8, 3.4, 0);
+    g.add(ep);
+    addBox(g, pool, pool.poleConcreteMat, 1.4, 0.12, 0.12, -side * 0.8, 6.4, 0);
+    addBox(g, pool, pool.hairMat, 0.04, 0.04, 30, -side * 0.8, 6.5, 0);
+    addBox(g, pool, pool.getPaintMat('#16a34a'), 0.55, 0.75, 0.55, 0.4, 0.38, 2.4);
+  }
+  return g;
+}
+
+export function createCrossroadBlock(
+  pool: BaperModelPool,
+  isFourWay: boolean,
+  disposables: Array<() => void>
+): THREE.Group {
+  const g = new THREE.Group();
+  const crossRoadMat = pool.getPaintMat('#475569');
+  const zebraMat = pool.getPaintMat('#f8fafc');
+  const branches = isFourWay ? [-1, 1] : [1];
+  for (const dir of branches) {
+    // Flush side-street asphalt starting right at main road edge (x = ±15.6..75)
+    addBox(g, pool, crossRoadMat, 60, 0.04, 20, dir * 45.6, -0.015, 0);
+    // Side-street footpaths & yellow-black curbs along the crossroad edges
+    for (const sz of [-12.2, 12.2]) {
+      addBox(g, pool, pool.footpathMat, 60, 0.18, 4.4, dir * 45.6, 0.09, sz);
+      addBox(g, pool, pool.curbStripeMat, 60, 0.22, 0.45, dir * 45.6, 0.11, sz > 0 ? 10.0 : -10.0);
+    }
+    // Dashed center line down the side street
+    for (let dx = 22; dx <= 64; dx += 10) {
+      addBox(g, pool, zebraMat, 5.5, 0.03, 0.22, dir * dx, 0.02, 0);
+    }
+    // Zebra crosswalk on side street entrance
+    for (let kz = -4; kz <= 4; kz++) {
+      if (kz === 0) continue;
+      addBox(g, pool, zebraMat, 3.0, 0.03, 0.85, dir * 17.6, 0.02, kz * 2.0);
+    }
+  }
+  // White zebra crosswalk stripes on main road approaches (flush with asphalt)
+  for (let zi = -6; zi <= 6; zi++) {
+    if (zi === 0) continue;
+    addBox(g, pool, zebraMat, 0.85, 0.03, 3.2, zi * 2.1, 0.02, -12.4);
+    addBox(g, pool, zebraMat, 0.85, 0.03, 3.2, zi * 2.1, 0.02, 12.4);
+  }
+  // Side-street receding buildings
+  for (const dir of branches) {
+    for (const sz of [-20.2, 20.2]) {
+      const sb = createDhakaSideBuilding(pool, Math.floor(Math.abs(dir * 35 + sz)), sz < 0 ? 1 : -1, disposables);
+      sb.rotation.y = Math.PI / 2;
+      sb.position.set(dir * 34, 0, sz);
+      g.add(sb);
+    }
+  }
   return g;
 }

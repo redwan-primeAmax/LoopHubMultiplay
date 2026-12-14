@@ -129,6 +129,17 @@ export function stepBaperWorld(
     if (pr.kind === 'thief' && thiefActive) {
       return { ...pr, z: wrapZ(pr.z - (pr.speed ?? 15) * dt) };
     }
+    if (pr.kind === 'pedestrian') {
+      const spd = pr.speed ?? 1.6;
+      if (pr.id.startsWith('ped_jay_')) {
+        let nx = pr.x + spd * dt;
+        let nspd = spd;
+        if (nx > 15.2) { nx = 15.2; nspd = -Math.abs(spd); }
+        else if (nx < -15.2) { nx = -15.2; nspd = Math.abs(spd); }
+        return { ...pr, x: nx, speed: nspd };
+      }
+      return { ...pr, z: wrapZ(pr.z + spd * dt) };
+    }
     return pr;
   });
 

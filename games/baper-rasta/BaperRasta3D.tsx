@@ -174,7 +174,7 @@ export default function BaperRasta3D({
       if (e.code === 'KeyH') { seqRef.current.horn += 1; pendingInputRef.current.hornSeq = seqRef.current.horn; const lp = worldRef.current.players.find((pl) => pl.id === localPlayerId); controller.broadcastHorn(lp?.x ?? 0, lp?.z ?? 0, 'car'); }
       if (e.code === 'KeyB') { seqRef.current.bomb += 1; pendingInputRef.current.soundBombSeq = seqRef.current.bomb; }
       if (e.code === 'KeyE') { seqRef.current.swVeh += 1; pendingInputRef.current.switchVehicleSeq = seqRef.current.swVeh; }
-      if (e.code === 'KeyV') setCameraMode((c) => ((c + 1) % 6) as CameraViewMode);
+      if (e.code === 'KeyV') { orbitRef.current.yaw = 0; orbitRef.current.pitch = 0; setCameraMode((c) => ((c + 1) % 6) as CameraViewMode); }
       if (e.code === 'KeyR') setRearGlance(true);
     };
     const up = (e: KeyboardEvent) => {
@@ -316,15 +316,22 @@ export default function BaperRasta3D({
     <LandscapeGameShell gameTitle="Baper Rasta 3D">
       <div
         className="relative h-full w-full overflow-hidden bg-slate-950 select-none"
-        onPointerDown={(e) => { orbitRef.current.active = true; orbitRef.current.lastX = e.clientX; orbitRef.current.lastY = e.clientY; }}
+        onPointerDown={(e) => {
+          if (!(e.target instanceof HTMLCanvasElement)) return;
+          orbitRef.current.active = true;
+          orbitRef.current.lastX = e.clientX;
+          orbitRef.current.lastY = e.clientY;
+        }}
         onPointerMove={(e) => {
           if (!orbitRef.current.active) return;
-          orbitRef.current.yaw = Math.max(-1.4, Math.min(1.4, orbitRef.current.yaw - (e.clientX - orbitRef.current.lastX) * 0.005));
-          orbitRef.current.pitch = Math.max(-0.4, Math.min(0.6, orbitRef.current.pitch + (e.clientY - orbitRef.current.lastY) * 0.004));
+          orbitRef.current.yaw = Math.max(-1.2, Math.min(1.2, orbitRef.current.yaw - (e.clientX - orbitRef.current.lastX) * 0.004));
+          orbitRef.current.pitch = Math.max(-0.35, Math.min(0.45, orbitRef.current.pitch + (e.clientY - orbitRef.current.lastY) * 0.003));
           orbitRef.current.lastX = e.clientX;
           orbitRef.current.lastY = e.clientY;
         }}
         onPointerUp={() => { orbitRef.current.active = false; }}
+        onPointerCancel={() => { orbitRef.current.active = false; }}
+        onPointerLeave={() => { orbitRef.current.active = false; }}
       >
         <div ref={hostRef} className="h-full w-full" />
         {webglError && (
@@ -365,7 +372,7 @@ export default function BaperRasta3D({
           onOpenStandMenu={() => setShowStandMenu(true)}
           onOpenGarage={() => setShowGarage(true)}
           onOpenTouchEditor={() => setShowTouchEditor(true)}
-          onCycleCamera={() => setCameraMode((c) => ((c + 1) % 6) as CameraViewMode)}
+          onCycleCamera={() => { orbitRef.current.yaw = 0; orbitRef.current.pitch = 0; setCameraMode((c) => ((c + 1) % 6) as CameraViewMode); }}
           onCycleWeather={() => {
             seqRef.current.weather += 1;
             pendingInputRef.current.weatherSeq = seqRef.current.weather;
