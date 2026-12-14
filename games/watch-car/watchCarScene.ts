@@ -57,47 +57,51 @@ export class WatchCarSceneManager {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x060b16);
-    this.scene.fog = new THREE.FogExp2(0x060b16, 0.011);
+    this.scene.background = new THREE.Color(0x070d1c);
+    this.scene.fog = new THREE.FogExp2(0x070d1c, 0.009);
 
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 450;
-    this.camera = new THREE.PerspectiveCamera(52, w / h, 0.5, 160);
-    this.camera.position.set(0, 12, 26);
+    this.camera = new THREE.PerspectiveCamera(50, w / h, 0.5, 160);
+    this.camera.position.set(3, 7, 22);
 
-    // Lightweight 2-light setup (ambient + directional)
-    const hemi = new THREE.HemisphereLight(0xbae6fd, 0x0f172a, 1.1);
-    const dir = new THREE.DirectionalLight(0xffffff, 1.25);
-    dir.position.set(16, 28, 18);
-    this.scene.add(hemi, dir);
+    // 3-point stadium lighting for crisp supercar specular highlights
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 1.35);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
+    keyLight.position.set(18, 30, 20);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.75);
+    rimLight.position.set(-18, 14, -18);
+    this.scene.add(hemi, keyLight, rimLight);
 
     // Stadium Arena
     const arena = createStadiumArena(this.scene, cfg.arenaSegments);
     this.arenaEnergyRing = arena.energyRing;
     this.arenaDispose = arena.dispose;
 
-    // Player Bluewill (Cobalt Blue + Pearl White + Cyan Glow)
+    // Player Bluewill (Light/Cobalt Blue + Pearl White Face + Cyan X-Rims)
     this.playerRig = createWatchCarRig({
       isPlayer: true,
-      bodyColor: 0x1d4ed8,
-      trimColor: 0xf8fafc,
+      bodyColor: 0x2563eb,
+      secondaryColor: 0xf8fafc,
+      trimColor: 0x0f172a,
       glowColor: 0x38bdf8,
       eyeHex: '#38bdf8',
     });
     this.scene.add(this.playerRig.root);
 
-    // Rival Blood (Crimson + Obsidian + Red Glow)
+    // Rival Blood (Deep Crimson + Obsidian Black + Fiery Red-Orange Glow)
     this.rivalRig = createWatchCarRig({
       isPlayer: false,
-      bodyColor: 0x991b1b,
-      trimColor: 0x111827,
+      bodyColor: 0xb91c1c,
+      secondaryColor: 0x1e293b,
+      trimColor: 0x090d16,
       glowColor: 0xef4444,
       eyeHex: '#f87171',
     });
     this.scene.add(this.rivalRig.root);
 
     // Pre-allocated Projectile Pool (zero per-frame allocations)
-    const projGeo = new THREE.SphereGeometry(0.45, 8, 8);
+    const projGeo = new THREE.SphereGeometry(0.45, 10, 8);
     this.disposables.push(projGeo);
     for (let i = 0; i < MAX_PROJECTILES; i++) {
       const mat = new THREE.MeshBasicMaterial({
@@ -112,38 +116,44 @@ export class WatchCarSceneManager {
       this.disposables.push(mat);
     }
 
-    // Pre-allocated Blue Buster Railgun Twin-Core Beam
+    // Pre-allocated Blue Buster Railgun Twin-Barrel Concentrated Beam (cartoon-accurate dual beams!)
     this.railgunBeamGroup = new THREE.Group();
-    const outerBeamGeo = new THREE.CylinderGeometry(0.62, 0.42, 34, 12, 1, true);
+    const outerBeamGeo = new THREE.CylinderGeometry(0.42, 0.28, 34, 12, 1, true);
     outerBeamGeo.rotateX(Math.PI / 2);
     outerBeamGeo.translate(0, 0, 17);
     this.railgunOuterMat = new THREE.MeshBasicMaterial({
       color: 0x0ea5e9,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const innerBeamGeo = new THREE.CylinderGeometry(0.24, 0.16, 34, 10);
+    const innerBeamGeo = new THREE.CylinderGeometry(0.16, 0.1, 34, 10);
     innerBeamGeo.rotateX(Math.PI / 2);
     innerBeamGeo.translate(0, 0, 17);
     this.railgunInnerMat = new THREE.MeshBasicMaterial({
       color: 0xf0f9ff,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.98,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const outerMesh = new THREE.Mesh(outerBeamGeo, this.railgunOuterMat);
-    const innerMesh = new THREE.Mesh(innerBeamGeo, this.railgunInnerMat);
-    this.railgunBeamGroup.add(outerMesh, innerMesh);
+
+    const beamOffsets = [-0.24, 0.24];
+    for (const ox of beamOffsets) {
+      const outer = new THREE.Mesh(outerBeamGeo, this.railgunOuterMat);
+      outer.position.set(ox, 0.48, 0);
+      const inner = new THREE.Mesh(innerBeamGeo, this.railgunInnerMat);
+      inner.position.set(ox, 0.48, 0);
+      this.railgunBeamGroup.add(outer, inner);
+    }
     this.railgunBeamGroup.visible = false;
     this.scene.add(this.railgunBeamGroup);
     this.disposables.push(outerBeamGeo, innerBeamGeo, this.railgunOuterMat, this.railgunInnerMat);
 
     // Pre-allocated Particle / Ring FX Pool
-    const ringGeo = new THREE.RingGeometry(0.75, 1.0, 20);
+    const ringGeo = new THREE.RingGeometry(0.75, 1.0, 22);
     ringGeo.rotateX(-Math.PI / 2);
     this.disposables.push(ringGeo);
 
@@ -209,7 +219,7 @@ export class WatchCarSceneManager {
         fx.growRate = growRate;
         fx.baseScale = baseScale;
         fx.mat.color.setHex(color);
-        fx.mat.opacity = 0.9;
+        fx.mat.opacity = 0.92;
         fx.mesh.position.set(x, y, z);
         fx.mesh.scale.setScalar(baseScale);
         fx.mesh.visible = true;
@@ -223,47 +233,49 @@ export class WatchCarSceneManager {
     rig.root.rotation.y = car.heading;
 
     // Spin wheels proportionally to speed
-    const wheelSpin = car.speed * dt * 2.2;
+    const wheelSpin = car.speed * dt * 2.4;
     for (let i = 0; i < rig.wheels.length; i++) {
       rig.wheels[i].rotation.x += wheelSpin;
     }
 
-    // Pop-out side weapon bays (Railgun & Electric Pulse)
+    // Pop-out side weapon bays + Pop-up roof Railgun Pod (Blue Buster Railgun!)
     const baySlide = car.bayOpen * 0.42;
-    rig.leftBay.position.x = -0.74 - baySlide;
-    rig.rightBay.position.x = 0.74 + baySlide;
+    rig.leftBay.position.x = -0.72 - baySlide;
+    rig.rightBay.position.x = 0.72 + baySlide;
+    rig.roofRailgunPod.position.y = 0.94 + car.bayOpen * 0.34;
 
     // Charge orbs glow during railgun charge
     const chargeMatL = rig.leftChargeOrb.material as THREE.MeshBasicMaterial;
     const chargeMatR = rig.rightChargeOrb.material as THREE.MeshBasicMaterial;
     if (car.railgunCharge > 0) {
-      const s = 0.6 + car.railgunCharge * 1.4;
+      const s = 0.65 + car.railgunCharge * 1.45;
       rig.leftChargeOrb.scale.setScalar(s);
       rig.rightChargeOrb.scale.setScalar(s);
-      chargeMatL.opacity = 0.9;
-      chargeMatR.opacity = 0.9;
+      chargeMatL.opacity = 0.92;
+      chargeMatR.opacity = 0.92;
     } else {
       chargeMatL.opacity = 0;
       chargeMatR.opacity = 0;
     }
 
-    // Wind Booster rear flames
+    // Wind Booster & Dragon Rush rear flames + slight aerodynamic pitch-back
     const boosting = car.boostTimer > 0 || car.dragonTimer > 0;
     for (let i = 0; i < rig.boosterFlames.length; i++) {
       rig.boosterFlames[i].visible = boosting;
       if (boosting) {
-        rig.boosterFlames[i].scale.set(1, 1, 0.8 + Math.random() * 0.6);
+        rig.boosterFlames[i].scale.set(1, 1, 0.85 + Math.random() * 0.65);
       }
     }
+    rig.bodyGroup.rotation.x = boosting ? -0.08 : 0;
 
     // Power Coin Blue Dragon Rush aura
     rig.dragonAura.visible = car.dragonTimer > 0;
     if (car.dragonTimer > 0) {
-      rig.dragonAura.rotation.y += dt * 9.5;
-      rig.dragonAura.rotation.z += dt * 5.2;
+      rig.dragonAura.rotation.y += dt * 10.5;
+      rig.dragonAura.rotation.z += dt * 5.8;
     }
 
-    // Windshield expression texture swap (zero canvas redraw during gameplay!)
+    // Windshield expression texture swap
     if (rig.currentExpression !== car.expression) {
       rig.currentExpression = car.expression;
       rig.windshieldMat.map = rig.eyeTextures[car.expression];
@@ -312,12 +324,12 @@ export class WatchCarSceneManager {
     for (let i = 0; i < snap.pendingEffects.length; i++) {
       const ev = snap.pendingEffects[i];
       if (ev.kind === 'railgun_beam') {
-        this.railgunBeamTimer = 0.34;
+        this.railgunBeamTimer = 0.36;
         this.railgunBeamGroup.position.set(ev.x, ev.y, ev.z);
         this.railgunBeamGroup.rotation.y = ev.heading;
         this.railgunOuterMat.color.setHex(ev.color);
         this.railgunBeamGroup.visible = true;
-        this.spawnRingFx(ev.x, 0.3, ev.z, ev.color, 1.0, 9.0, 0.35);
+        this.spawnRingFx(ev.x, 0.35, ev.z, ev.color, 1.0, 9.5, 0.36);
       } else if (ev.kind === 'shockwave') {
         this.spawnRingFx(ev.x, 0.35, ev.z, ev.color, 0.9, 14.0 * ev.scale, 0.42);
       } else if (ev.kind === 'electric_ring') {
@@ -331,13 +343,13 @@ export class WatchCarSceneManager {
       }
     }
 
-    // Animate Railgun beam fade
+    // Animate Railgun twin beam fade
     if (this.railgunBeamTimer > 0) {
       this.railgunBeamTimer = Math.max(0, this.railgunBeamTimer - dt);
-      const t = this.railgunBeamTimer / 0.34;
-      this.railgunBeamGroup.scale.set(0.4 + t * 0.9, 0.4 + t * 0.9, 1);
-      this.railgunOuterMat.opacity = t * 0.75;
-      this.railgunInnerMat.opacity = t * 0.95;
+      const t = this.railgunBeamTimer / 0.36;
+      this.railgunBeamGroup.scale.set(0.45 + t * 0.9, 0.45 + t * 0.9, 1);
+      this.railgunOuterMat.opacity = t * 0.8;
+      this.railgunInnerMat.opacity = t * 0.98;
       if (this.railgunBeamTimer === 0) {
         this.railgunBeamGroup.visible = false;
       }
@@ -356,24 +368,30 @@ export class WatchCarSceneManager {
       const p = fx.age / fx.maxAge;
       fx.mesh.position.y += fx.vy * dt;
       fx.mesh.scale.setScalar(fx.baseScale + fx.growRate * fx.age);
-      fx.mat.opacity = (1 - p) * 0.85;
+      fx.mat.opacity = (1 - p) * 0.88;
     }
 
-    // Subtle arena perimeter pulse
+    // Rotate perimeter barrier flat around Y
     this.arenaEnergyRing.rotation.y += dt * 0.15;
 
-    // Smooth Battle Camera following behind Bluewill while framing Blood
+    // Dynamic 3/4 Battle Camera (shows sculpted side profile, X-rims, & roof Railgun pod!)
     const p = snap.player;
     const r = snap.rival;
     const fx = Math.sin(p.heading);
     const fz = Math.cos(p.heading);
+    const rx = Math.cos(p.heading);
+    const rz = -Math.sin(p.heading);
     const shakeX = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake : 0;
     const shakeY = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake * 0.7 : 0;
 
-    _camPos.set(p.x - fx * 11.5 + shakeX, 6.4 + shakeY, p.z - fz * 11.5);
-    this.camera.position.lerp(_camPos, Math.min(1, dt * 6.5));
+    _camPos.set(
+      p.x - fx * 9.8 + rx * 2.4 + shakeX,
+      5.2 + shakeY,
+      p.z - fz * 9.8 + rz * 2.4
+    );
+    this.camera.position.lerp(_camPos, Math.min(1, dt * 6.8));
 
-    _camTarget.set(p.x * 0.55 + r.x * 0.45, 0.9, p.z * 0.55 + r.z * 0.45);
+    _camTarget.set(p.x * 0.55 + r.x * 0.45, 0.85, p.z * 0.55 + r.z * 0.45);
     this.camera.lookAt(_camTarget);
 
     this.renderer.render(this.scene, this.camera);
