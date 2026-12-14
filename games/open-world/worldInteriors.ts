@@ -32,7 +32,7 @@ export function buildEnterableInteriorData(startId: number): {
   const ramps: StuntRamp[] = [];
 
   // 1. Hollow Police Station at (42, -84) — Open front door (+z)
-  const px = 42;
+  const px = 84;
   const pz = -84;
   buildings.push(
     { id: bId++, x: px, z: pz - 7.8, w: 18, d: 0.65, h: 9.0, color: 0xe2e8f0, roofAccent: 0x1e3a8a, isPoliceStation: true, skipRender: true },
@@ -53,7 +53,7 @@ export function buildEnterableInteriorData(startId: number): {
   );
 
   // 2. Hollow Walkable International Airport Terminal at (184, -20)
-  const tx = 184;
+  const tx = 204;
   const tz = -20;
   buildings.push(
     { id: bId++, x: tx + 7.7, z: tz, w: 0.7, d: 34, h: 9.0, color: 0xe2e8f0, roofAccent: 0x0f172a, isAirportTerminal: true, skipRender: true },
@@ -68,7 +68,7 @@ export function buildEnterableInteriorData(startId: number): {
   );
 
   // 3. Hollow Open-Front Airport Hangar at (184, 28) — Open on West (-x) toward runway!
-  const hx = 184;
+  const hx = 204;
   const hz = 28;
   buildings.push(
     { id: bId++, x: hx + 7.6, z: hz, w: 0.8, d: 26, h: 10.5, color: 0x64748b, roofAccent: 0xf59e0b, isHangar: true, skipRender: true },
@@ -87,17 +87,17 @@ export function buildEnterableInteriorData(startId: number): {
   // 5. Drivable Showroom 2F Deck + Walkable Stairs-to-Roof for Houses 1, 2, 3
   ramps.push(
     // Showroom 2F flat drivable floor deck at (42, 39.5, y=4.6)
-    { id: 203, x: 42, y: 4.6, z: 39.5, w: 20.5, l: 12.5, h: 0.02, rotY: 0, color: 0x64748b },
+    { id: 203, x: 84, y: 4.6, z: 39.5, w: 20.5, l: 12.5, h: 0.02, rotY: 0, color: 0x64748b },
     // House 1 Exterior Courtyard Stairs to Balcony (y=4.65) & Roof Helipad (y=9.25)
     { id: 204, x: -6.5, y: 0, z: 1.2, w: 2.2, l: 8.0, h: 4.65, rotY: -Math.PI / 2, color: 0x94a3b8 },
     { id: 205, x: 1.5, y: 4.65, z: 1.2, w: 8.5, l: 3.2, h: 0.02, rotY: 0, color: 0x334155 },
     { id: 206, x: 6.8, y: 4.65, z: -4.2, w: 2.2, l: 9.2, h: 4.6, rotY: 0, color: 0x475569 },
     { id: 207, x: -1.2, y: 9.25, z: -5.2, w: 14.2, l: 11.2, h: 0.02, rotY: 0, color: 0x1e293b },
     // House 2 (42, 84) & House 3 (-42, 84) Walkable Stairs + Roof Pads
-    { id: 208, x: 49.8, y: 0, z: 84, w: 2.2, l: 10.2, h: 4.8, rotY: 0, color: 0x94a3b8 },
-    { id: 209, x: 42, y: 4.8, z: 84, w: 14.0, l: 11.4, h: 0.02, rotY: 0, color: 0x334155 },
-    { id: 210, x: -34.2, y: 0, z: 84, w: 2.2, l: 10.2, h: 4.8, rotY: 0, color: 0x94a3b8 },
-    { id: 211, x: -42, y: 4.8, z: 84, w: 14.0, l: 11.4, h: 0.02, rotY: 0, color: 0x334155 }
+    { id: 208, x: 91.8, y: 0, z: 84, w: 2.2, l: 10.2, h: 4.8, rotY: 0, color: 0x94a3b8 },
+    { id: 209, x: 84, y: 4.8, z: 84, w: 14.0, l: 11.4, h: 0.02, rotY: 0, color: 0x334155 },
+    { id: 210, x: -76.2, y: 0, z: 84, w: 2.2, l: 10.2, h: 4.8, rotY: 0, color: 0x94a3b8 },
+    { id: 211, x: -84, y: 4.8, z: 84, w: 14.0, l: 11.4, h: 0.02, rotY: 0, color: 0x334155 }
   );
 
   return { buildings, ramps, nextId: bId };

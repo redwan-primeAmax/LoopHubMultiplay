@@ -85,18 +85,19 @@ export interface CityLayout {
 
 export const RAIL_TRACK_HALF = 236;
 export const RAIL_CORNER_RADIUS = 32;
-export const DINO_PARK_CENTER = { x: -145, z: -135 };
-export const WEAPON_STORE_POS = { x: -42, z: 42 };
+export const DINO_PARK_CENTER = { x: -182, z: -135 };
+export const WEAPON_STORE_POS = { x: -84, z: 42 };
 export const OWN_HOUSE_BED_POS = { x: -5.8, z: -8.2 };
-export const HOUSE2_POS = { x: 42, z: 84 };
-export const HOUSE3_POS = { x: -42, z: 84 };
-export const PETROL_PUMP_POS = { x: -42, z: -84 };
-export const MILITARY_BASE_CENTER = { x: 155, z: -155 };
-export const AIRPORT_CENTER = { x: 162, z: -20 };
+export const HOUSE2_POS = { x: 84, z: 84 };
+export const HOUSE3_POS = { x: -84, z: 84 };
+export const PETROL_PUMP_POS = { x: -84, z: -84 };
+export const MILITARY_BASE_CENTER = { x: 185, z: -155 };
+export const AIRPORT_CENTER = { x: 188, z: -20 };
 export const RAIL_STATION_POS = { x: 0, z: -236 };
 export const HILL_TUNNEL_POS = { x: 236, z: 0 };
-export const VILLAGE_CENTER = { x: -145, z: 130 };
+export const VILLAGE_CENTER = { x: -182, z: 130 };
 export const WATER_ZONE = { minX: -195, maxX: 195, minZ: 168, maxZ: 224 };
+export const PLAYGROUND_CENTER = { x: 0, z: 58 };
 
 const MAX_WORLD_VEHICLES = 48;
 const MAX_DYNAMIC_RAMPS = 40;
@@ -106,21 +107,24 @@ const MAX_LOOT_CHESTS = 6;
 const MAX_STICKY_BOMBS = 24;
 const CHEST_SPAWN_INTERVAL_MS = 20000;
 
-export const AVENUE_X = [-63, -21, 0, 21, 63];
-export const AVENUE_Z = [-105, -63, -21, 21, 63, 105];
-export const TRAFFIC_AVENUE_X = [-63, -21, 21, 63];
+export const AVENUE_X = [-147, -105, -63, 0, 63, 105, 147];
+export const AVENUE_Z = [-147, -105, -63, -21, 21, 63, 105, 147];
+export const RING_AVENUE_Z = [-147, 21, 147];
+export const TRAFFIC_AVENUE_X = [-147, -105, -63, 63, 105, 147];
 
 function isInsideSafehouseZone(x: number, z: number): boolean {
   return Math.abs(x) < 22 && z > -22 && z < 20;
 }
-export const RACE_START_POS = { x: 0, z: 63 };
+export const RACE_START_POS = { x: 0, z: 21 };
 export const STREET_RACE_CHECKPOINTS: Array<{ x: number; z: number }> = [
-  { x: 63, z: 63 },
-  { x: 63, z: -63 },
-  { x: 0, z: -63 },
-  { x: -63, z: -63 },
-  { x: -63, z: 63 },
-  { x: 0, z: 63 },
+  { x: 63, z: 21 },
+  { x: 147, z: 21 },
+  { x: 147, z: -147 },
+  { x: -147, z: -147 },
+  { x: -147, z: 147 },
+  { x: 147, z: 147 },
+  { x: 63, z: 147 },
+  { x: 63, z: 21 },
 ];
 
 export function isInWaterZone(x: number, z: number): boolean {
@@ -143,34 +147,32 @@ function smoothstep01(t: number): number {
  * and railway track corridor completely flat at y = 0.
  */
 export function getTerrainHeight(x: number, z: number): number {
-  // Safehouse Front Rolling Hill Park (across the z = 21 front road, between x = -14.5..14.5)
-  if (Math.abs(x) < 14.5 && z > 28 && z < 156) {
-    // Keep cross-avenues z = 63 and z = 105 flat
-    const dRoadZ = Math.min(Math.abs(z - 21), Math.abs(z - 63), Math.abs(z - 105));
-    const dSideX = 14.5 - Math.abs(x);
-    const dFront = z - 28;
-    const dBack = 156 - z;
-    const parkClear = Math.min(dRoadZ - 7.0, dSideX, dFront, dBack);
+  // Open Rolling Green Field behind Safehouse Front Playground (flat pitch z: 28..88, rolling hills z: 92..138)
+  if (Math.abs(x) < 52 && z > 90 && z < 140) {
+    const dSideX = 52 - Math.abs(x);
+    const dFront = z - 90;
+    const dBack = 140 - z;
+    const parkClear = Math.min(dSideX, dFront, dBack);
     if (parkClear > 0.01) {
-      const b = smoothstep01(parkClear / 6.0);
-      const w = 0.65 + 0.55 * Math.sin(x * 0.22) * Math.cos(z * 0.14) + 0.35 * Math.sin(z * 0.09);
-      return Math.max(0, w) * 2.4 * b;
+      const b = smoothstep01(parkClear / 8.0);
+      const w = 0.65 + 0.55 * Math.sin(x * 0.12) * Math.cos(z * 0.11) + 0.35 * Math.sin(z * 0.08);
+      return Math.max(0, w) * 2.2 * b;
     }
   }
 
-  // Distance outside flat city road & building grid (x: -104..116, z: -144..136)
-  const dxCity = Math.max(0, Math.max(-104 - x, x - 116));
-  const dzCity = Math.max(0, Math.max(-144 - z, z - 136));
+  // Distance outside flat city road & building grid (x: -158..158, z: -158..158)
+  const dxCity = Math.max(0, Math.max(-158 - x, x - 158));
+  const dzCity = Math.max(0, Math.max(-158 - z, z - 158));
   const dCity = Math.hypot(dxCity, dzCity);
   if (dCity <= 0.01) return 0;
 
-  // Distance outside Airport runway & terminal (x: 118..205, z: -132..115)
-  const dxAir = Math.max(0, Math.max(118 - x, x - 205));
+  // Distance outside Airport runway & terminal (x: 158..224, z: -132..115)
+  const dxAir = Math.max(0, Math.max(158 - x, x - 224));
   const dzAir = Math.max(0, Math.max(-132 - z, z - 115));
   const dAir = Math.hypot(dxAir, dzAir);
 
-  // Distance outside StuntPad (x: -176..-98, z: -76..76)
-  const dxStunt = Math.max(0, Math.max(-176 - x, x - -98));
+  // Distance outside StuntPad (x: -224..-158, z: -76..76)
+  const dxStunt = Math.max(0, Math.max(-224 - x, x - -158));
   const dzStunt = Math.max(0, Math.max(-76 - z, z - 76));
   const dStunt = Math.hypot(dxStunt, dzStunt);
 
@@ -364,7 +366,7 @@ export function generateCityLayout(seed: number): CityLayout {
   // 4. International Airport Control Tower (hollow Terminal & open Hangar added via worldInteriors)
   buildings.push({
     id: bId++,
-    x: 184,
+    x: 204,
     z: -62,
     w: 10,
     d: 10,
@@ -410,8 +412,8 @@ export function generateCityLayout(seed: number): CityLayout {
     skipRender: true,
   });
 
-  // 7. City Downtown Blocks
-  const blockCentersX = [-84, -42, 42, 84];
+  // 7. West City (City 1: x=-126,-84) & East City (City 2: x=84,126) Blocks (center x:-63..63 stays open!)
+  const blockCentersX = [-126, -84, 84, 126];
   const blockCentersZ = [-126, -84, -42, 42, 84, 126];
   const wallPalette = [0xe2e8f0, 0xfde68a, 0xcbd5e1, 0xfed7aa, 0x94a3b8, 0xd6d3d1];
   const accentPalette = [0xf59e0b, 0x0ea5e9, 0x10b981, 0xef4444, 0x334155];
@@ -421,17 +423,17 @@ export function generateCityLayout(seed: number): CityLayout {
       if (
         (bx === HOUSE2_POS.x && bz === HOUSE2_POS.z) ||
         (bx === HOUSE3_POS.x && bz === HOUSE3_POS.z) ||
-        (bx === -42 && bz === -84)
+        (bx === PETROL_PUMP_POS.x && bz === PETROL_PUMP_POS.z)
       ) {
         continue;
       }
-      if (bx === -42 && bz === 42) {
+      if (bx === WEAPON_STORE_POS.x && bz === WEAPON_STORE_POS.z) {
         const storeCornerTrees: Array<[number, number]> = [
-          [-53, 31],
-          [-31, 31],
-          [-53, 53],
-          [-31, 53],
-          [-53, 42],
+          [-95, 31],
+          [-73, 31],
+          [-95, 53],
+          [-73, 53],
+          [-95, 42],
         ];
         storeCornerTrees.forEach(([tx, tz], t) => {
           treeSpots.push({
@@ -443,7 +445,7 @@ export function generateCityLayout(seed: number): CityLayout {
         });
         continue;
       }
-      if (bx === 42 && bz === -42) {
+      if (bx === 84 && bz === -42) {
         for (let t = 0; t < 5; t++) {
           treeSpots.push({
             x: bx + (rng() - 0.5) * 14,
@@ -455,10 +457,10 @@ export function generateCityLayout(seed: number): CityLayout {
         continue;
       }
 
-      const isShowroom = bx === 42 && bz === 42;
-      const isHospital = bx === -42 && bz === -42;
-      const isPoliceStation = bx === 42 && bz === -84;
-      const isConstruction = bx === -84 && bz === -84;
+      const isShowroom = bx === 84 && bz === 42;
+      const isHospital = bx === -84 && bz === -42;
+      const isPoliceStation = bx === 84 && bz === -84;
+      const isConstruction = bx === -126 && bz === -84;
 
       if (isShowroom) {
         // Back wall + upper floor collider so showroom front & 2F ramp are drive-in!
@@ -591,36 +593,35 @@ export function generateCityLayout(seed: number): CityLayout {
     lampSpots.push({ x: lx, z: lz, rotY });
   };
   for (const ax of AVENUE_X) {
-    for (let z = -120; z <= 120; z += 24) {
+    for (let z = -132; z <= 132; z += 24) {
       if (AVENUE_Z.some((az) => Math.abs(z - az) < 8.5)) continue;
       if (ax === 0 && z > -22) continue;
-      if (Math.abs(ax) === 21 && z === 0) {
-        if (ax === -21) pushLamp(ax - 7.6, z, Math.PI / 2);
-        if (ax === 21) pushLamp(ax + 7.6, z, -Math.PI / 2);
-        continue;
-      }
       pushLamp(ax - 7.6, z, Math.PI / 2);
       pushLamp(ax + 7.6, z, -Math.PI / 2);
     }
   }
   for (const az of AVENUE_Z) {
-    for (let x = -90; x <= 108; x += 28) {
+    const isRing = RING_AVENUE_Z.includes(az);
+    for (let x = -140; x <= 140; x += 28) {
+      if (!isRing && Math.abs(x) < 60) continue;
       if (AVENUE_X.some((ax) => Math.abs(x - ax) < 8.5)) continue;
       pushLamp(x, az - 7.6, 0);
       pushLamp(x, az + 7.6, Math.PI);
     }
   }
 
-  // Safehouse Front Rolling Hill Park Trees (visible right outside the gate)
+  // Safehouse Front Open Playground Border & Rolling Hill Trees (keeping football pitch clear!)
   for (const [tx, tz, sc] of [
-    [-9.5, 39, 1.15],
-    [10.2, 42, 1.25],
-    [-6.0, 50, 1.05],
-    [8.0, 52, 1.2],
-    [-10.5, 80, 1.3],
-    [9.5, 84, 1.15],
-    [-7.5, 126, 1.25],
-    [8.5, 130, 1.2],
+    [-50, 34, 1.2],
+    [50, 34, 1.2],
+    [-50, 58, 1.15],
+    [50, 58, 1.25],
+    [-50, 82, 1.2],
+    [50, 82, 1.15],
+    [-34, 114, 1.3],
+    [34, 116, 1.25],
+    [-14, 128, 1.2],
+    [16, 130, 1.25],
   ] as const) {
     treeSpots.push({ x: tx, z: tz, scale: sc, variant: Math.abs(Math.round(tx)) % 2 });
   }
@@ -664,15 +665,15 @@ export function generateCityLayout(seed: number): CityLayout {
   const ramps: StuntRamp[] = [
     { id: 1, x: -42, z: 0, w: 7.5, l: 13, h: 4.0, rotY: 0, color: 0xf59e0b },
     { id: 2, x: 42, z: 0, w: 7.0, l: 12, h: 3.8, rotY: Math.PI / 2, color: 0x06b6d4 },
-    { id: 3, x: 103, z: 0, w: 7.0, l: 12, h: 3.8, rotY: -Math.PI / 2, color: 0x10b981 },
-    { id: 4, x: 105, z: -92, w: 12, l: 20, h: 7.5, rotY: 0, color: 0xef4444 },
-    // City 2 Mega Ramp Stunt Park
-    { id: 5, x: -135, z: -12, w: 12, l: 28, h: 12.0, rotY: 0, color: 0xf97316 },
-    { id: 6, x: -154, z: 22, w: 9.0, l: 16, h: 6.2, rotY: 0, color: 0xa855f7 },
-    { id: 7, x: -116, z: 22, w: 9.0, l: 16, h: 6.2, rotY: Math.PI, color: 0x38bdf8 },
-    { id: 8, x: -135, z: -48, w: 11, l: 22, h: 9.5, rotY: Math.PI, color: 0xec4899 },
-    // Car Showroom Interior 2F Ramp
-    { id: 9, x: 44.2, z: 48.2, w: 4.2, l: 10.5, h: 4.6, rotY: Math.PI / 2, color: 0x64748b },
+    { id: 3, x: 160, z: 0, w: 7.0, l: 12, h: 3.8, rotY: -Math.PI / 2, color: 0x10b981 },
+    { id: 4, x: 160, z: -92, w: 12, l: 20, h: 7.5, rotY: 0, color: 0xef4444 },
+    // West Mega Ramp Stunt Park (x = -188)
+    { id: 5, x: -188, z: -12, w: 12, l: 28, h: 12.0, rotY: 0, color: 0xf97316 },
+    { id: 6, x: -206, z: 22, w: 9.0, l: 16, h: 6.2, rotY: 0, color: 0xa855f7 },
+    { id: 7, x: -170, z: 22, w: 9.0, l: 16, h: 6.2, rotY: Math.PI, color: 0x38bdf8 },
+    { id: 8, x: -188, z: -48, w: 11, l: 22, h: 9.5, rotY: Math.PI, color: 0xec4899 },
+    // Car Showroom Interior 2F Ramp (East City x=84, z=42)
+    { id: 9, x: 86.2, z: 48.2, w: 4.2, l: 10.5, h: 4.6, rotY: Math.PI / 2, color: 0x64748b },
     ...enterableData.ramps,
   ];
 
@@ -875,8 +876,8 @@ function pickTrafficSpawnSlot(
       x = laneCoord + (dir === 1 ? 3.1 : -3.1);
       z = progress;
     } else {
-      laneCoord = AVENUE_Z[idx % AVENUE_Z.length];
-      let progress = -108 + ((idx * 43) % 216);
+      laneCoord = RING_AVENUE_Z[idx % RING_AVENUE_Z.length];
+      let progress = -136 + ((idx * 43) % 272);
       if (Math.abs(laneCoord) <= 21 && Math.abs(progress) < 26) {
         progress = progress >= 0 ? 34 + (idx % 40) : -34 - (idx % 40);
       }
@@ -925,18 +926,18 @@ function makeTrafficNpcVehicle(
 }
 
 const CHEST_SPAWN_ZONES: Array<[number, number]> = [
-  [-21, 55],
-  [21, 63],
-  [0, 63],
-  [-42, -10],
-  [42, 0],
-  [0, -63],
-  [-63, -21],
+  [-63, 21],
   [63, 21],
-  [-135, 34],
-  [145, 42],
-  [0, 105],
-  [155, -135],
+  [0, 58],
+  [-84, -10],
+  [84, 0],
+  [0, -147],
+  [-105, -21],
+  [105, 21],
+  [-188, 34],
+  [178, 42],
+  [0, 147],
+  [185, -135],
 ];
 
 const SIDEWALK_SPOTS: Array<{ x: number; z: number; yaw: number }> = [
@@ -1012,23 +1013,23 @@ export function createInitialOpenWorld(
     makeVehicleFromSpec('veh_thar', VEHICLE_CHEATS['9191'], -9.0, 19.5, Math.PI * 0.85),
     makeVehicleFromSpec('veh_duke', VEHICLE_CHEATS['8888'], 8.5, 19.5, -Math.PI * 0.85),
     makeVehicleFromSpec('veh_scorpio', VEHICLE_CHEATS['333'], 21, -24, 0),
-    makeVehicleFromSpec('veh_lambo', VEHICLE_CHEATS['3333'], -21, -62, 0),
-    makeVehicleFromSpec('veh_police', VEHICLE_CHEATS['100'], 24, -84, -Math.PI / 2),
-    makeVehicleFromSpec('veh_police_2', VEHICLE_CHEATS['101'] || VEHICLE_CHEATS['100'], 34, -73, Math.PI),
-    makeVehicleFromSpec('veh_police_3', VEHICLE_CHEATS['101'] || VEHICLE_CHEATS['100'], 50, -73, Math.PI),
-    makeVehicleFromSpec('veh_bugatti', VEHICLE_CHEATS['4444'], 146, 62, 0),
-    makeVehicleFromSpec('veh_heli', VEHICLE_CHEATS['8000'], 162, 8, -Math.PI / 2),
-    makeVehicleFromSpec('veh_plane', VEHICLE_CHEATS['555'], 182, 28, Math.PI / 2),
-    makeVehicleFromSpec('veh_jet', VEHICLE_CHEATS['8002'], 155, -140, 0),
-    makeVehicleFromSpec('veh_tank', VEHICLE_CHEATS['4040'], 165, -142, 0),
+    makeVehicleFromSpec('veh_lambo', VEHICLE_CHEATS['3333'], -63, -62, 0),
+    makeVehicleFromSpec('veh_police', VEHICLE_CHEATS['100'], 66, -84, -Math.PI / 2),
+    makeVehicleFromSpec('veh_police_2', VEHICLE_CHEATS['101'] || VEHICLE_CHEATS['100'], 76, -73, Math.PI),
+    makeVehicleFromSpec('veh_police_3', VEHICLE_CHEATS['101'] || VEHICLE_CHEATS['100'], 92, -73, Math.PI),
+    makeVehicleFromSpec('veh_bugatti', VEHICLE_CHEATS['4444'], 176, 62, 0),
+    makeVehicleFromSpec('veh_heli', VEHICLE_CHEATS['8000'], 190, 8, -Math.PI / 2),
+    makeVehicleFromSpec('veh_plane', VEHICLE_CHEATS['555'], 202, 28, Math.PI / 2),
+    makeVehicleFromSpec('veh_jet', VEHICLE_CHEATS['8002'], 185, -140, 0),
+    makeVehicleFromSpec('veh_tank', VEHICLE_CHEATS['4040'], 195, -142, 0),
     makeVehicleFromSpec('veh_boat', VEHICLE_CHEATS['3001'], 0, 178, Math.PI),
-    makeVehicleFromSpec('veh_monster', monsterTharSpec, -135, 44, 0),
-    // Stocked 2-Story Showroom Supercars & Superbikes (GF + 2F)
-    makeVehicleFromSpec('veh_show_1', VEHICLE_CHEATS['4444'], 37, 37, -Math.PI / 2),
-    makeVehicleFromSpec('veh_show_2', VEHICLE_CHEATS['8811'], 37, 44, -Math.PI / 2),
-    makeVehicleFromSpec('veh_show_3', VEHICLE_CHEATS['3333'], 42, 37, -Math.PI / 2),
-    { ...makeVehicleFromSpec('veh_show_4', VEHICLE_CHEATS['7000'], 39, 38, -Math.PI / 2), y: 4.82 },
-    { ...makeVehicleFromSpec('veh_show_5', VEHICLE_CHEATS['3000'], 44, 38, -Math.PI / 2), y: 4.82 },
+    makeVehicleFromSpec('veh_monster', monsterTharSpec, -188, 44, 0),
+    // Stocked 2-Story Showroom Supercars & Superbikes (GF + 2F at East City x=84, z=42)
+    makeVehicleFromSpec('veh_show_1', VEHICLE_CHEATS['4444'], 79, 37, -Math.PI / 2),
+    makeVehicleFromSpec('veh_show_2', VEHICLE_CHEATS['8811'], 79, 44, -Math.PI / 2),
+    makeVehicleFromSpec('veh_show_3', VEHICLE_CHEATS['3333'], 84, 37, -Math.PI / 2),
+    { ...makeVehicleFromSpec('veh_show_4', VEHICLE_CHEATS['7000'], 81, 38, -Math.PI / 2), y: 4.82 },
+    { ...makeVehicleFromSpec('veh_show_5', VEHICLE_CHEATS['3000'], 86, 38, -Math.PI / 2), y: 4.82 },
   ];
 
   for (let t = 0; t < 14; t++) {
@@ -1166,16 +1167,16 @@ export function createInitialOpenWorld(
 
   const starSpots: Array<[number, number, number]> = [
     [0, 5.4, -49],
-    [146, 9.5, -108],
-    [-135, 13.5, -28],
-    [-154, 7.2, 10],
-    [-116, 7.2, 34],
+    [176, 9.5, -108],
+    [-188, 13.5, -28],
+    [-206, 7.2, 10],
+    [-170, 7.2, 34],
     [63, 5.2, -21],
     [-63, 5.2, 21],
-    [146, 2.0, 10],
-    [146, 2.0, -45],
-    [-42, 1.8, 42],
-    [42, 1.8, -42],
+    [176, 2.0, 10],
+    [176, 2.0, -45],
+    [-84, 1.8, 42],
+    [84, 1.8, -42],
     [DINO_PARK_CENTER.x, 2.2, DINO_PARK_CENTER.z],
     [0, 1.8, 105],
     [0, 2.0, -172],
@@ -1194,10 +1195,10 @@ export function createInitialOpenWorld(
     { id: 1, x: 0, y: 5.8, z: -50, rotY: 0, radius: 3.8, cooldownSec: 0 },
     { id: 2, x: 75, y: 5.4, z: -21, rotY: Math.PI / 2, radius: 3.8, cooldownSec: 0 },
     { id: 3, x: -75, y: 5.4, z: 21, rotY: -Math.PI / 2, radius: 3.8, cooldownSec: 0 },
-    { id: 4, x: 146, y: 10.2, z: -108, rotY: 0, radius: 4.5, cooldownSec: 0 },
-    { id: 5, x: -135, y: 14.5, z: -34, rotY: 0, radius: 4.5, cooldownSec: 0 },
-    { id: 6, x: -154, y: 7.4, z: 9, rotY: 0, radius: 3.8, cooldownSec: 0 },
-    { id: 7, x: -116, y: 7.4, z: 35, rotY: Math.PI, radius: 3.8, cooldownSec: 0 },
+    { id: 4, x: 176, y: 10.2, z: -108, rotY: 0, radius: 4.5, cooldownSec: 0 },
+    { id: 5, x: -188, y: 14.5, z: -34, rotY: 0, radius: 4.5, cooldownSec: 0 },
+    { id: 6, x: -206, y: 7.4, z: 9, rotY: 0, radius: 3.8, cooldownSec: 0 },
+    { id: 7, x: -170, y: 7.4, z: 35, rotY: Math.PI, radius: 3.8, cooldownSec: 0 },
   ];
 
   const streetRace: StreetRaceState = {
@@ -2294,11 +2295,11 @@ export function stepOpenWorld(
             });
             setToast('Loaded Airport Fleet Pack!', p.name);
           } else if (cmd.value === 'megaramp') {
-            placeRgsProp('m3', '#ec4899', { x: -135, y: 0, z: -20, rotY: 0 });
-            placeRgsProp('p5', '#38bdf8', { x: -135, y: 8.5, z: -42, rotY: 0 });
-            placeRgsProp('c6', '#06b6d4', { x: -135, y: 9.0, z: -58, rotY: 0 });
-            placeRgsProp('c7', '#facc15', { x: -135, y: 9.0, z: -74, rotY: 0 });
-            placeRgsProp('m4', '#22c55e', { x: -135, y: 9.5, z: -92, rotY: 0 });
+            placeRgsProp('m3', '#ec4899', { x: -188, y: 0, z: -20, rotY: 0 });
+            placeRgsProp('p5', '#38bdf8', { x: -188, y: 8.5, z: -42, rotY: 0 });
+            placeRgsProp('c6', '#06b6d4', { x: -188, y: 9.0, z: -58, rotY: 0 });
+            placeRgsProp('c7', '#facc15', { x: -188, y: 9.0, z: -74, rotY: 0 });
+            placeRgsProp('m4', '#22c55e', { x: -188, y: 9.5, z: -92, rotY: 0 });
             allRamps = buildAllRamps(layout, dynamicRamps, rgsProps, nextElapsedMs);
             rgsBuildings = buildCollisionBuildings(layout, destroyedSet, rgsProps, nextElapsedMs);
             setToast('Loaded Extreme Mega Ramp Pack!', p.name);
@@ -2379,7 +2380,7 @@ export function stepOpenWorld(
           } else {
             modifiers.zombieMode = false;
             if (mode === 'megaramp') {
-              p.x = -135;
+              p.x = -188;
               p.z = 46;
               p.rotY = 0;
               setToast(`Mode: Mega Ramp Course ${modifiers.rampCourse ?? 1}!`, p.name);
@@ -2442,14 +2443,14 @@ export function stepOpenWorld(
             creatures.push({
               id: `godzilla_${Math.floor(nextElapsedMs)}`,
               kind: 'trex',
-              x: -135,
+              x: -188,
               y: 0,
               z: -62,
               rotY: 0,
               speed: 3.8,
               hp: 1200,
               maxHp: 1200,
-              homeX: -135,
+              homeX: -188,
               homeZ: -62,
               wanderAngle: 0,
               state: 'walk',
@@ -2461,7 +2462,7 @@ export function stepOpenWorld(
             ...buildCollisionBuildings(layout, destroyedSet, rgsProps, nextElapsedMs),
             ...sandboxBlocksToBuildings(blocks),
           ];
-          p.x = -135;
+          p.x = -188;
           p.z = 46;
           p.y = 0.2;
           p.rotY = 0;
@@ -4240,7 +4241,7 @@ export function stepOpenWorld(
               }
             }
           } else {
-            const nearCrossZ = AVENUE_Z.find((az) => Math.abs(veh.z - az) < 1.2);
+            const nearCrossZ = RING_AVENUE_Z.find((az) => Math.abs(veh.z - az) < 1.2);
             if (nearCrossZ !== undefined && ((Math.floor(nextElapsedMs * 0.01 + Math.abs(veh.x)) + nearCrossZ) & 3) === 0) {
               const turnDir: 1 | -1 = ((nearCrossZ + Math.floor(veh.x)) & 1) === 0 ? 1 : -1;
               const targetZ = nearCrossZ + (turnDir === 1 ? 3.1 : -3.1);

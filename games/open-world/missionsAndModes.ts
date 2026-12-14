@@ -215,41 +215,41 @@ export function buildMegaRampCourse(
 
   if (courseId === 1) {
     props.push(
-      { id: baseId + 1, kind: 'boostpad', x: -135, y: 0.1, z: 30, rotY: 0 },
-      { id: baseId + 2, kind: 'm4', x: -135, y: 0, z: 6, rotY: 0, color: '#f97316', hp: 999, maxHp: 999 },
-      { id: baseId + 3, kind: 'p5', x: -135, y: 11, z: -20, rotY: 0, color: '#38bdf8', hp: 999, maxHp: 999 },
-      { id: baseId + 4, kind: 'm5', x: -135, y: 11, z: -42, rotY: 0, color: '#a855f7', hp: 999, maxHp: 999 }
+      { id: baseId + 1, kind: 'boostpad', x: -188, y: 0.1, z: 30, rotY: 0 },
+      { id: baseId + 2, kind: 'm4', x: -188, y: 0, z: 6, rotY: 0, color: '#f97316', hp: 999, maxHp: 999 },
+      { id: baseId + 3, kind: 'p5', x: -188, y: 11, z: -20, rotY: 0, color: '#38bdf8', hp: 999, maxHp: 999 },
+      { id: baseId + 4, kind: 'm5', x: -188, y: 11, z: -42, rotY: 0, color: '#a855f7', hp: 999, maxHp: 999 }
     );
   } else if (courseId === 2) {
     props.push(
-      { id: baseId + 1, kind: 'm3', x: -135, y: 0, z: 16, rotY: 0, color: '#06b6d4', hp: 999, maxHp: 999 },
-      { id: baseId + 2, kind: 'c6', x: -135, y: 8.5, z: -6, rotY: 0, hp: 999, maxHp: 999 },
-      { id: baseId + 3, kind: 'c7', x: -135, y: 8.5, z: -24, rotY: 0, hp: 999, maxHp: 999 },
-      { id: baseId + 4, kind: 'c6', x: -135, y: 9.0, z: -42, rotY: Math.PI / 4, hp: 999, maxHp: 999 },
-      { id: baseId + 5, kind: 'p5', x: -135, y: 9.5, z: -64, rotY: 0, hp: 999, maxHp: 999 }
+      { id: baseId + 1, kind: 'm3', x: -188, y: 0, z: 16, rotY: 0, color: '#06b6d4', hp: 999, maxHp: 999 },
+      { id: baseId + 2, kind: 'c6', x: -188, y: 8.5, z: -6, rotY: 0, hp: 999, maxHp: 999 },
+      { id: baseId + 3, kind: 'c7', x: -188, y: 8.5, z: -24, rotY: 0, hp: 999, maxHp: 999 },
+      { id: baseId + 4, kind: 'c6', x: -188, y: 9.0, z: -42, rotY: Math.PI / 4, hp: 999, maxHp: 999 },
+      { id: baseId + 5, kind: 'p5', x: -188, y: 9.5, z: -64, rotY: 0, hp: 999, maxHp: 999 }
     );
   } else if (courseId === 3) {
     props.push(
-      { id: baseId + 1, kind: 'p6', x: -135, y: 0, z: 22, rotY: 0, color: '#38bdf8', hp: 999, maxHp: 999 },
-      { id: baseId + 2, kind: 'p5', x: -135, y: 3.0, z: 8, rotY: 0, color: '#0ea5e9', hp: 999, maxHp: 999 },
-      { id: baseId + 3, kind: 'p6', x: -135, y: 3.2, z: -8, rotY: 0, color: '#38bdf8', hp: 999, maxHp: 999 },
-      { id: baseId + 4, kind: 'p5', x: -135, y: 6.2, z: -24, rotY: 0, color: '#22c55e', hp: 999, maxHp: 999 },
-      { id: baseId + 5, kind: 'm4', x: -135, y: 6.4, z: -46, rotY: 0, color: '#facc15', hp: 999, maxHp: 999 }
+      { id: baseId + 1, kind: 'p6', x: -188, y: 0, z: 22, rotY: 0, color: '#38bdf8', hp: 999, maxHp: 999 },
+      { id: baseId + 2, kind: 'p5', x: -188, y: 3.0, z: 8, rotY: 0, color: '#0ea5e9', hp: 999, maxHp: 999 },
+      { id: baseId + 3, kind: 'p6', x: -188, y: 3.2, z: -8, rotY: 0, color: '#38bdf8', hp: 999, maxHp: 999 },
+      { id: baseId + 4, kind: 'p5', x: -188, y: 6.2, z: -24, rotY: 0, color: '#22c55e', hp: 999, maxHp: 999 },
+      { id: baseId + 5, kind: 'm4', x: -188, y: 6.4, z: -46, rotY: 0, color: '#facc15', hp: 999, maxHp: 999 }
     );
   } else if (courseId === 4) {
     props.push(
-      { id: baseId + 1, kind: 'boostpad', x: -135, y: 0.1, z: 32, rotY: 0 },
-      { id: baseId + 2, kind: 'boostpad', x: -135, y: 0.1, z: 22, rotY: 0 },
-      { id: baseId + 3, kind: 'm5', x: -135, y: 0, z: 4, rotY: 0, color: '#ef4444', hp: 999, maxHp: 999 },
-      { id: baseId + 4, kind: 'c2', x: -135, y: 0, z: -38, rotY: 0, hp: 999, maxHp: 999 },
-      { id: baseId + 5, kind: 'p5', x: -135, y: 0, z: -78, rotY: 0, color: '#22c55e', hp: 999, maxHp: 999 }
+      { id: baseId + 1, kind: 'boostpad', x: -188, y: 0.1, z: 32, rotY: 0 },
+      { id: baseId + 2, kind: 'boostpad', x: -188, y: 0.1, z: 22, rotY: 0 },
+      { id: baseId + 3, kind: 'm5', x: -188, y: 0, z: 4, rotY: 0, color: '#ef4444', hp: 999, maxHp: 999 },
+      { id: baseId + 4, kind: 'c2', x: -188, y: 0, z: -38, rotY: 0, hp: 999, maxHp: 999 },
+      { id: baseId + 5, kind: 'p5', x: -188, y: 0, z: -78, rotY: 0, color: '#22c55e', hp: 999, maxHp: 999 }
     );
   } else {
     // Course 5: Horror / Godzilla Ramp
     props.push(
-      { id: baseId + 1, kind: 'boostpad', x: -135, y: 0.1, z: 28, rotY: 0 },
-      { id: baseId + 2, kind: 'm4', x: -135, y: 0, z: 6, rotY: 0, color: '#b91c1c', hp: 999, maxHp: 999 },
-      { id: baseId + 3, kind: 'c7', x: -135, y: 9.5, z: -26, rotY: 0, hp: 999, maxHp: 999 }
+      { id: baseId + 1, kind: 'boostpad', x: -188, y: 0.1, z: 28, rotY: 0 },
+      { id: baseId + 2, kind: 'm4', x: -188, y: 0, z: 6, rotY: 0, color: '#b91c1c', hp: 999, maxHp: 999 },
+      { id: baseId + 3, kind: 'c7', x: -188, y: 9.5, z: -26, rotY: 0, hp: 999, maxHp: 999 }
     );
   }
 

@@ -365,12 +365,36 @@ export function FullWorldMapModal({
             />
             {/* Railway Perimeter Loop */}
             <div className="pointer-events-none absolute inset-[8%] rounded-2xl border border-dashed border-amber-300/50" />
-            {/* City 1 Avenues */}
-            <div className="pointer-events-none absolute inset-x-[24%] top-1/2 h-1 -translate-y-1/2 bg-slate-600/90" />
-            <div className="pointer-events-none absolute inset-y-[24%] left-1/2 w-1 -translate-x-1/2 bg-slate-600/90" />
+            {/* Perimeter Ring Highway + Central Safehouse Highway + Center Playground */}
+            <div
+              style={{
+                left: `${toPct(-147)}%`,
+                top: `${toPct(-147)}%`,
+                width: `${toPct(147) - toPct(-147)}%`,
+                height: `${toPct(147) - toPct(-147)}%`,
+              }}
+              className="pointer-events-none absolute border-2 border-slate-500/85"
+            />
+            <div
+              style={{
+                left: `${toPct(-147)}%`,
+                top: `${toPct(21)}%`,
+                width: `${toPct(147) - toPct(-147)}%`,
+              }}
+              className="pointer-events-none absolute h-1 bg-slate-400/85"
+            />
+            <div
+              style={{
+                left: `${toPct(-43)}%`,
+                top: `${toPct(32)}%`,
+                width: `${toPct(43) - toPct(-43)}%`,
+                height: `${toPct(84) - toPct(32)}%`,
+              }}
+              className="pointer-events-none absolute rounded-sm bg-emerald-500/45 border border-emerald-300/70"
+            />
             {/* Airport Runway */}
             <div
-              style={{ left: `${toPct(148)}%`, top: `${toPct(-10)}%` }}
+              style={{ left: `${toPct(178)}%`, top: `${toPct(-10)}%` }}
               className="absolute h-28 w-4 -translate-x-1/2 -translate-y-1/2 rounded-sm bg-slate-400/85 border border-sky-300"
             />
             {/* Military Base */}

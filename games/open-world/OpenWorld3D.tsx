@@ -69,6 +69,7 @@ import {
 import {
   AVENUE_X,
   AVENUE_Z,
+  RING_AVENUE_Z,
   buildOpenWorldFastDelta,
   createInitialOpenWorld,
   DINO_PARK_CENTER,
@@ -1303,7 +1304,7 @@ export default function OpenWorld3D({
 
     for (const rx of AVENUE_X) {
       if (rx === 0) {
-        // IBD3D House Front: driveway opens onto left-right road (z = 21); north road connects behind; ahead is open rolling hills
+        // IBD3D House Front: driveway opens onto left-right main highway (z = 21); north road connects behind to ring & station; ahead is open playground!
         const roadN = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.05, 129)), roadMat);
         roadN.position.set(0, 0.025, -85.5);
         roadN.receiveShadow = true;
@@ -1315,29 +1316,87 @@ export default function OpenWorld3D({
         driveway.receiveShadow = true;
         scene.add(roadN, driveway);
       } else {
-        const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.05, 300)), roadMat);
+        const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.05, 307)), roadMat);
         road.position.set(rx, 0.025, 0);
         road.receiveShadow = true;
         scene.add(road);
       }
     }
     for (const rz of AVENUE_Z) {
-      const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(207, 0.064, 12.5)), roadMat);
-      road.position.set(8.5, 0.032, rz);
-      road.receiveShadow = true;
-      scene.add(road);
+      if (RING_AVENUE_Z.includes(rz)) {
+        // Full-width perimeter & central connecting highways linking West City & East City
+        const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(307, 0.064, 12.5)), roadMat);
+        road.position.set(0, 0.032, rz);
+        road.receiveShadow = true;
+        scene.add(road);
+      } else {
+        // West City (City 1) & East City (City 2) cross streets, keeping center playground open
+        const roadWest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(97, 0.064, 12.5)), roadMat);
+        roadWest.position.set(-105, 0.032, rz);
+        roadWest.receiveShadow = true;
+        const roadEast = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(97, 0.064, 12.5)), roadMat);
+        roadEast.position.set(105, 0.032, rz);
+        roadEast.receiveShadow = true;
+        scene.add(roadWest, roadEast);
+      }
     }
     // Connector avenues to Airport West Entrance & Railway Station Forecourt
-    const connectorNorth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.05, 102)), roadMat);
-    connectorNorth.position.set(0, 0.025, -163);
+    const connectorNorth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.05, 86)), roadMat);
+    connectorNorth.position.set(0, 0.025, -184);
     connectorNorth.receiveShadow = true;
-    const connectorEast = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(16, 0.064, 12.5)), roadMat);
-    connectorEast.position.set(116, 0.032, -21);
+    const connectorEast = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(20, 0.064, 12.5)), roadMat);
+    connectorEast.position.set(158, 0.032, -21);
     connectorEast.receiveShadow = true;
     scene.add(connectorNorth, connectorEast);
 
+    // Safehouse Front Open Playground / Football Pitch (x = -43..43, z = 32..84)
+    const pitchGroup = new THREE.Group();
+    const pitchTurf = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(86, 52)),
+      trackMat(new THREE.MeshLambertMaterial({ color: 0x3b8c3b }))
+    );
+    pitchTurf.rotation.x = -Math.PI / 2;
+    pitchTurf.position.set(0, 0.022, 58);
+    pitchTurf.receiveShadow = true;
+    pitchGroup.add(pitchTurf);
+    const pitchStripeMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x4ca64c }));
+    for (let s = -36; s <= 36; s += 14.4) {
+      const stripe = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(7.2, 52)), pitchStripeMat);
+      stripe.rotation.x = -Math.PI / 2;
+      stripe.position.set(s, 0.028, 58);
+      pitchGroup.add(stripe);
+    }
+    const lineMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+    const addLine = (lx: number, lz: number, lw: number, ld: number) => {
+      const ln = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(lw, 0.015, ld)), lineMat);
+      ln.position.set(lx, 0.034, lz);
+      pitchGroup.add(ln);
+    };
+    addLine(0, 34, 80, 0.35);
+    addLine(0, 82, 80, 0.35);
+    addLine(-40, 58, 0.35, 48);
+    addLine(40, 58, 0.35, 48);
+    addLine(0, 58, 80, 0.3);
+    const centerRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(6.8, 7.15, 36)), lineMat);
+    centerRing.rotation.x = -Math.PI / 2;
+    centerRing.position.set(0, 0.035, 58);
+    pitchGroup.add(centerRing);
+    // Two White 3D Football Goalposts at z = 34 and z = 82
+    const postMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }));
+    for (const gz of [34, 82]) {
+      const postL = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 2.7, 8)), postMat);
+      postL.position.set(-4.0, 1.35, gz);
+      const postR = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 2.7, 8)), postMat);
+      postR.position.set(4.0, 1.35, gz);
+      const crossbar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 8.2, 8)), postMat);
+      crossbar.rotation.z = Math.PI / 2;
+      crossbar.position.set(0, 2.7, gz);
+      pitchGroup.add(postL, postR, crossbar);
+    }
+    scene.add(pitchGroup);
+
     const runway = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(34, 0.09, 225)), tarmacMat);
-    runway.position.set(148, 0.045, -10);
+    runway.position.set(178, 0.045, -10);
     runway.receiveShadow = true;
     scene.add(runway);
 
@@ -1346,7 +1405,7 @@ export default function OpenWorld3D({
     const blockLawnMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x5da453 }));
     const sidewalkPadGeo = trackGeo(new THREE.BoxGeometry(29.2, 0.04, 29.2));
     const blockLawnGeo = trackGeo(new THREE.BoxGeometry(25.2, 0.05, 25.2));
-    const blockXs = [-84, -42, 42, 84];
+    const blockXs = [-126, -84, 84, 126];
     const blockZs = [-126, -84, -42, 42, 84, 126];
     const swInst = new THREE.InstancedMesh(sidewalkPadGeo, sidewalkMat, blockXs.length * blockZs.length);
     const blInst = new THREE.InstancedMesh(blockLawnGeo, blockLawnMat, blockXs.length * blockZs.length);
@@ -1378,17 +1437,17 @@ export default function OpenWorld3D({
     const rwEdgeGeo = trackGeo(new THREE.BoxGeometry(0.45, 0.015, 218));
     for (let z = -96; z <= 76; z += 14) {
       const dash = new THREE.Mesh(rwCenterGeo, runwayMarkMat);
-      dash.position.set(148, 0.098, z);
+      dash.position.set(178, 0.098, z);
       scene.add(dash);
     }
     for (const tz of [-114, 94]) {
       for (let bx = -12.5; bx <= 12.5; bx += 5) {
         const bar = new THREE.Mesh(rwBarGeo, runwayMarkMat);
-        bar.position.set(148 + bx, 0.098, tz);
+        bar.position.set(178 + bx, 0.098, tz);
         scene.add(bar);
       }
     }
-    for (const ex of [132.4, 163.6]) {
+    for (const ex of [162.4, 193.6]) {
       const edge = new THREE.Mesh(rwEdgeGeo, runwayMarkMat);
       edge.position.set(ex, 0.098, -10);
       scene.add(edge);
@@ -1398,24 +1457,24 @@ export default function OpenWorld3D({
       trackGeo(new THREE.CylinderGeometry(7.2, 7.5, 0.12, 20)),
       trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.78 }))
     );
-    helipad.position.set(174, 0.06, 52);
+    helipad.position.set(196, 0.06, 52);
     helipad.receiveShadow = true;
     scene.add(helipad);
 
-    const stuntPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(74, 0.04, 140)), stuntPadMat);
-    stuntPad.position.set(-135, 0.02, 0);
+    const stuntPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(64, 0.04, 140)), stuntPadMat);
+    stuntPad.position.set(-188, 0.02, 0);
     stuntPad.receiveShadow = true;
     scene.add(stuntPad);
 
-    // Road Center Dashes (strictly on city roads, never on runway)
+    // Road Center Dashes (strictly on city roads & ring highways, never on playground or runway)
     const dashMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xfef08a }));
     const dashGeo = trackGeo(new THREE.BoxGeometry(0.35, 0.03, 3.2));
-    const totalDashes = AVENUE_X.length * 30 + AVENUE_Z.length * 24;
+    const totalDashes = AVENUE_X.length * 32 + AVENUE_Z.length * 32;
     const dashInst = new THREE.InstancedMesh(dashGeo, dashMat, totalDashes);
     const dummy = new THREE.Object3D();
     let dIdx = 0;
     for (const rx of AVENUE_X) {
-      for (let z = -140; z <= 140; z += 10) {
+      for (let z = -142; z <= 142; z += 10) {
         if (rx === 0 && z > -22) continue;
         dummy.position.set(rx, 0.072, z);
         dummy.rotation.set(0, 0, 0);
@@ -1425,7 +1484,9 @@ export default function OpenWorld3D({
       }
     }
     for (const rz of AVENUE_Z) {
-      for (let x = -90; x <= 108; x += 10) {
+      const isRing = RING_AVENUE_Z.includes(rz);
+      for (let x = -142; x <= 142; x += 10) {
+        if (!isRing && Math.abs(x) < 60) continue;
         dummy.position.set(x, 0.076, rz);
         dummy.rotation.set(0, Math.PI / 2, 0);
         dummy.scale.set(1, 1, 1);
@@ -1444,6 +1505,7 @@ export default function OpenWorld3D({
     let zIdx = 0;
     for (const ix of AVENUE_X) {
       for (const iz of AVENUE_Z) {
+        if (ix === 0 && !RING_AVENUE_Z.includes(iz)) continue;
         if (ix === 0 && iz === 21) continue;
         for (const sOff of [-3.6, -1.2, 1.2, 3.6]) {
           // North & South crosswalks
@@ -1580,11 +1642,11 @@ export default function OpenWorld3D({
     scene.add(petrolPump);
 
     const jetliner = createAirportJetliner();
-    jetliner.position.set(180, 0, -82);
+    jetliner.position.set(178, 0, -82);
     jetliner.rotation.y = Math.PI * 0.22;
     const airportComplex = createEnterableAirportComplex();
-    airportComplex.terminal.position.set(184, 0, -20);
-    airportComplex.hangar.position.set(184, 0, 28);
+    airportComplex.terminal.position.set(204, 0, -20);
+    airportComplex.hangar.position.set(204, 0, 28);
     enableShadows(airportComplex.terminal);
     enableShadows(airportComplex.hangar);
     scene.add(jetliner, airportComplex.terminal, airportComplex.hangar);
@@ -1607,7 +1669,7 @@ export default function OpenWorld3D({
     scene.add(dinoParkGate);
 
     const showroom = createVehicleShowroom();
-    showroom.position.set(42, 0, 42);
+    showroom.position.set(84, 0, 42);
     enableShadows(showroom);
     scene.add(showroom);
 
@@ -1625,7 +1687,7 @@ export default function OpenWorld3D({
       } else if (b.isPoliceStation && !policeBuilt) {
         policeBuilt = true;
         const ps = createEnterablePoliceStation();
-        ps.position.set(42, 0, -84);
+        ps.position.set(84, 0, -84);
         enableShadows(ps);
         scene.add(ps);
       } else if (b.isConstruction) {
@@ -3804,12 +3866,37 @@ export default function OpenWorld3D({
                 className="pointer-events-none absolute bg-cyan-600/65"
               />
               <div className="pointer-events-none absolute inset-1.5 rounded-xl border border-dashed border-amber-400/45" />
-              <div className="pointer-events-none absolute inset-x-[22%] top-1/2 h-1 -translate-y-1/2 bg-slate-600/85" />
-              <div className="pointer-events-none absolute inset-y-[22%] left-1/2 w-1 -translate-x-1/2 bg-slate-600/85" />
+              {/* Ring Highways & Center Playground on Minimap */}
+              <div
+                style={{
+                  left: `${toMiniPct(-147)}%`,
+                  top: `${toMiniPct(-147)}%`,
+                  width: `${toMiniPct(147) - toMiniPct(-147)}%`,
+                  height: `${toMiniPct(147) - toMiniPct(-147)}%`,
+                }}
+                className="pointer-events-none absolute border border-slate-500/80"
+              />
+              <div
+                style={{
+                  left: `${toMiniPct(-147)}%`,
+                  top: `${toMiniPct(21)}%`,
+                  width: `${toMiniPct(147) - toMiniPct(-147)}%`,
+                }}
+                className="pointer-events-none absolute h-0.5 bg-slate-400/80"
+              />
+              <div
+                style={{
+                  left: `${toMiniPct(-43)}%`,
+                  top: `${toMiniPct(32)}%`,
+                  width: `${toMiniPct(43) - toMiniPct(-43)}%`,
+                  height: `${toMiniPct(84) - toMiniPct(32)}%`,
+                }}
+                className="pointer-events-none absolute rounded-xs bg-emerald-500/45 border border-emerald-300/60"
+              />
 
               {/* Airport Runway */}
               <span
-                style={{ left: `${toMiniPct(148)}%`, top: `${toMiniPct(-10)}%` }}
+                style={{ left: `${toMiniPct(178)}%`, top: `${toMiniPct(-10)}%` }}
                 className="absolute h-7 w-2 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-slate-300/80 border border-sky-300"
               />
               {/* Dino Park */}
@@ -3828,7 +3915,7 @@ export default function OpenWorld3D({
                 className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-orange-400"
               />
               <span
-                style={{ left: `${toMiniPct(-42)}%`, top: `${toMiniPct(-42)}%` }}
+                style={{ left: `${toMiniPct(-84)}%`, top: `${toMiniPct(-42)}%` }}
                 className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-xs bg-rose-400"
               />
               <span
