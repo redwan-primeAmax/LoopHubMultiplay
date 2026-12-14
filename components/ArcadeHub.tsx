@@ -24,6 +24,7 @@ import OpenWorld3D from '@/games/open-world/OpenWorld3D';
 import BumperRing3D from '@/games/bumper-ring/BumperRing3D';
 import BaperRasta3D from '@/games/baper-rasta/BaperRasta3D';
 import TurboCircuit3D from '@/games/turbo-circuit/TurboCircuit3D';
+import WatchCar3D from '@/games/watch-car/WatchCar3D';
 import { useLocalRoomDiscovery, useMultiplayerRoom } from '@/lib/p2p/useMultiplayerRoom';
 import type { RoomMode } from '@/lib/p2p/types';
 import {
@@ -370,7 +371,16 @@ export default function ArcadeHub({
                 title="3D Game Renderer Interrupted"
                 onExit={() => setActiveView('lobby')}
               >
-                {room.gameId === 'open-world' ? (
+                {room.gameId === 'watch-car' ? (
+                  <WatchCar3D
+                    key={activeSeed}
+                    controller={controller}
+                    room={room}
+                    localPlayerId={localPlayerId}
+                    isHost={isHost}
+                    onExitToLobby={() => setActiveView('lobby')}
+                  />
+                ) : room.gameId === 'open-world' ? (
                   <OpenWorld3D
                     key={activeSeed}
                     controller={controller}

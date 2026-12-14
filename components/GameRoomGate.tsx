@@ -40,7 +40,9 @@ export function GameSquircleIcon({
     <div
       className={`${dims} bg-gradient-to-br ${game.iconBg} flex shrink-0 items-center justify-center shadow-lg ring-1 ring-white/25`}
     >
-      {game.id === 'subway-dash' ? (
+      {game.id === 'watch-car' ? (
+        <Car className={`${iconDims} text-white`} />
+      ) : game.id === 'subway-dash' ? (
         <TrainFront className={`${iconDims} text-white`} />
       ) : game.id === 'open-world' ? (
         <Bike className={`${iconDims} text-white`} />

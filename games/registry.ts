@@ -26,6 +26,28 @@ export const GAME_CATEGORIES: Array<'All' | GameCategory> = [
 
 export const GAME_REGISTRY: GameDefinition[] = [
   {
+    id: 'watch-car',
+    title: 'Watch Car: Battle League',
+    category: 'Driving',
+    shortDesc: '3D Power Battle Watch Car arena with Bluewill, Blue Buster Railgun & Blue Dragon Rush',
+    tagline:
+      'Command Bluewill against Blood inside the Battle Stadium Arena! Switch seamlessly between Watch Command Mode and Direct Control Mode, unleash Blue Laser, Electric Pulse, Wind Booster, pop-out Blue Buster Railgun, and 100% Power Coin Blue Dragon Rush—optimized for zero-lag mobile play.',
+    minPlayers: 1,
+    maxPlayers: 2,
+    avgDuration: '90s Battle',
+    controlsSummary:
+      'Watch Mode: Q/E Dodge · 1-5 Skills | Direct Mode: WASD/Joystick + 1/J Laser, 2/K Pulse, 3/L Boost, 4/U Railgun, 5/Space Dragon Rush · Tab Switch Mode',
+    iconBg: 'from-sky-500 via-blue-600 to-cyan-400',
+    accentHex: '#0EA5E9',
+    status: 'playable',
+    rules: [
+      'Choose Watch Command Mode (auto-positioning + instant Watch-Dial skills) or Direct Control Mode (manual WASD / Mobile Joystick driving).',
+      'Fire Blue Laser (1/J), Electric Pulse stun (2/K), Wind Booster dash (3/L), and pop-out Blue Buster Railgun (4/U).',
+      'Charge Power Coin to 100% by landing hits and dodging to unleash Blue Dragon Rush (5/Space)!',
+      'Includes Low / Balanced / High graphics presets with zero-GC object pools for smooth low-end mobile performance.',
+    ],
+  },
+  {
     id: 'open-world',
     title: 'Bangladesh Bikes Driving 3D',
     category: 'Open World',
