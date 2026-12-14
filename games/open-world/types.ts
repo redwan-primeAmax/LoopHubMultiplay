@@ -203,6 +203,9 @@ export interface OpenWorldClientPose {
   y: number;
   z: number;
   vy: number;
+  knockVx?: number;
+  knockVz?: number;
+  knockSpin?: number;
   rotY: number;
   speed: number;
   pitch?: number;
@@ -453,6 +456,9 @@ export interface OpenWorldVehicle {
   y: number;
   z: number;
   vy: number;
+  knockVx?: number;
+  knockVz?: number;
+  knockSpin?: number;
   rotY: number;
   pitch: number;
   roll: number;

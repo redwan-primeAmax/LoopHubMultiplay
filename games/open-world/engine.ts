@@ -302,6 +302,10 @@ export function generateCityLayout(seed: number): CityLayout {
     { x: 0, z: -14.0, w: 28.2, d: 0.55, h: 1.9, isMansion: true, skipRender: true },
     { x: -14.0, z: -2.0, w: 0.55, d: 24.0, h: 1.9, isMansion: true, skipRender: true },
     { x: 14.0, z: -2.0, w: 0.55, d: 24.0, h: 1.9, isMansion: true, skipRender: true },
+    { x: -11.4, z: 3.0, w: 4.6, d: 0.45, h: 3.2, isMansion: true, skipRender: true },
+    { x: -13.55, z: 5.8, w: 0.45, d: 5.6, h: 3.2, isMansion: true, skipRender: true },
+    { x: -8.5, z: 9.8, w: 1.15, d: 1.15, h: 2.9, isMansion: true, skipRender: true },
+    { x: 8.5, z: 9.8, w: 1.15, d: 1.15, h: 2.9, isMansion: true, skipRender: true },
   ];
   for (const mp of mansionPieces) {
     buildings.push({ id: bId++, color: mansionWallColor, roofAccent: mansionAccent, ...mp });
@@ -671,6 +675,38 @@ export function generateCityLayout(seed: number): CityLayout {
     { id: 9, x: 44.2, z: 48.2, w: 4.2, l: 10.5, h: 4.6, rotY: Math.PI / 2, color: 0x64748b },
     ...enterableData.ramps,
   ];
+
+  // Solid Trunk Colliders for every Tree & Pole Colliders for every Streetlight
+  for (const t of treeSpots) {
+    const ty = getTerrainHeight(t.x, t.z);
+    buildings.push({
+      id: bId++,
+      x: t.x,
+      z: t.z,
+      w: 1.1 * t.scale,
+      d: 1.1 * t.scale,
+      h: ty + 5.8 * t.scale,
+      minY: ty,
+      color: 0x78350f,
+      roofAccent: 0x15803d,
+      skipRender: true,
+    });
+  }
+  for (const l of lampSpots) {
+    const ly = getTerrainHeight(l.x, l.z);
+    buildings.push({
+      id: bId++,
+      x: l.x,
+      z: l.z,
+      w: 0.65,
+      d: 0.65,
+      h: ly + 6.0,
+      minY: ly,
+      color: 0x334155,
+      roofAccent: 0xfef08a,
+      skipRender: true,
+    });
+  }
 
   return { buildings, ramps, treeSpots, lampSpots };
 }
@@ -1217,6 +1253,16 @@ export function createInitialOpenWorld(
     train: sampleTrainTransform(0.08, 1, 'express', 0, 'express'),
     lastToast: null,
   };
+}
+
+function getVehicleMass(v: OpenWorldVehicle): number {
+  if (v.category === 'cycle' || v.category === 'scooter') return 0.45;
+  if (v.category === 'superbike' || v.category === 'cruiser') return 0.85;
+  if (v.category === 'monster' || v.category === 'tank' || v.category === 'heavy_machinery') return 6.8;
+  if (v.category === 'truck') return 4.6;
+  if (v.category === 'suv' || v.category === 'boat') return 2.4;
+  if (v.canFly) return 5.2;
+  return 1.6;
 }
 
 function getVehicleRadius(v: OpenWorldVehicle): number {
@@ -3026,8 +3072,24 @@ export function stepOpenWorld(
         }
 
         const prevRamp = getRampHeight(veh.x, veh.z, allRamps);
-        const nextX = veh.x - Math.sin(veh.rotY) * veh.speed * dt;
-        const nextZ = veh.z - Math.cos(veh.rotY) * veh.speed * dt;
+        if (Math.abs(veh.knockSpin ?? 0) > 0.02) {
+          veh.rotY += (veh.knockSpin ?? 0) * dt;
+          veh.knockSpin = (veh.knockSpin ?? 0) * Math.exp(-5.0 * dt);
+        } else {
+          veh.knockSpin = 0;
+        }
+        const kvx = veh.knockVx ?? 0;
+        const kvz = veh.knockVz ?? 0;
+        if (Math.abs(kvx) > 0.05 || Math.abs(kvz) > 0.05) {
+          const damp = Math.exp(-3.4 * dt);
+          veh.knockVx = kvx * damp;
+          veh.knockVz = kvz * damp;
+        } else {
+          veh.knockVx = 0;
+          veh.knockVz = 0;
+        }
+        const nextX = veh.x + (-Math.sin(veh.rotY) * veh.speed + kvx) * dt;
+        const nextZ = veh.z + (-Math.cos(veh.rotY) * veh.speed + kvz) * dt;
         const colRadius =
           veh.category === 'superbike' || veh.category === 'cruiser' || veh.category === 'scooter' || veh.category === 'cycle'
             ? 0.9
@@ -3353,7 +3415,7 @@ export function stepOpenWorld(
     }
   }
 
-  // Vehicle-to-Vehicle Collisions (with Monster Truck Crush over regular cars!)
+  // Vehicle-to-Vehicle Collisions (Momentum Transfer, Mass-Weighted Knockback & Launch!)
   for (let i = 0; i < vehicles.length; i++) {
     for (let j = i + 1; j < vehicles.length; j++) {
       const a = vehicles[i];
@@ -3364,44 +3426,78 @@ export function stepOpenWorld(
       const dz = b.z - a.z;
       const d2 = dx * dx + dz * dz;
       if (d2 > 0.0001 && d2 < minDist * minDist) {
-        const aCrush = a.category === 'monster' && b.category !== 'monster' && b.category !== 'tank' && Math.abs(a.speed) > 8;
-        const bCrush = b.category === 'monster' && a.category !== 'monster' && a.category !== 'tank' && Math.abs(b.speed) > 8;
-        if (aCrush) {
-          b.hp = Math.max(0, b.hp - 55);
-          b.vy = Math.max(b.vy, 6.5);
-          continue;
-        }
-        if (bCrush) {
-          a.hp = Math.max(0, a.hp - 55);
-          a.vy = Math.max(a.vy, 6.5);
-          continue;
-        }
         const d = Math.sqrt(d2);
         const overlap = minDist - d;
         const nx = dx / d;
         const nz = dz / d;
-        const aMove = a.driverId ? 0.45 : 0.65;
-        const bMove = b.driverId ? 0.45 : 0.65;
-        const sum = aMove + bMove;
-        a.x = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, a.x - nx * overlap * (aMove / sum)));
-        a.z = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, a.z - nz * overlap * (aMove / sum)));
-        b.x = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, b.x + nx * overlap * (bMove / sum)));
-        b.z = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, b.z + nz * overlap * (bMove / sum)));
-        const impactSpd = Math.abs(a.speed) + Math.abs(b.speed);
-        if (impactSpd > 14) {
-          const dmg = Math.round((impactSpd - 12) * 0.9);
-          a.hp = Math.max(0, a.hp - dmg);
-          b.hp = Math.max(0, b.hp - dmg);
+        const mA = getVehicleMass(a);
+        const mB = getVehicleMass(b);
+        const invMassSum = 1 / mA + 1 / mB;
+
+        const aCrush = a.category === 'monster' && b.category !== 'monster' && b.category !== 'tank' && Math.abs(a.speed) > 8;
+        const bCrush = b.category === 'monster' && a.category !== 'monster' && a.category !== 'tank' && Math.abs(b.speed) > 8;
+        if (aCrush) {
+          b.hp = Math.max(0, b.hp - 55);
+          b.vy = Math.max(b.vy, 7.2);
+          b.knockVx = (b.knockVx ?? 0) + nx * Math.max(14, Math.abs(a.speed) * 0.85);
+          b.knockVz = (b.knockVz ?? 0) + nz * Math.max(14, Math.abs(a.speed) * 0.85);
+          b.knockSpin = (b.knockSpin ?? 0) + 4.5;
+          continue;
         }
-        if (Math.abs(a.speed) > 4 || Math.abs(b.speed) > 4) {
-          a.speed *= 0.58;
-          b.speed *= 0.58;
+        if (bCrush) {
+          a.hp = Math.max(0, a.hp - 55);
+          a.vy = Math.max(a.vy, 7.2);
+          a.knockVx = (a.knockVx ?? 0) - nx * Math.max(14, Math.abs(b.speed) * 0.85);
+          a.knockVz = (a.knockVz ?? 0) - nz * Math.max(14, Math.abs(b.speed) * 0.85);
+          a.knockSpin = (a.knockSpin ?? 0) - 4.5;
+          continue;
+        }
+
+        // Separate overlapping vehicles proportionally to inverse mass
+        a.x = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, a.x - nx * overlap * ((1 / mA) / invMassSum)));
+        a.z = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, a.z - nz * overlap * ((1 / mA) / invMassSum)));
+        b.x = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, b.x + nx * overlap * ((1 / mB) / invMassSum)));
+        b.z = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, b.z + nz * overlap * ((1 / mB) / invMassSum)));
+
+        const vax = -Math.sin(a.rotY) * a.speed + (a.knockVx ?? 0);
+        const vaz = -Math.cos(a.rotY) * a.speed + (a.knockVz ?? 0);
+        const vbx = -Math.sin(b.rotY) * b.speed + (b.knockVx ?? 0);
+        const vbz = -Math.cos(b.rotY) * b.speed + (b.knockVz ?? 0);
+        const rvn = (vbx - vax) * nx + (vbz - vaz) * nz;
+
+        if (rvn < -0.5) {
+          const restitution = 0.58;
+          const jImpulse = -(1 + restitution) * rvn / invMassSum;
+          const dvA = jImpulse / mA;
+          const dvB = jImpulse / mB;
+
+          a.knockVx = (a.knockVx ?? 0) - nx * dvA;
+          a.knockVz = (a.knockVz ?? 0) - nz * dvA;
+          b.knockVx = (b.knockVx ?? 0) + nx * dvB;
+          b.knockVz = (b.knockVz ?? 0) + nz * dvB;
+
+          const impactSpd = -rvn;
+          if (impactSpd > 11) {
+            // Launch & spin vehicles on hard impacts so lighter cars fly away realistically!
+            const crossSpin = Math.sign(nx * (vaz - vbz) - nz * (vax - vbx)) || 1;
+            a.knockSpin = (a.knockSpin ?? 0) - crossSpin * Math.min(5.5, dvA * 0.14);
+            b.knockSpin = (b.knockSpin ?? 0) + crossSpin * Math.min(5.5, dvB * 0.14);
+            if (dvA > 10) a.vy = Math.max(a.vy, Math.min(7.5, dvA * 0.22));
+            if (dvB > 10) b.vy = Math.max(b.vy, Math.min(7.5, dvB * 0.22));
+          }
+          if (impactSpd > 14) {
+            const dmg = Math.round((impactSpd - 12) * 0.9);
+            a.hp = Math.max(0, a.hp - Math.round(dmg * (mB / (mA + mB))));
+            b.hp = Math.max(0, b.hp - Math.round(dmg * (mA / (mA + mB))));
+          }
+          a.speed *= 0.45;
+          b.speed *= 0.45;
         }
       }
     }
   }
 
-  // On-Foot Player vs Vehicle Collisions
+  // On-Foot Player vs Vehicle Collisions (fast vehicles knock down & ragdoll players!)
   for (const p of players) {
     if (p.vehicleId || p.mountCreatureId || (p.wastedTimer && p.wastedTimer > 0)) continue;
     for (const v of vehicles) {
@@ -3412,9 +3508,19 @@ export function stepOpenWorld(
       const d2 = dx * dx + dz * dz;
       if (d2 > 0.0001 && d2 < minDist * minDist) {
         const d = Math.sqrt(d2);
+        const nx = dx / d;
+        const nz = dz / d;
         const push = minDist - d;
-        p.x = Math.max(-WORLD_BORDER + 1, Math.min(WORLD_BORDER - 1, p.x + (dx / d) * push));
-        p.z = Math.max(-WORLD_BORDER + 1, Math.min(WORLD_BORDER - 1, p.z + (dz / d) * push));
+        p.x = Math.max(-WORLD_BORDER + 1, Math.min(WORLD_BORDER - 1, p.x + nx * push));
+        p.z = Math.max(-WORLD_BORDER + 1, Math.min(WORLD_BORDER - 1, p.z + nz * push));
+        const vehSpd = Math.hypot(-Math.sin(v.rotY) * v.speed + (v.knockVx ?? 0), -Math.cos(v.rotY) * v.speed + (v.knockVz ?? 0));
+        if (vehSpd > 9 && (p.ragdollTimer ?? 0) <= 0) {
+          p.ragdollTimer = 1.15;
+          p.vy = Math.max(p.vy, Math.min(7.5, vehSpd * 0.28));
+          p.x = Math.max(-WORLD_BORDER + 1, Math.min(WORLD_BORDER - 1, p.x + nx * Math.min(4.2, vehSpd * 0.14)));
+          p.z = Math.max(-WORLD_BORDER + 1, Math.min(WORLD_BORDER - 1, p.z + nz * Math.min(4.2, vehSpd * 0.14)));
+          applyDamageToPlayer(p, Math.min(35, Math.round((vehSpd - 8) * 1.1)));
+        }
       }
     }
   }
@@ -4213,17 +4319,47 @@ export function stepOpenWorld(
         continue;
       }
 
-      if (Math.abs(veh.speed) > 0.05) {
+      if (Math.abs(veh.knockSpin ?? 0) > 0.02) {
+        veh.rotY += (veh.knockSpin ?? 0) * dt;
+        veh.knockSpin = (veh.knockSpin ?? 0) * Math.exp(-4.5 * dt);
+      } else {
+        veh.knockSpin = 0;
+      }
+      const kvx = veh.knockVx ?? 0;
+      const kvz = veh.knockVz ?? 0;
+      const hasKnock = Math.abs(kvx) > 0.08 || Math.abs(kvz) > 0.08;
+      if (hasKnock) {
+        const damp = Math.exp(-3.0 * dt);
+        veh.knockVx = kvx * damp;
+        veh.knockVz = kvz * damp;
+      } else {
+        veh.knockVx = 0;
+        veh.knockVz = 0;
+      }
+      if (Math.abs(veh.speed) > 0.05 || hasKnock) {
         veh.speed *= Math.max(0, 1 - dt * 3.5);
-        veh.x = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, veh.x - Math.sin(veh.rotY) * veh.speed * dt));
-        veh.z = Math.max(-WORLD_BORDER + 2, Math.min(WORLD_BORDER - 2, veh.z - Math.cos(veh.rotY) * veh.speed * dt));
+        if (Math.abs(veh.speed) <= 0.05) veh.speed = 0;
+        const nxPos = veh.x + (-Math.sin(veh.rotY) * veh.speed + kvx) * dt;
+        const nzPos = veh.z + (-Math.cos(veh.rotY) * veh.speed + kvz) * dt;
+        const col = resolveBuildingCollision(nxPos, veh.y, nzPos, getVehicleRadius(veh), rgsBuildings, glooWalls);
+        veh.x = col.x;
+        veh.z = col.z;
+        if (col.hit) {
+          veh.speed *= -0.22;
+          veh.knockVx = (veh.knockVx ?? 0) * -0.35;
+          veh.knockVz = (veh.knockVz ?? 0) * -0.35;
+        }
       } else {
         veh.speed = 0;
       }
-      if (veh.y > 0) {
+      const floorH = getTerrainHeight(veh.x, veh.z);
+      if (veh.y > floorH || veh.vy !== 0) {
         veh.vy = veh.canFly ? -5 : veh.vy - gravity * dt;
-        veh.y = Math.max(0, veh.y + veh.vy * dt);
-        if (veh.y === 0) veh.vy = 0;
+        veh.y = Math.max(floorH, veh.y + veh.vy * dt);
+        if (veh.y <= floorH + 0.01) {
+          veh.y = floorH;
+          veh.vy = 0;
+        }
       }
       veh.pitch *= Math.max(0, 1 - dt * 5);
       veh.roll *= Math.max(0, 1 - dt * 5);
