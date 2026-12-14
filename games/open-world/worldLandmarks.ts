@@ -143,7 +143,30 @@ export function createIndianSafehouse(initialColor = '#F8FAFC'): {
   balconyGlass.position.set(1.5, 5.25, 4.72);
   const win2 = new THREE.Mesh(new THREE.BoxGeometry(6.8, 2.4, 0.15), glassMat);
   win2.position.set(0.8, 6.7, 2.12);
-  group.add(balcony, balconyGlass, win2);
+  const stairMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+  const stairs1 = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.28, 2.2), stairMat);
+  stairs1.position.set(-6.5, 2.32, 3.2);
+  stairs1.rotation.z = Math.atan2(4.65, 8.0);
+  const stairs2 = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.28, 10.3), accentDark);
+  stairs2.position.set(6.8, 6.95, -2.2);
+  stairs2.rotation.x = Math.atan2(4.6, 9.2);
+  group.add(balcony, balconyGlass, win2, stairs1, stairs2);
+
+  // IBD3D Safehouse Garage / Car Shed (front-left courtyard, keeping x: -14..14 clean)
+  const shedPad = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.1, 5.8), accentDark);
+  shedPad.position.set(-11.4, 0.19, 7.8);
+  const shedBack = new THREE.Mesh(new THREE.BoxGeometry(4.6, 3.0, 0.25), whiteWall);
+  shedBack.position.set(-11.4, 1.65, 5.0);
+  const shedSideL = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3.0, 5.6), whiteWall);
+  shedSideL.position.set(-13.55, 1.65, 7.8);
+  const shedPillarR = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.0, 0.28), accentDark);
+  shedPillarR.position.set(-9.25, 1.65, 10.45);
+  const shedRoof = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.26, 6.1), accentDark);
+  shedRoof.position.set(-11.4, 3.22, 7.8);
+  shedRoof.rotation.x = 0.06;
+  const shedTrim = new THREE.Mesh(new THREE.BoxGeometry(4.94, 0.14, 0.24), new THREE.MeshLambertMaterial({ color: 0xf59e0b }));
+  shedTrim.position.set(-11.4, 3.04, 10.8);
+  group.add(shedPad, shedBack, shedSideL, shedPillarR, shedRoof, shedTrim);
 
   // Courtyard Pool
   const poolRim = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.24, 10.2), whiteWall);
@@ -243,8 +266,12 @@ export function createVehicleShowroom(): THREE.Group {
   backWall.position.set(0, 4.6, -9.2);
   const northWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 9.2, 18.8), wallMat);
   northWall.position.set(10.0, 4.6, 0);
-  const glassFront = new THREE.Mesh(new THREE.BoxGeometry(0.22, 8.2, 15.2), glassMat);
-  glassFront.position.set(-10.0, 4.2, 0);
+  const glassFrontN = new THREE.Mesh(new THREE.BoxGeometry(0.22, 8.2, 4.8), glassMat);
+  glassFrontN.position.set(-10.0, 4.2, -6.2);
+  const glassFrontS = new THREE.Mesh(new THREE.BoxGeometry(0.22, 8.2, 4.8), glassMat);
+  glassFrontS.position.set(-10.0, 4.2, 6.2);
+  const glassHeader = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.2, 7.6), glassMat);
+  glassHeader.position.set(-10.0, 6.7, 0);
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(22.4, 0.75, 20.4), baseMat);
   canopy.position.y = 9.4;
 
@@ -261,7 +288,7 @@ export function createVehicleShowroom(): THREE.Group {
   sign.rotation.y = -Math.PI / 2;
   sign.position.set(-11.3, 9.4, 0);
 
-  g.add(groundPad, secondFloor, backWall, northWall, glassFront, canopy, ramp, sign);
+  g.add(groundPad, secondFloor, backWall, northWall, glassFrontN, glassFrontS, glassHeader, canopy, ramp, sign);
   return g;
 }
 
@@ -395,14 +422,14 @@ export function createHillsideRailwayTunnel(): THREE.Group {
   const rockMat = new THREE.MeshLambertMaterial({ color: 0x57534e });
   const grassMat = new THREE.MeshLambertMaterial({ color: 0x3f6212 });
 
-  // Two thick cliff flanks + hill arch over tracks so train drives right through!
-  const leftPier = new THREE.Mesh(new THREE.BoxGeometry(30, 8.5, 5.5), rockMat);
-  leftPier.position.set(0, 4.25, -5.6);
-  const rightPier = new THREE.Mesh(new THREE.BoxGeometry(30, 8.5, 5.5), rockMat);
-  rightPier.position.set(0, 4.25, 5.6);
-  const archTop = new THREE.Mesh(new THREE.BoxGeometry(30, 5.2, 16.8), rockMat);
+  // Two thick cliff flanks + hill arch aligned along Z-axis so train at x=236 drives right through!
+  const leftPier = new THREE.Mesh(new THREE.BoxGeometry(5.5, 8.5, 30), rockMat);
+  leftPier.position.set(-5.6, 4.25, 0);
+  const rightPier = new THREE.Mesh(new THREE.BoxGeometry(5.5, 8.5, 30), rockMat);
+  rightPier.position.set(5.6, 4.25, 0);
+  const archTop = new THREE.Mesh(new THREE.BoxGeometry(16.8, 5.2, 30), rockMat);
   archTop.position.set(0, 9.6, 0);
-  const grassCap = new THREE.Mesh(new THREE.BoxGeometry(28, 1.4, 14.5), grassMat);
+  const grassCap = new THREE.Mesh(new THREE.BoxGeometry(14.5, 1.4, 28), grassMat);
   grassCap.position.set(0, 12.6, 0);
   g.add(leftPier, rightPier, archTop, grassCap);
   return g;

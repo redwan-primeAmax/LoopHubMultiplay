@@ -86,11 +86,11 @@ export interface CityLayout {
 export const RAIL_TRACK_HALF = 236;
 export const RAIL_CORNER_RADIUS = 32;
 export const DINO_PARK_CENTER = { x: -145, z: -135 };
-export const WEAPON_STORE_POS = { x: -30, z: 42 };
+export const WEAPON_STORE_POS = { x: -42, z: 42 };
 export const OWN_HOUSE_BED_POS = { x: -5.8, z: -8.2 };
 export const HOUSE2_POS = { x: 42, z: 84 };
 export const HOUSE3_POS = { x: -42, z: 84 };
-export const PETROL_PUMP_POS = { x: -34, z: -84 };
+export const PETROL_PUMP_POS = { x: -42, z: -84 };
 export const MILITARY_BASE_CENTER = { x: 155, z: -155 };
 export const AIRPORT_CENTER = { x: 162, z: -20 };
 export const RAIL_STATION_POS = { x: 0, z: -236 };
@@ -351,13 +351,35 @@ export function generateCityLayout(seed: number): CityLayout {
 
   for (const bx of blockCentersX) {
     for (const bz of blockCentersZ) {
-      if ((bx === HOUSE2_POS.x && bz === HOUSE2_POS.z) || (bx === HOUSE3_POS.x && bz === HOUSE3_POS.z)) {
+      if (
+        (bx === HOUSE2_POS.x && bz === HOUSE2_POS.z) ||
+        (bx === HOUSE3_POS.x && bz === HOUSE3_POS.z) ||
+        (bx === -42 && bz === -84)
+      ) {
         continue;
       }
-      if ((bx === -42 && bz === 42) || (bx === 42 && bz === -42)) {
+      if (bx === -42 && bz === 42) {
+        const storeCornerTrees: Array<[number, number]> = [
+          [-53, 31],
+          [-31, 31],
+          [-53, 53],
+          [-31, 53],
+          [-53, 42],
+        ];
+        storeCornerTrees.forEach(([tx, tz], t) => {
+          treeSpots.push({
+            x: tx,
+            z: tz,
+            scale: 0.95 + rng() * 0.35,
+            variant: t % 2,
+          });
+        });
+        continue;
+      }
+      if (bx === 42 && bz === -42) {
         for (let t = 0; t < 5; t++) {
           treeSpots.push({
-            x: bx + (bx === -42 ? 8 : 0) + (rng() - 0.5) * 14,
+            x: bx + (rng() - 0.5) * 14,
             z: bz + (rng() - 0.5) * 16,
             scale: 0.95 + rng() * 0.45,
             variant: t % 2,
@@ -397,6 +419,32 @@ export function generateCityLayout(seed: number): CityLayout {
           isShowroom: true,
           skipRender: true,
         });
+        buildings.push(
+          {
+            id: bId++,
+            x: bx - 10.0,
+            z: bz - 6.2,
+            w: 0.6,
+            d: 4.8,
+            h: 9.2,
+            color: 0x38bdf8,
+            roofAccent: 0xf59e0b,
+            isShowroom: true,
+            skipRender: true,
+          },
+          {
+            id: bId++,
+            x: bx - 10.0,
+            z: bz + 6.2,
+            w: 0.6,
+            d: 4.8,
+            h: 9.2,
+            color: 0x38bdf8,
+            roofAccent: 0xf59e0b,
+            isShowroom: true,
+            skipRender: true,
+          }
+        );
         continue;
       }
 
@@ -428,8 +476,8 @@ export function generateCityLayout(seed: number): CityLayout {
 
       if (rng() > 0.35) {
         treeSpots.push({
-          x: bx + (w / 2 + 3.4) * (rng() > 0.5 ? 1 : -1),
-          z: bz + (d / 2 + 3.4) * (rng() > 0.5 ? 1 : -1),
+          x: bx + (w / 2 + 1.8) * (rng() > 0.5 ? 1 : -1),
+          z: bz + (d / 2 + 1.8) * (rng() > 0.5 ? 1 : -1),
           scale: 0.9 + rng() * 0.4,
           variant: bId % 2,
         });
@@ -437,20 +485,29 @@ export function generateCityLayout(seed: number): CityLayout {
     }
   }
 
-  // Streetlights along city avenues
+  // Streetlights along city avenues (skipping Safehouse compound)
+  const pushLamp = (lx: number, lz: number, rotY: number) => {
+    if (Math.abs(lx) < 18 && lz > -18 && lz < 16) return;
+    lampSpots.push({ x: lx, z: lz, rotY });
+  };
   for (const ax of AVENUE_X) {
     for (let z = -120; z <= 120; z += 24) {
       if (AVENUE_Z.some((az) => Math.abs(z - az) < 8.5)) continue;
-      if (Math.abs(ax) < 2 && z > -18 && z < 8) continue;
-      lampSpots.push({ x: ax - 7.6, z, rotY: Math.PI / 2 });
-      lampSpots.push({ x: ax + 7.6, z, rotY: -Math.PI / 2 });
+      if (Math.abs(ax) < 2 && z > -18 && z < 16) continue;
+      if (Math.abs(ax) === 21 && z === 0) {
+        if (ax === -21) pushLamp(ax - 7.6, z, Math.PI / 2);
+        if (ax === 21) pushLamp(ax + 7.6, z, -Math.PI / 2);
+        continue;
+      }
+      pushLamp(ax - 7.6, z, Math.PI / 2);
+      pushLamp(ax + 7.6, z, -Math.PI / 2);
     }
   }
   for (const az of AVENUE_Z) {
-    for (let x = -114; x <= 114; x += 28) {
+    for (let x = -90; x <= 108; x += 28) {
       if (AVENUE_X.some((ax) => Math.abs(x - ax) < 8.5)) continue;
-      lampSpots.push({ x, z: az - 7.6, rotY: 0 });
-      lampSpots.push({ x, z: az + 7.6, rotY: Math.PI });
+      pushLamp(x, az - 7.6, 0);
+      pushLamp(x, az + 7.6, Math.PI);
     }
   }
 
@@ -476,20 +533,25 @@ export function generateCityLayout(seed: number): CityLayout {
   }
   for (let i = 0; i < 56; i++) {
     const angle = (i / 56) * Math.PI * 2;
-    const radius = WORLD_HALF_SIZE - 14 + rng() * 18;
+    const maxR = WORLD_BORDER - 6;
+    const radius = maxR - 14 + rng() * 14;
+    const tx = Math.cos(angle) * radius;
+    const tz = Math.sin(angle) * radius;
+    if (Math.abs(tx) > maxR || Math.abs(tz) > maxR) continue;
+    if (tz > 165) continue;
     treeSpots.push({
-      x: Math.cos(angle) * radius,
-      z: Math.sin(angle) * radius,
+      x: tx,
+      z: tz,
       scale: 1.2 + rng() * 0.65,
       variant: i % 2,
     });
   }
 
   const ramps: StuntRamp[] = [
-    { id: 1, x: 0, z: -38, w: 7.5, l: 13, h: 4.0, rotY: 0, color: 0xf59e0b },
-    { id: 2, x: 63, z: -21, w: 7.0, l: 12, h: 3.8, rotY: Math.PI / 2, color: 0x06b6d4 },
-    { id: 3, x: -63, z: 21, w: 7.0, l: 12, h: 3.8, rotY: -Math.PI / 2, color: 0x10b981 },
-    { id: 4, x: 146, z: -92, w: 12, l: 20, h: 7.5, rotY: 0, color: 0xef4444 },
+    { id: 1, x: -42, z: 0, w: 7.5, l: 13, h: 4.0, rotY: 0, color: 0xf59e0b },
+    { id: 2, x: 42, z: 0, w: 7.0, l: 12, h: 3.8, rotY: Math.PI / 2, color: 0x06b6d4 },
+    { id: 3, x: 103, z: 0, w: 7.0, l: 12, h: 3.8, rotY: -Math.PI / 2, color: 0x10b981 },
+    { id: 4, x: 105, z: -92, w: 12, l: 20, h: 7.5, rotY: 0, color: 0xef4444 },
     // City 2 Mega Ramp Stunt Park
     { id: 5, x: -135, z: -12, w: 12, l: 28, h: 12.0, rotY: 0, color: 0xf97316 },
     { id: 6, x: -154, z: 22, w: 9.0, l: 16, h: 6.2, rotY: 0, color: 0xa855f7 },
@@ -819,8 +881,8 @@ export function createInitialOpenWorld(
     makeVehicleFromSpec('veh_show_1', VEHICLE_CHEATS['4444'], 37, 37, -Math.PI / 2),
     makeVehicleFromSpec('veh_show_2', VEHICLE_CHEATS['8811'], 37, 44, -Math.PI / 2),
     makeVehicleFromSpec('veh_show_3', VEHICLE_CHEATS['3333'], 42, 37, -Math.PI / 2),
-    { ...makeVehicleFromSpec('veh_show_4', VEHICLE_CHEATS['7000'], 39, 38, -Math.PI / 2), y: 4.7 },
-    { ...makeVehicleFromSpec('veh_show_5', VEHICLE_CHEATS['3000'], 44, 38, -Math.PI / 2), y: 4.7 },
+    { ...makeVehicleFromSpec('veh_show_4', VEHICLE_CHEATS['7000'], 39, 38, -Math.PI / 2), y: 4.82 },
+    { ...makeVehicleFromSpec('veh_show_5', VEHICLE_CHEATS['3000'], 44, 38, -Math.PI / 2), y: 4.82 },
   ];
 
   for (let t = 0; t < 14; t++) {

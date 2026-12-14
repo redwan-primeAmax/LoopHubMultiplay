@@ -77,22 +77,22 @@ export function buildEnterableInteriorData(startId: number): {
     { id: bId++, x: hx, z: hz, w: 16.4, d: 26.4, h: 10.6, minY: 7.4, color: 0x475569, roofAccent: 0xf59e0b, isHangar: true, skipRender: true }
   );
 
-  // 4. Hillside Railway Tunnel Flank Cliffs (tracks pass along x=236 tunnel opening)
+  // 4. Hillside Railway Tunnel Flank Cliffs (tracks pass along Z-axis at x=236)
   buildings.push(
-    { id: bId++, x: 236, z: -13.5, w: 30, d: 5.5, h: 12.5, color: 0x57534e, roofAccent: 0x3f6212, skipRender: true },
-    { id: bId++, x: 236, z: 13.5, w: 30, d: 5.5, h: 12.5, color: 0x57534e, roofAccent: 0x3f6212, skipRender: true },
-    { id: bId++, x: 236, z: 0, w: 30, d: 18, h: 13.0, minY: 7.2, color: 0x57534e, roofAccent: 0x3f6212, skipRender: true }
+    { id: bId++, x: 236 - 11, z: 0, w: 5.5, d: 30, h: 12.5, color: 0x57534e, roofAccent: 0x3f6212, skipRender: true },
+    { id: bId++, x: 236 + 11, z: 0, w: 5.5, d: 30, h: 12.5, color: 0x57534e, roofAccent: 0x3f6212, skipRender: true },
+    { id: bId++, x: 236, z: 0, w: 18, d: 30, h: 13.0, minY: 7.2, color: 0x57534e, roofAccent: 0x3f6212, skipRender: true }
   );
 
   // 5. Drivable Showroom 2F Deck + Walkable Stairs-to-Roof for Houses 1, 2, 3
   ramps.push(
     // Showroom 2F flat drivable floor deck at (42, 39.5, y=4.6)
     { id: 203, x: 42, y: 4.6, z: 39.5, w: 20.5, l: 12.5, h: 0.02, rotY: 0, color: 0x64748b },
-    // House 1 Exterior Courtyard Stairs to Balcony (y=4.6) & Roof Helipad (y=9.2)
-    { id: 204, x: -11.8, y: 0, z: -4.2, w: 2.2, l: 10.5, h: 4.65, rotY: 0, color: 0x94a3b8 },
-    { id: 205, x: -1.2, y: 4.6, z: 1.5, w: 6.5, l: 3.4, h: 0.02, rotY: 0, color: 0x334155 },
-    { id: 206, x: 6.8, y: 4.6, z: -5.2, w: 2.2, l: 9.8, h: 4.65, rotY: 0, color: 0x475569 },
-    { id: 207, x: -1.5, y: 9.2, z: -5.2, w: 14.0, l: 11.2, h: 0.02, rotY: 0, color: 0x1e293b },
+    // House 1 Exterior Courtyard Stairs to Balcony (y=4.65) & Roof Helipad (y=9.25)
+    { id: 204, x: -6.5, y: 0, z: 1.2, w: 2.2, l: 8.0, h: 4.65, rotY: -Math.PI / 2, color: 0x94a3b8 },
+    { id: 205, x: 1.5, y: 4.65, z: 1.2, w: 8.5, l: 3.2, h: 0.02, rotY: 0, color: 0x334155 },
+    { id: 206, x: 6.8, y: 4.65, z: -4.2, w: 2.2, l: 9.2, h: 4.6, rotY: 0, color: 0x475569 },
+    { id: 207, x: -1.2, y: 9.25, z: -5.2, w: 14.2, l: 11.2, h: 0.02, rotY: 0, color: 0x1e293b },
     // House 2 (42, 84) & House 3 (-42, 84) Walkable Stairs + Roof Pads
     { id: 208, x: 49.8, y: 0, z: 84, w: 2.2, l: 10.2, h: 4.8, rotY: 0, color: 0x94a3b8 },
     { id: 209, x: 42, y: 4.8, z: 84, w: 14.0, l: 11.4, h: 0.02, rotY: 0, color: 0x334155 },
