@@ -40,8 +40,8 @@ export class WatchCarSceneManager {
 
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 450;
-    this.camera = new THREE.PerspectiveCamera(50, w / h, 0.5, 160);
-    this.camera.position.set(3, 7, 22);
+    this.camera = new THREE.PerspectiveCamera(52, w / h, 0.5, 160);
+    this.camera.position.set(0, 6.2, 22);
 
     const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 1.35);
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
@@ -163,17 +163,18 @@ export class WatchCarSceneManager {
     const r = snap.rival;
     const fx = Math.sin(p.heading);
     const fz = Math.cos(p.heading);
-    const rx = Math.cos(p.heading);
-    const rz = -Math.sin(p.heading);
     const shakeX = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake : 0;
     const shakeY = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake * 0.7 : 0;
 
-    const zoom = snap.slowMoTimer > 0 ? 7.4 : 9.8;
-    const camH = snap.slowMoTimer > 0 ? 4.1 : 5.2;
-    _camPos.set(p.x - fx * zoom + rx * 2.4 + shakeX, camH + shakeY, p.z - fz * zoom + rz * 2.4);
-    this.camera.position.lerp(_camPos, Math.min(1, dt * 6.8));
+    // Centered 3rd-person chase camera so left/right steering always matches screen left/right
+    const zoom = snap.slowMoTimer > 0 ? 7.8 : 10.4;
+    const camH = snap.slowMoTimer > 0 ? 4.4 : 5.6;
+    _camPos.set(p.x - fx * zoom + shakeX, camH + shakeY, p.z - fz * zoom);
+    this.camera.position.lerp(_camPos, Math.min(1, dt * 8.2));
 
-    _camTarget.set(p.x * 0.55 + r.x * 0.45, 0.85, p.z * 0.55 + r.z * 0.45);
+    const lookX = p.x + fx * 5.2;
+    const lookZ = p.z + fz * 5.2;
+    _camTarget.set(lookX * 0.82 + r.x * 0.18, 0.95, lookZ * 0.82 + r.z * 0.18);
     this.camera.lookAt(_camTarget);
 
     this.renderer.render(this.scene, this.camera);

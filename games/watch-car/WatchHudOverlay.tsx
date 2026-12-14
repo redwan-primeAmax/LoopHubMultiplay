@@ -186,37 +186,36 @@ export default function WatchHudOverlay({
 
       {phase === 'fighting' && !showGuide && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-3 sm:p-4">
-          <div className="pointer-events-auto" style={{ touchAction: 'none' }}>
-            {controlMode === 'direct' ? (
+          <div className="pointer-events-auto flex items-end gap-2.5" style={{ touchAction: 'none' }}>
+            {controlMode === 'direct' && (
               <VirtualJoystick onChange={onJoystickMove} label="ড্রাইভ" />
-            ) : (
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    onDodge(-1);
-                  }}
-                  aria-label="বামে ডজ"
-                  className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl border border-sky-400/40 bg-slate-950/75 text-sky-200 active:scale-95"
-                >
-                  <ChevronLeft className="h-6 w-6" />
-                  <span className="text-[9px] font-bold text-sky-400">Q</span>
-                </button>
-                <button
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    onDodge(1);
-                  }}
-                  aria-label="ডানে ডজ"
-                  className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl border border-sky-400/40 bg-slate-950/75 text-sky-200 active:scale-95"
-                >
-                  <ChevronRight className="h-6 w-6" />
-                  <span className="text-[9px] font-bold text-sky-400">E</span>
-                </button>
-              </div>
             )}
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  onDodge(-1);
+                }}
+                aria-label="বামে ডজ"
+                className="flex h-11 w-11 flex-col items-center justify-center rounded-xl border border-sky-400/40 bg-slate-950/75 text-sky-200 active:scale-95 sm:h-12 sm:w-12"
+              >
+                <ChevronLeft className="h-5 w-5" />
+                <span className="text-[9px] font-bold text-sky-400">Q</span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  onDodge(1);
+                }}
+                aria-label="ডানে ডজ"
+                className="flex h-11 w-11 flex-col items-center justify-center rounded-xl border border-sky-400/40 bg-slate-950/75 text-sky-200 active:scale-95 sm:h-12 sm:w-12"
+              >
+                <ChevronRight className="h-5 w-5" />
+                <span className="text-[9px] font-bold text-sky-400">E</span>
+              </button>
+            </div>
           </div>
 
           <div

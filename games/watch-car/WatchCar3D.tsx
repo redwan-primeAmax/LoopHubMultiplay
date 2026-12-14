@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
 import LandscapeGameShell from '@/components/LandscapeGameShell';
 import { JoystickVector } from '@/components/VirtualGamepad';
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
@@ -19,6 +20,8 @@ interface WatchCar3DProps {
   onExitToLobby: () => void;
 }
 
+const _camDir = new THREE.Vector3();
+
 function detectInitialQuality(): QualityPreset {
   if (typeof window === 'undefined') return 'low';
   const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -30,7 +33,7 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
   const sceneMgrRef = useRef<WatchCarSceneManager | null>(null);
 
   const [quality, setQuality] = useState<QualityPreset>(() => detectInitialQuality());
-  const [controlMode, setControlMode] = useState<WatchControlMode>('watch');
+  const [controlMode, setControlMode] = useState<WatchControlMode>('direct');
   const [muted, setMuted] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<WatchBattleSnapshot>(() =>
@@ -38,7 +41,7 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
   );
 
   const worldRef = useRef<WatchBattleSnapshot>(createInitialBattleSnapshot(false));
-  const controlModeRef = useRef<WatchControlMode>('watch');
+  const controlModeRef = useRef<WatchControlMode>('direct');
   const guideOpenRef = useRef(false);
   const keysRef = useRef<Set<string>>(new Set());
   const joystickRef = useRef<JoystickVector>({ x: 0, y: 0 });
@@ -93,9 +96,13 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
 
   const handleJoystickMove = useCallback((vec: JoystickVector) => {
     joystickRef.current = vec;
+    if (controlModeRef.current === 'watch' && (Math.abs(vec.x) > 0.15 || Math.abs(vec.y) > 0.15)) {
+      controlModeRef.current = 'direct';
+      setControlMode('direct');
+    }
   }, []);
 
-  // Desktop keyboard bindings
+  // Desktop keyboard bindings (including Shield on R/F/6)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -108,12 +115,23 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
         return;
       }
 
+      if (
+        controlModeRef.current === 'watch' &&
+        (code === 'KeyW' || code === 'KeyS' || code === 'KeyA' || code === 'KeyD' ||
+         code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight')
+      ) {
+        controlModeRef.current = 'direct';
+        setControlMode('direct');
+      }
+
       if (code === 'KeyQ') pendingDodgeRef.current = -1;
       else if (code === 'KeyE') pendingDodgeRef.current = 1;
       else if (code === 'Digit1' || code === 'KeyJ') pendingSkillRef.current = 'laser';
       else if (code === 'Digit2' || code === 'KeyK') pendingSkillRef.current = 'pulse';
       else if (code === 'Digit3' || code === 'KeyL' || code === 'ShiftLeft') {
         pendingSkillRef.current = 'booster';
+      } else if (code === 'KeyR' || code === 'KeyF' || code === 'Digit6') {
+        pendingSkillRef.current = 'shield';
       } else if (code === 'Digit4' || code === 'KeyU') pendingSkillRef.current = 'railgun';
       else if (code === 'Digit5' || code === 'Space') {
         e.preventDefault();
@@ -159,14 +177,18 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
       const world = worldRef.current;
       if (!guideOpenRef.current) {
         const keys = keysRef.current;
-        let throttle = joystickRef.current.y;
-        let steer = joystickRef.current.x;
+        const joy = joystickRef.current;
+        let throttle = 0;
+        let steer = 0;
 
         if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
         else if (keys.has('KeyS') || keys.has('ArrowDown')) throttle = -1;
 
         if (keys.has('KeyA') || keys.has('ArrowLeft')) steer = -1;
         else if (keys.has('KeyD') || keys.has('ArrowRight')) steer = 1;
+
+        mgr.camera.getWorldDirection(_camDir);
+        const camLen = Math.hypot(_camDir.x, _camDir.z) || 1;
 
         const skill = pendingSkillRef.current;
         pendingSkillRef.current = null;
@@ -175,7 +197,16 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
 
         stepBattleWorld(
           world,
-          { throttle, steer, dodgeDir: dodge, triggerSkill: skill },
+          {
+            throttle,
+            steer,
+            dodgeDir: dodge,
+            triggerSkill: skill,
+            joyX: throttle === 0 && steer === 0 ? joy.x : 0,
+            joyY: throttle === 0 && steer === 0 ? joy.y : 0,
+            camFx: _camDir.x / camLen,
+            camFz: _camDir.z / camLen,
+          },
           controlModeRef.current,
           dt
         );

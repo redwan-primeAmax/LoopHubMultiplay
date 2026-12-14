@@ -95,13 +95,11 @@ export function stepBattleWorld(
 ): void {
   snap.pendingEffects.length = 0;
 
-  // Cinematic Slow-Motion time dilation (decrements in real-time)
   if (snap.slowMoTimer > 0) {
     snap.slowMoTimer = Math.max(0, snap.slowMoTimer - rawDt);
     if (snap.slowMoTimer === 0) snap.slowMoScale = 1.0;
   }
   const dt = rawDt * snap.slowMoScale;
-
   snap.cameraShake = Math.max(0, snap.cameraShake - rawDt * 1.9);
 
   if (snap.lastSkillBanner) {
@@ -138,13 +136,35 @@ export function stepBattleWorld(
         ? 0.25
         : -0.38;
     const desiredHeading = normalizeAngle(angleToRival + aimOffset);
-    pSteer = Math.max(-1, Math.min(1, -normalizeAngle(desiredHeading - player.heading) * 2.5));
+    pSteer = Math.max(-1, Math.min(1, -normalizeAngle(desiredHeading - player.heading) * 2.3));
     pThrottle = player.dragonTimer > 0 ? 1 : dist > 14 ? 0.94 : dist < 8 ? -0.35 : 0.72;
+  } else if (
+    playerInput.joyX !== undefined &&
+    playerInput.joyY !== undefined &&
+    Math.hypot(playerInput.joyX, playerInput.joyY) > 0.12
+  ) {
+    // 360-degree camera-relative mobile thumbstick steering
+    const camFx = playerInput.camFx ?? Math.sin(player.heading);
+    const camFz = playerInput.camFz ?? Math.cos(player.heading);
+    const dirX = camFx * playerInput.joyY + -camFz * playerInput.joyX;
+    const dirZ = camFz * playerInput.joyY + camFx * playerInput.joyX;
+    const desiredHeading = Math.atan2(dirX, dirZ);
+    const diff = normalizeAngle(desiredHeading - player.heading);
+    const mag = Math.min(1, Math.hypot(playerInput.joyX, playerInput.joyY));
+    pSteer = Math.max(-1, Math.min(1, -diff * 2.2));
+    pThrottle = mag * (0.45 + 0.55 * Math.max(0, Math.cos(diff)));
   }
 
   if (playerInput.triggerSkill) {
+    const angleToRival = Math.atan2(rival.x - player.x, rival.z - player.z);
     if (controlMode === 'watch') {
-      player.heading = Math.atan2(rival.x - player.x, rival.z - player.z);
+      player.heading = angleToRival;
+    } else if (playerInput.triggerSkill !== 'shield' && playerInput.triggerSkill !== 'booster') {
+      // Soft aim-assist within 40 degrees so manual skill shots connect cleanly
+      const diff = normalizeAngle(angleToRival - player.heading);
+      if (Math.abs(diff) < 0.7) {
+        player.heading = normalizeAngle(player.heading + diff * 0.85);
+      }
     }
     triggerSkillForCar(player, rival, playerInput.triggerSkill, snap);
   }

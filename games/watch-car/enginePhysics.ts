@@ -52,8 +52,8 @@ export function stepCarPhysics(
     car.invulnTimer = 0.35;
     const rx = Math.cos(car.heading) * dodgeDir;
     const rz = -Math.sin(car.heading) * dodgeDir;
-    car.vx += rx * 21;
-    car.vz += rz * 21;
+    car.vx += rx * 20;
+    car.vz += rz * 20;
     car.powerCoin = Math.min(100, car.powerCoin + 6);
     snap.pendingEffects.push({
       kind: 'wind_trail',
@@ -66,25 +66,33 @@ export function stepCarPhysics(
     });
   }
 
-  const stunnedFactor = car.stunTimer > 0 ? 0.38 : 1.0;
-  // Responsive arcade steering
-  car.heading = normalizeAngle(car.heading - steer * 3.9 * stunnedFactor * dt);
-
+  const stunnedFactor = car.stunTimer > 0 ? 0.42 : 1.0;
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
   const rx = Math.cos(car.heading);
   const rz = -Math.sin(car.heading);
 
-  const accel = (car.boostTimer > 0 ? 54 : car.dragonTimer > 0 ? 68 : 42) * stunnedFactor;
-  car.vx += fx * throttle * accel * dt;
-  car.vz += fz * throttle * accel * dt;
+  // Natural reverse steering & smooth, non-twitchy arcade turn rate
+  const forwardSpeed = car.vx * fx + car.vz * fz;
+  const steerSign = throttle < -0.1 && forwardSpeed < -0.5 ? -1 : 1;
+  const turnRate = 2.55;
+  car.heading = normalizeAngle(car.heading - steer * steerSign * turnRate * stunnedFactor * dt);
 
-  // Lateral tire grip so the car carves smoothly where steered instead of sliding sideways
+  const nfx = Math.sin(car.heading);
+  const nfz = Math.cos(car.heading);
+  const nrx = Math.cos(car.heading);
+  const nrz = -Math.sin(car.heading);
+
+  const accel = (car.boostTimer > 0 ? 52 : car.dragonTimer > 0 ? 64 : 40) * stunnedFactor;
+  car.vx += nfx * throttle * accel * dt;
+  car.vz += nfz * throttle * accel * dt;
+
+  // High lateral tire grip so the car tracks cleanly where steered
   if (car.dodgeTimer <= 0) {
-    const lateralSpeed = car.vx * rx + car.vz * rz;
-    const grip = Math.min(1, dt * 8.5);
-    car.vx -= rx * lateralSpeed * grip;
-    car.vz -= rz * lateralSpeed * grip;
+    const lateralSpeed = car.vx * nrx + car.vz * nrz;
+    const grip = Math.min(1, dt * 11);
+    car.vx -= nrx * lateralSpeed * grip;
+    car.vz -= nrz * lateralSpeed * grip;
   }
 
   const drag = Math.exp(-2.8 * dt);
@@ -103,8 +111,8 @@ export function stepCarPhysics(
     car.z = nz * maxR;
     const dot = car.vx * nx + car.vz * nz;
     if (dot > 0) {
-      car.vx -= 1.65 * dot * nx;
-      car.vz -= 1.65 * dot * nz;
+      car.vx -= 1.55 * dot * nx;
+      car.vz -= 1.55 * dot * nz;
     }
   }
 }

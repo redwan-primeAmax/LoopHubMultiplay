@@ -8,6 +8,10 @@ export interface WatchCarInput {
   steer: number; // -1..1
   dodgeDir: -1 | 0 | 1;
   triggerSkill: SkillId | null;
+  joyX?: number; // 360° mobile stick X (-1..1)
+  joyY?: number; // 360° mobile stick Y (-1..1)
+  camFx?: number; // Camera XZ forward X
+  camFz?: number; // Camera XZ forward Z
 }
 
 export interface WatchCarState {
