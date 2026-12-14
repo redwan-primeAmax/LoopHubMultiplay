@@ -46,6 +46,15 @@ export function integratePlayerMotion(
   if (p.speechTimer > 0) p.speechTimer = Math.max(0, p.speechTimer - dt);
   if (p.sergeantCooldown > 0) p.sergeantCooldown = Math.max(0, p.sergeantCooldown - dt);
   if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
+  if ((p.nearMissCooldown ?? 0) > 0) p.nearMissCooldown = Math.max(0, (p.nearMissCooldown ?? 0) - dt);
+  if ((p.jumpY ?? 0) > 0 || (p.jumpVy ?? 0) > 0) {
+    p.jumpVy = (p.jumpVy ?? 0) - 24 * dt;
+    p.jumpY = Math.max(0, (p.jumpY ?? 0) + p.jumpVy * dt);
+    if (p.jumpY <= 0) {
+      p.jumpY = 0;
+      p.jumpVy = 0;
+    }
+  }
 
   if (p.wrecked || p.sergeantStop || p.fotaStoppedTimer > 0) {
     p.speed *= Math.max(0, 1 - 6 * dt);
@@ -132,9 +141,16 @@ export function stepPlayerCollisions(
 
   for (const tf of traffic) {
     if (tf.smashedTimer > 0) continue;
+    if ((p.jumpY ?? 0) > 1.8 && tf.kind !== 'bus' && tf.kind !== 'truck') continue;
     const dx = Math.abs(p.x - tf.x);
     const dz = Math.abs(wrappedDeltaZ(p.z, tf.z));
-    if (dx < (spec.width + tf.width) * 0.44 && dz < (spec.length + tf.length) * 0.44) {
+    // Pink Mohila Bus brakes politely when approaching player
+    if (tf.kind === 'bus' && tf.color.toLowerCase() === '#ec4899' && dx < 3.4 && dz < 18) {
+      tf.speed = Math.max(3.5, tf.speed * 0.88);
+    }
+    const hitX = (spec.width + tf.width) * 0.44;
+    const hitZ = (spec.length + tf.length) * 0.44;
+    if (dx < hitX && dz < hitZ) {
       if (tf.kind === 'bus' || tf.kind === 'truck') {
         if (Math.abs(p.speed) > 9 || tf.speed > 10) {
           p.wrecked = true;
@@ -174,6 +190,21 @@ export function stepPlayerCollisions(
         p.speechTimer = 1.6;
         emitEvent('smash', p.speechText);
       }
+    } else if (
+      (tf.kind === 'bus' || tf.kind === 'truck') &&
+      (p.nearMissCooldown ?? 0) <= 0 &&
+      Math.abs(p.speed) > 15 &&
+      dx < hitX + 1.45 &&
+      dz < hitZ + 0.8
+    ) {
+      p.nearMissCooldown = 2.2;
+      const bonus = Math.round(2200 * p.comboMult);
+      p.nationalLoss += bonus;
+      p.comboTimer = 3.5;
+      p.comboMult = Math.min(5, p.comboMult + 0.25);
+      p.speechText = `গা ঘেঁষে পার! +৳${bonus.toLocaleString()}`;
+      p.speechTimer = 1.4;
+      emitEvent('smash', p.speechText);
     }
   }
 }

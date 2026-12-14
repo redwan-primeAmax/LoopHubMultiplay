@@ -183,3 +183,77 @@ export function getStickerLabel(sticker: StickerStyleId): { bg: string; border: 
       return { bg: '#0f172a', border: '#facc15', text: '' };
   }
 }
+
+export function makeAutoBackArtTexture(accentHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 384;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#be123c';
+    ctx.fillRect(0, 0, 512, 384);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 16;
+    ctx.strokeRect(10, 10, 492, 364);
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(24, 24, 464, 336);
+
+    // Top banner
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(48, 34, 416, 54);
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('বাপের রাস্তা · মায়ের দোয়া', 256, 72);
+
+    // Center rickshaw-art lotus & sunburst
+    ctx.fillStyle = accentHex || '#0284c7';
+    ctx.fillRect(54, 102, 404, 210);
+    for (let i = 0; i < 12; i++) {
+      ctx.save();
+      ctx.translate(256, 208);
+      ctx.rotate((i * Math.PI) / 6);
+      ctx.fillStyle = i % 2 === 0 ? '#facc15' : '#f43f5e';
+      ctx.beginPath();
+      ctx.ellipse(0, -62, 18, 44, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(256, 208, 36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(256, 208, 18, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Side painted flowers
+    for (const cx of [108, 404]) {
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.arc(cx, 208, 30, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(cx, 208, 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Bottom triangle garland
+    const triColors = ['#facc15', '#22c55e', '#38bdf8', '#f43f5e'];
+    for (let i = 0; i < 12; i++) {
+      ctx.fillStyle = triColors[i % triColors.length];
+      ctx.beginPath();
+      ctx.moveTo(40 + i * 36, 320);
+      ctx.lineTo(58 + i * 36, 354);
+      ctx.lineTo(76 + i * 36, 320);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

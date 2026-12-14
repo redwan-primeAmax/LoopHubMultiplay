@@ -15,6 +15,8 @@ import {
   createAngryMobGroup,
   createDhakaLandmarks,
   createDhakaSideBuilding,
+  createDhakaTreeAndLamp,
+  createStreetBunting,
   createElectricPoleMesh,
   createMetroTrainMesh,
   createPedestrianMesh,
@@ -59,16 +61,21 @@ export function createBaperSceneRuntime(
   const w = host.clientWidth || 960;
   const h = host.clientHeight || 540;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#7dd3fc');
-  scene.fog = new THREE.Fog('#bae6fd', 45, 220);
+  scene.background = new THREE.Color('#fb923c');
+  scene.fog = new THREE.Fog('#fdba74', 50, 225);
   const studio = createStudioRenderer(host, scene, { maxPixelRatio: 1.5 });
 
   const camera = new THREE.PerspectiveCamera(58, w / h, 0.25, 340);
   const hemi = new THREE.HemisphereLight(0xfef9c3, 0x334155, 1.3);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfffbeb, 1.45);
-  sun.position.set(22, 42, 18);
+  const sun = new THREE.DirectionalLight(0xfff3d6, 1.55);
+  sun.position.set(16, 28, -40);
   scene.add(sun);
+  const sunDiscGeo = new THREE.CircleGeometry(18, 24);
+  const sunDiscMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, fog: false });
+  const sunDisc = new THREE.Mesh(sunDiscGeo, sunDiscMat);
+  sunDisc.position.set(0, 26, -210);
+  scene.add(sunDisc);
 
   const pool = createBaperModelPool();
   const extraDisposables: Array<() => void> = [];
@@ -81,37 +88,51 @@ export function createBaperSceneRuntime(
   ground.position.y = -0.05;
   scene.add(ground);
 
-  const roadMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+  const roadMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.88 });
   const roadGeo = new THREE.PlaneGeometry(31.2, 420);
   const road = new THREE.Mesh(roadGeo, roadMat);
   road.rotation.x = -Math.PI / 2;
   scene.add(road);
 
-  const curbMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 });
-  const curbGeo = new THREE.BoxGeometry(3.2, 0.16, 420);
-  for (const sx of [-17.2, 17.2]) {
-    const curb = new THREE.Mesh(curbGeo, curbMat);
-    curb.position.set(sx, 0.08, 0);
-    scene.add(curb);
+  const footpathGeo = new THREE.BoxGeometry(4.4, 0.18, 420);
+  const curbStripeGeo = new THREE.BoxGeometry(0.45, 0.22, 420);
+  for (const sx of [-17.8, 17.8]) {
+    const fp = new THREE.Mesh(footpathGeo, pool.footpathMat);
+    fp.position.set(sx, 0.09, 0);
+    scene.add(fp);
+  }
+  for (const cx of [-15.65, 15.65]) {
+    const cs = new THREE.Mesh(curbStripeGeo, pool.curbStripeMat);
+    cs.position.set(cx, 0.11, 0);
+    scene.add(cs);
   }
   extraDisposables.push(() => {
     groundGeo.dispose(); groundMat.dispose();
     roadGeo.dispose(); roadMat.dispose();
-    curbGeo.dispose(); curbMat.dispose();
+    footpathGeo.dispose(); curbStripeGeo.dispose();
+    sunDiscGeo.dispose(); sunDiscMat.dispose();
   });
 
-  // Moving loop road strips (divider, dashed lines, viaduct pillars, side buildings)
+  // Moving loop road strips (divider, dashed lines, Ekushey metro viaduct, footpath trees & Dhaka buildings)
   const loopSegs: Array<{ worldZ: number; group: THREE.Group }> = [];
   const divMat = pool.getPaintMat('#facc15');
   const dashMat = pool.getPaintMat('#f8fafc');
-  const pierMat = pool.getPaintMat('#94a3b8');
+  const pierMat = pool.getPaintMat('#d6d3d1');
+  const ekusheyRed = pool.getPaintMat('#dc2626');
+  const ekusheyGreen = pool.getPaintMat('#059669');
   for (let z = 0; z < BAPER_LOOP_LEN; z += 30) {
     const seg = new THREE.Group();
     if (!isDividerBreak(z)) {
-      const div = new THREE.Mesh(pool.unitBox, divMat);
+      const div = new THREE.Mesh(pool.unitBox, pool.curbStripeMat);
       div.scale.set(1.2, 0.48, 22);
       div.position.set(0, 0.24, 0);
       seg.add(div);
+      for (const bz of [-7, 7]) {
+        const bush = new THREE.Mesh(pool.unitSphere, pool.treeLeafMat);
+        bush.scale.set(0.95, 0.72, 1.4);
+        bush.position.set(0, 0.68, bz);
+        seg.add(bush);
+      }
     }
     for (const lx of [-8.2, -4.1, 4.1, 8.2]) {
       const dash = new THREE.Mesh(pool.unitBox, dashMat);
@@ -120,20 +141,39 @@ export function createBaperSceneRuntime(
       seg.add(dash);
     }
     const pier = new THREE.Mesh(pool.unitBox, pierMat);
-    pier.scale.set(1.4, 9.6, 1.4);
+    pier.scale.set(1.45, 9.6, 1.45);
     pier.position.set(0, 4.8, 0);
     seg.add(pier);
+    // Folk-art Dhaka mural wrap + Ekushey red-green band on metro pillars
+    const mural = new THREE.Mesh(pool.unitBox, pool.metroMuralMat);
+    mural.scale.set(1.52, 3.6, 1.52);
+    mural.position.set(0, 3.2, 0);
+    seg.add(mural);
+    const band = new THREE.Mesh(pool.unitBox, (z / 30) % 2 === 0 ? ekusheyGreen : ekusheyRed);
+    band.scale.set(1.54, 0.6, 1.54);
+    band.position.set(0, 1.15, 0);
+    seg.add(band);
     const deck = new THREE.Mesh(pool.unitBox, pierMat);
     deck.scale.set(4.8, 0.85, 30);
     deck.position.set(0, 9.9, 0);
     seg.add(deck);
+    // Footpath Krishnochura / Green Trees
+    const treeL = createDhakaTreeAndLamp(pool, (z / 30) % 3 === 0);
+    treeL.position.set(-18.6, 0.16, 10);
+    const treeR = createDhakaTreeAndLamp(pool, (z / 30) % 4 === 1);
+    treeR.position.set(18.6, 0.16, -10);
+    seg.add(treeL, treeR);
+    // Continuous Dhaka shopfronts & buildings on both sides every 30m
+    const bL = createDhakaSideBuilding(pool, Math.floor(z / 30) + 3, -1, extraDisposables);
+    bL.position.set(-25.5, 0, 0);
+    seg.add(bL);
+    const bR = createDhakaSideBuilding(pool, Math.floor(z / 30) + 7, 1, extraDisposables);
+    bR.position.set(25.5, 0, 0);
+    seg.add(bR);
     if (z % 60 === 0) {
-      const bL = createDhakaSideBuilding(pool, z + 3);
-      bL.position.set(-28, 0, 0);
-      seg.add(bL);
-      const bR = createDhakaSideBuilding(pool, z + 11);
-      bR.position.set(28, 0, 0);
-      seg.add(bR);
+      const bunting = createStreetBunting(pool);
+      bunting.position.set(0, 0, 12);
+      seg.add(bunting);
     }
     scene.add(seg);
     loopSegs.push({ worldZ: z, group: seg });
@@ -223,13 +263,14 @@ export function createBaperSceneRuntime(
   });
 
   const applyEnv = (tod: DhakaTimeOfDay, wk: DhakaWeatherKind) => {
-    let skyHex = '#7dd3fc';
-    let fogHex = '#bae6fd';
-    let fogFar = 220;
-    let sunInt = 1.45;
-    if (tod === 'morning') { skyHex = '#bae6fd'; fogHex = '#e0f2fe'; sunInt = 1.3; }
-    else if (tod === 'evening') { skyHex = '#fb923c'; fogHex = '#fdba74'; sunInt = 1.1; }
+    let skyHex = '#f4b183';
+    let fogHex = '#f9cba7';
+    let fogFar = 225;
+    let sunInt = 1.55;
+    if (tod === 'morning') { skyHex = '#7dd3fc'; fogHex = '#bae6fd'; sunInt = 1.4; }
+    else if (tod === 'evening') { skyHex = '#ea580c'; fogHex = '#fb923c'; sunInt = 1.15; }
     else if (tod === 'night') { skyHex = '#090d16'; fogHex = '#0f172a'; sunInt = 0.55; }
+    sunDisc.visible = tod !== 'night' && wk !== 'rain';
     if (wk === 'rain') { skyHex = tod === 'night' ? '#070b14' : '#475569'; fogHex = '#64748b'; fogFar = 140; }
     else if (wk === 'fog') { fogHex = '#cbd5e1'; fogFar = 88; }
     (scene.background as THREE.Color).set(skyHex);
@@ -255,8 +296,16 @@ export function createBaperSceneRuntime(
       const localP = snap.players.find((pl) => pl.id === localPlayerId) || snap.players[0];
       const refZ = localP.z;
 
-      loopSegs.forEach((seg) => { seg.group.position.z = wrappedDeltaZ(seg.worldZ, refZ); });
-      landmarks.forEach((lm) => { lm.group.position.z = wrappedDeltaZ(lm.worldZ, refZ); });
+      loopSegs.forEach((seg) => {
+        const rz = wrappedDeltaZ(seg.worldZ, refZ);
+        seg.group.visible = Math.abs(rz) < 175;
+        seg.group.position.z = rz;
+      });
+      landmarks.forEach((lm) => {
+        const rz = wrappedDeltaZ(lm.worldZ, refZ);
+        lm.group.visible = Math.abs(rz) < 210;
+        lm.group.position.z = rz;
+      });
       metro.group.position.z = wrappedDeltaZ(snap.metroTrainZ, refZ);
       overheadPlane.visible = wrappedDeltaZ(snap.planeZ, refZ) > -180 && wrappedDeltaZ(snap.planeZ, refZ) < 120;
       overheadPlane.position.z = wrappedDeltaZ(snap.planeZ, refZ);
@@ -265,17 +314,18 @@ export function createBaperSceneRuntime(
 
       snap.players.forEach((pl) => {
         const loadout = pl.id === localPlayerId ? localLoadout : { ...localLoadout, board: 'classic_dhaka' as const, customBoardText: pl.boardText || 'ঢাকা অটো' };
-        const loadoutKey = `${pl.vehicleType}:${JSON.stringify(loadout)}:${showNames}`;
+        const showThisName = showNames && snap.players.length > 1;
+        const loadoutKey = `${pl.vehicleType}:${JSON.stringify(loadout)}:${showThisName}`;
         let entry = playerMeshes.get(pl.id);
         if (!entry || entry.vehicleType !== pl.vehicleType || entry.loadoutKey !== loadoutKey) {
           if (entry) { scene.remove(entry.group); entry.dispose(); }
-          entry = createPlayerAutoMesh(pool, pl.vehicleType, pl.color, loadout, showNames ? pl.name : undefined);
+          entry = createPlayerAutoMesh(pool, pl.vehicleType, pl.color, loadout, showThisName ? pl.name : undefined);
           entry.loadoutKey = loadoutKey;
           scene.add(entry.group);
           playerMeshes.set(pl.id, entry);
         }
         const relZ = wrappedDeltaZ(pl.z, refZ);
-        entry.group.position.set(pl.x, pl.wrecked ? -0.15 : 0, relZ);
+        entry.group.position.set(pl.x, pl.wrecked ? -0.15 : (pl.jumpY || 0), relZ);
         entry.group.rotation.y = pl.rotY;
         entry.group.rotation.z = pl.wrecked ? 0.35 : 0;
         entry.wheels.forEach((wh) => { wh.rotation.x -= pl.speed * 0.045; });

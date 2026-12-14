@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { addBox, BaperModelPool } from './modelPool';
+import { addBox, addWheel, BaperModelPool } from './modelPool';
 import { makeCanvasLabelTexture } from './textures';
 import { DHAKA_ZONES, SATIRICAL_BILLBOARDS } from './types';
 
@@ -169,13 +169,27 @@ export function createStreetHazardMesh(
 
   if (kind === 'pothole') {
     const water = new THREE.Mesh(pool.unitCyl, pool.getPaintMat('#1e3a5f'));
-    water.scale.set(2.5, 0.06, 2.2);
+    water.scale.set(2.8, 0.06, 2.5);
     water.position.y = 0.03;
     group.add(water);
     const mudRim = new THREE.Mesh(pool.unitCyl, pool.getPaintMat('#451a03'));
-    mudRim.scale.set(2.9, 0.04, 2.5);
+    mudRim.scale.set(3.2, 0.04, 2.8);
     mudRim.position.y = 0.01;
     group.add(mudRim);
+    // Banana tree (কলাগাছ) planted in Dhaka pothole + fisherman with rod & bucket!
+    const stem = new THREE.Mesh(pool.unitCyl, pool.getPaintMat('#4d7c0f'));
+    stem.scale.set(0.18, 1.75, 0.18);
+    stem.position.set(-0.6, 0.88, 0);
+    group.add(stem);
+    for (const ang of [-0.5, 0.5, 2.1, -2.1]) {
+      addBox(group, pool, pool.getPaintMat('#65a30d'), 0.35, 0.05, 1.15, -0.6 + Math.sin(ang) * 0.45, 1.68, Math.cos(ang) * 0.45, 0.25, ang, 0);
+    }
+    const fisher = createPedestrianMesh(pool, '#0ea5e9').group;
+    fisher.scale.set(0.85, 0.72, 0.85);
+    fisher.position.set(1.35, 0, 0.4);
+    group.add(fisher);
+    addBox(group, pool, pool.getPaintMat('#78350f'), 0.05, 0.05, 1.9, 0.85, 1.1, -0.25, 0.35, 0.3, 0);
+    addBox(group, pool, pool.getPaintMat('#ef4444'), 0.38, 0.4, 0.38, 1.75, 0.2, 0.5);
   } else if (kind === 'manhole') {
     const pit = new THREE.Mesh(pool.unitCyl, pool.getPaintMat('#020617'));
     pit.scale.set(1.6, 0.08, 1.6);
@@ -186,17 +200,24 @@ export function createStreetHazardMesh(
     cover.position.set(0.85, 0.14, 0.35);
     cover.rotation.z = 0.28;
     group.add(cover);
+    // Branch with red warning rag (লাল কাপড় বাঁধা ডাল)
+    addBox(group, pool, pool.trunkMat, 0.08, 1.5, 0.08, 0, 0.75, 0, 0.12, 0, -0.15);
+    addBox(group, pool, pool.sgtStopMat, 0.42, 0.32, 0.05, 0.22, 1.38, 0.05, 0, 0, -0.18);
   } else if (kind === 'oborodh') {
     const fireMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
     disposables.push(() => fireMat.dispose());
-    addBox(group, pool, pool.tireMat, 1.3, 0.48, 1.3, -1.2, 0.24, 0);
-    addBox(group, pool, pool.tireMat, 1.3, 0.48, 1.3, 1.2, 0.24, 0);
+    addBox(group, pool, pool.tireMat, 1.3, 0.48, 1.3, -1.5, 0.24, 0);
+    addBox(group, pool, pool.tireMat, 1.3, 0.48, 1.3, 1.5, 0.24, 0);
     const flame = new THREE.Mesh(pool.unitCone, fireMat);
     flame.scale.set(1.1, 1.65, 1.1);
-    flame.position.set(0, 0.9, 0);
+    flame.position.set(-1.5, 0.9, 0);
     group.add(flame);
+    // Protesters' Handcart Ramp (ঠেলাগাড়ি র‍্যাম্প - drive up to fly!)
+    addBox(group, pool, pool.tongWoodMat, 2.4, 0.22, 3.8, 0.2, 0.65, 0, 0.28, 0, 0);
+    addWheel(group, pool, 0.42, 0.14, -1.0, 0.42, -0.4);
+    addWheel(group, pool, 0.42, 0.14, 1.4, 0.42, -0.4);
     addBox(group, pool, pool.getPaintMat('#ca8a04'), 5.8, 0.16, 0.16, 0, 1.05, 0.3, 0, 0, 0.06);
-    const tex = makeCanvasLabelTexture('#7f1d1d', '#facc15', 'অবরোধ!', 'ঘুরে যান');
+    const tex = makeCanvasLabelTexture('#7f1d1d', '#facc15', 'অবরোধ র‍্যাম্প!', 'গতি তুলে উড়ুন!');
     const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
     const geo = new THREE.PlaneGeometry(3.2, 1.1);
     const sign = new THREE.Mesh(geo, mat);
@@ -313,16 +334,42 @@ export function createDhakaLandmarks(pool: BaperModelPool): DhakaLandmarkEntry[]
     if (zone.id === 'shahbagh') {
       const whiteMat = pool.getPaintMat('#f8fafc');
       addBox(g, pool, pool.getPaintMat('#991b1b'), 18, 0.8, 14, -27, 0.4, 0);
-      addBox(g, pool, whiteMat, 0.8, 12.5, 0.8, -28.5, 6.6, -1.5);
-      addBox(g, pool, whiteMat, 0.8, 12.5, 0.8, -25.5, 6.6, -1.5);
+      for (const sx of [-31.5, -29.2, -27, -24.8, -22.5]) {
+        const h = sx === -27 ? 13.5 : Math.abs(sx + 27) < 3 ? 10.5 : 8.2;
+        addBox(g, pool, whiteMat, 0.65, h, 0.65, sx, h * 0.5 + 0.6, -1.5);
+      }
       const redSun = new THREE.Mesh(pool.unitCyl, pool.sgtStopMat);
       redSun.rotation.x = Math.PI / 2;
       redSun.scale.set(8.2, 0.35, 8.2);
       redSun.position.set(-27, 6.5, -5.2);
       g.add(redSun);
+      // Shahbagh Flower Stalls
+      for (let f = 0; f < 4; f++) {
+        addBox(g, pool, pool.getPaintMat('#f43f5e'), 2.2, 1.3, 2.2, 21, 0.65, -18 + f * 6);
+        addBox(g, pool, pool.getPaintMat('#facc15'), 2.5, 0.15, 2.5, 21, 2.2, -18 + f * 6);
+      }
     } else if (zone.id === 'gulistan') {
       addBox(g, pool, pool.getPaintMat('#9a3412'), 16, 11, 22, -28, 5.5, 0);
-      addBox(g, pool, pool.getPaintMat('#f8fafc'), 3.2, 8.5, 3.2, 26, 4.2, 0);
+      // Shapla Chattar Monument + Iconic Blue Hawker Umbrellas (নীল ছাতা)
+      const shaplaBase = new THREE.Mesh(pool.unitCyl, pool.getPaintMat('#e2e8f0'));
+      shaplaBase.scale.set(6.5, 1.2, 6.5);
+      shaplaBase.position.set(25, 0.6, 0);
+      g.add(shaplaBase);
+      const lotus = new THREE.Mesh(pool.unitCone, pool.getPaintMat('#f8fafc'));
+      lotus.scale.set(3.2, 5.2, 3.2);
+      lotus.position.set(25, 3.4, 0);
+      g.add(lotus);
+      for (let u = 0; u < 6; u++) {
+        const uz = -24 + u * 8;
+        const side = u % 2 === 0 ? 15.8 : -15.8;
+        const pole = new THREE.Mesh(pool.unitCyl, pool.chromeMat);
+        pole.scale.set(0.08, 2.3, 0.08);
+        pole.position.set(side, 1.15, uz);
+        const umb = new THREE.Mesh(pool.unitCone, pool.getPaintMat('#0284c7'));
+        umb.scale.set(2.4, 0.85, 2.4);
+        umb.position.set(side, 2.35, uz);
+        g.add(pole, umb);
+      }
     } else if (zone.id === 'mirpur10') {
       addBox(g, pool, pool.getPaintMat('#e2e8f0'), 24, 4.5, 24, 0, 13.8, 0);
       addBox(g, pool, pool.getPaintMat('#059669'), 24.4, 0.8, 24.4, 0, 15.8, 0);
@@ -339,7 +386,7 @@ export function createDhakaLandmarks(pool: BaperModelPool): DhakaLandmarkEntry[]
       addBox(g, pool, pool.getPaintMat('#991b1b'), 1.6, 10, 1.6, -14.2, 5, 0);
       addBox(g, pool, pool.getPaintMat('#991b1b'), 1.6, 10, 1.6, 14.2, 5, 0);
     }
-    disposables.push(addBoard(g, '#0f172a', '#facc15', `${zone.bn} · ${zone.name}`, zone.landmarkBn, 0, 7.6, 4));
+    disposables.push(addBoard(g, '#065f46', '#f8fafc', `${zone.bn} · ${zone.name}`, zone.landmarkBn, 0, 11.8, 16, 0, 13, 3.6));
     const bb = SATIRICAL_BILLBOARDS[idx % SATIRICAL_BILLBOARDS.length];
     disposables.push(addBoard(g, bb.bg, bb.border, bb.headline, `${bb.brand} · ${bb.subline}`, 20.5, 6.8, -32, -Math.PI / 2, 11, 4.2));
     if (idx + 6 < SATIRICAL_BILLBOARDS.length) {
@@ -352,14 +399,103 @@ export function createDhakaLandmarks(pool: BaperModelPool): DhakaLandmarkEntry[]
   return entries;
 }
 
-export function createDhakaSideBuilding(pool: BaperModelPool, seed: number): THREE.Group {
+const DHAKA_SHOP_SIGNS: Array<[string, string, string]> = [
+  ['#991b1b', '#fde047', 'ভাই ভাই ট্রেডার্স'],
+  ['#be185d', '#fbcfe8', 'রূপসী বিউটি পার্লার'],
+  ['#065f46', '#6ee7b7', 'বিসমিল্লাহ হোটেল'],
+  ['#1e3a8a', '#93c5fd', 'নিউ ফ্যাশন হাউজ'],
+  ['#7c2d12', '#fdba74', 'আল মদিনা ফার্নিচার'],
+  ['#0f766e', '#5eead4', 'লাকী ফটোকপি'],
+  ['#78350f', '#facc15', 'সততা জুয়েলার্স'],
+  ['#3730a3', '#c4b5fd', 'এশিয়া কম্পিউটার'],
+  ['#14532d', '#86efac', 'সবুজ ফার্মেসি'],
+  ['#9f1239', '#fecdd3', 'মামা ফাস্টফুড'],
+];
+
+export function createDhakaSideBuilding(
+  pool: BaperModelPool,
+  seed: number,
+  side: -1 | 1 = 1,
+  disposables?: Array<() => void>
+): THREE.Group {
   const g = new THREE.Group();
-  const palettes = ['#e2e8f0', '#cbd5e1', '#fde68a', '#fed7aa', '#bae6fd', '#fecdd3'];
-  const w = 9 + (seed % 5) * 1.4;
-  const h = 11 + (seed % 7) * 2.8;
-  const d = 10 + (seed % 4) * 1.8;
+  const palettes = ['#c2410c', '#fef3c7', '#fed7aa', '#b91c1c', '#e7e5e4', '#fde68a'];
+  const awningColors = ['#dc2626', '#0284c7', '#059669', '#d97706', '#7c3aed'];
+  const w = 10 + (seed % 3) * 1.2;
+  const h = 8.5 + (seed % 4) * 1.8;
+  const d = 24;
+  const faceX = side === -1 ? w * 0.5 + 0.16 : -(w * 0.5 + 0.16);
+  const faceRy = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+
+  // Low-rise Dhaka 3-5 story building with warm terracotta/cream facade
   addBox(g, pool, pool.getPaintMat(palettes[seed % palettes.length]), w, h, d, 0, h * 0.5, 0);
-  addBox(g, pool, pool.glassMat, w + 0.16, h * 0.55, d * 0.72, 0, h * 0.56, 0);
-  addBox(g, pool, pool.getPaintMat('#1e293b'), 1.8, 1.8, 1.8, 0, h + 0.9, 0);
+  addBox(g, pool, pool.buildingFacadeMat, w + 0.14, h - 3.6, d + 0.14, 0, 3.6 + (h - 3.6) * 0.5, 0);
+
+  // Bright ground-floor shopfront showcase + slanted awning over footpath
+  addBox(g, pool, pool.shopShowcaseMat, w + 0.22, 3.1, d - 1.2, 0, 1.55, 0);
+  const awningX = side === -1 ? w * 0.5 + 1.1 : -(w * 0.5 + 1.1);
+  addBox(
+    g,
+    pool,
+    pool.getPaintMat(awningColors[seed % awningColors.length]),
+    2.5,
+    0.22,
+    d - 0.8,
+    awningX,
+    3.15,
+    0,
+    0,
+    0,
+    side === -1 ? -0.22 : 0.22
+  );
+
+  // Bengali shop signboard mounted flush on the shopfront fascia
+  const [bg, border, label] = DHAKA_SHOP_SIGNS[seed % DHAKA_SHOP_SIGNS.length];
+  const tex = makeCanvasLabelTexture(bg, border, label);
+  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+  const geo = new THREE.PlaneGeometry(12.5, 1.45);
+  const sign = new THREE.Mesh(geo, mat);
+  sign.position.set(faceX + (side === -1 ? 0.12 : -0.12), 3.85, 0);
+  sign.rotation.y = faceRy;
+  g.add(sign);
+  if (disposables) {
+    disposables.push(() => { tex.dispose(); mat.dispose(); geo.dispose(); });
+  }
+
+  // Rooftop parapet & iconic black/blue Dhaka water tank (গাজী ট্যাংক)
+  addBox(g, pool, pool.getPaintMat('#475569'), w + 0.3, 0.75, d + 0.3, 0, h + 0.35, 0);
+  const tank = new THREE.Mesh(pool.unitCyl, seed % 2 === 0 ? pool.waterTankMat : pool.getPaintMat('#0284c7'));
+  tank.scale.set(1.75, 2.1, 1.75);
+  tank.position.set(0, h + 1.4, -3.5);
+  g.add(tank);
+  return g;
+}
+
+export function createStreetBunting(pool: BaperModelPool): THREE.Group {
+  const g = new THREE.Group();
+  addBox(g, pool, pool.hairMat, 39, 0.04, 0.04, 0, 8.6, 0);
+  const colors = ['#ef4444', '#facc15', '#22c55e', '#38bdf8', '#ec4899'];
+  for (let i = 0; i < 16; i++) {
+    const x = -17.5 + i * 2.33;
+    const sag = Math.sin((i / 15) * Math.PI) * 0.85;
+    const flag = new THREE.Mesh(pool.unitCone, pool.getPaintMat(colors[i % colors.length]));
+    flag.scale.set(0.65, 0.85, 0.08);
+    flag.rotation.z = Math.PI;
+    flag.position.set(x, 8.15 - sag, 0);
+    g.add(flag);
+  }
+  return g;
+}
+
+export function createDhakaTreeAndLamp(pool: BaperModelPool, isKrishnochura: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(pool.unitCyl, pool.trunkMat);
+  trunk.scale.set(0.32, 3.2, 0.32);
+  trunk.position.set(0, 1.6, 0);
+  g.add(trunk);
+  const canopy = new THREE.Mesh(pool.unitSphere, isKrishnochura ? pool.krishnochuraMat : pool.treeLeafMat);
+  canopy.scale.set(2.9, 2.2, 2.9);
+  canopy.position.set(0, 3.7, 0);
+  g.add(canopy);
   return g;
 }

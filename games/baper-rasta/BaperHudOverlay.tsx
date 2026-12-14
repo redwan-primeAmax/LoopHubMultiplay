@@ -43,6 +43,12 @@ interface BaperHudOverlayProps {
 }
 
 const CAM_LABELS = ['পেছনে', 'কাছে', 'হুড', 'ড্রাইভার', 'টপ-ডাউন', 'ড্রোন'];
+const TICKER_ITEMS = [
+  'নিরাপদ সড়ক চাই, ব্রেক ছাড়া অটো — যাত্রী সংগঠনের দাবি',
+  'উল্টো পথে অটো চালানো মৌলিক অধিকার — অটো মালিক সমিতি',
+  'হকার উচ্ছেদে গিয়ে সরিষার তেল পেলেন ম্যাজিস্ট্রেট',
+  'চার্জার অটোতে মেট্রোরেলের চেয়েও বেশি স্পিড, আতঙ্কে বাসচালকরা',
+];
 
 export default function BaperHudOverlay({
   snap,
@@ -76,6 +82,14 @@ export default function BaperHudOverlay({
   const battery = Math.round(localPlayer?.battery ?? 100);
   const speedKmh = Math.round(Math.abs(localPlayer?.speed ?? 0) * 3.1);
   const alert = localPlayer ? computeStreetAlerts(snap, localPlayer) : null;
+  const rearHeavyDanger = localPlayer
+    ? snap.traffic.some((tf) => {
+        if (tf.smashedTimer > 0 || (tf.kind !== 'bus' && tf.kind !== 'truck')) return false;
+        const relZ = ((tf.z - localPlayer.z + BAPER_LOOP_LEN * 1.5) % BAPER_LOOP_LEN) - BAPER_LOOP_LEN * 0.5;
+        return relZ > 0 && relZ < 24 && Math.abs(tf.x - localPlayer.x) < 6.5;
+      })
+    : false;
+  const grabCount = Math.floor(localPlayer?.mobGrabbers ?? 0);
   const doneDaily = dailyTasks.tasks.filter((t) => t.progress >= t.target).length;
   const btnSize = touchPrefs.scale === 'small' ? 'h-12 w-12' : 'h-14 w-14';
   const pedalW = touchPrefs.scale === 'small' ? 'h-14 w-16' : 'h-16 w-20';
@@ -90,7 +104,7 @@ export default function BaperHudOverlay({
   });
 
   const leftSteerBlock = (
-    <div style={{ opacity: touchPrefs.opacity, transform: `translateX(${touchPrefs.leftPadOffset.x}px)` }} className="pointer-events-auto flex flex-col items-start gap-2">
+    <div style={{ opacity: touchPrefs.opacity, transform: `translateX(${touchPrefs.leftPadOffset.x}px)` }} className="pointer-events-auto flex flex-col items-start gap-2 md:hidden">
       <div className="flex items-center gap-1.5">
         <button type="button" onClick={onHorn} className="inline-flex items-center gap-1 rounded-xl border border-amber-400/50 bg-slate-900/90 px-2.5 py-2 text-xs font-extrabold text-amber-300 touch-none">
           <Volume2 className="h-3.5 w-3.5" /> হর্ন
@@ -111,7 +125,7 @@ export default function BaperHudOverlay({
   );
 
   const rightDriveBlock = (
-    <div style={{ opacity: touchPrefs.opacity, transform: `translateX(${touchPrefs.rightPadOffset.x}px)` }} className="pointer-events-auto flex flex-col items-end gap-2">
+    <div style={{ opacity: touchPrefs.opacity, transform: `translateX(${touchPrefs.rightPadOffset.x}px)` }} className="pointer-events-auto flex flex-col items-end gap-2 md:hidden">
       <div className="flex items-center gap-1.5">
         <button
           type="button"
@@ -217,43 +231,8 @@ export default function BaperHudOverlay({
 
       {/* Center Alerts, Nav Prompt, Radar & Modals */}
       <div className="flex flex-1 items-start justify-between gap-2 pt-2">
-        {/* 2D Radar Minimap */}
-        <div className="relative h-28 w-28 overflow-hidden rounded-xl border-2 border-emerald-400/40 bg-slate-950/90 shadow-lg sm:h-32 sm:w-32">
-          <div className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-amber-400/50" />
-          {snap.traffic.slice(0, 14).map((tf) => {
-            if (!localPlayer || tf.smashedTimer > 0) return null;
-            const relZ = ((tf.z - localPlayer.z + BAPER_LOOP_LEN * 1.5) % BAPER_LOOP_LEN) - BAPER_LOOP_LEN * 0.5;
-            if (Math.abs(relZ) > 95) return null;
-            const px = 50 + (tf.x / 16) * 44;
-            const py = 50 + (relZ / 95) * 46;
-            return (
-              <span
-                key={tf.id}
-                style={{ left: `${px}%`, top: `${py}%` }}
-                className={`absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${
-                  tf.kind === 'vip' ? 'bg-pink-400' : tf.kind === 'bus' || tf.kind === 'truck' ? 'bg-rose-500' : 'bg-slate-400'
-                }`}
-              />
-            );
-          })}
-          {snap.players.map((pl) => {
-            if (!localPlayer) return null;
-            const relZ = ((pl.z - localPlayer.z + BAPER_LOOP_LEN * 1.5) % BAPER_LOOP_LEN) - BAPER_LOOP_LEN * 0.5;
-            if (Math.abs(relZ) > 95) return null;
-            return (
-              <span
-                key={pl.id}
-                style={{ left: `${50 + (pl.x / 16) * 44}%`, top: `${50 + (relZ / 95) * 46}%` }}
-                className={`absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${
-                  pl.id === localPlayer.id ? 'bg-emerald-400 ring-2 ring-white' : 'bg-sky-400'
-                }`}
-              />
-            );
-          })}
-          <span className="absolute bottom-1 left-1.5 text-[9px] font-bold text-emerald-300">
-            পাবলিক: {Math.round(localPlayer?.mobDistance || 18)}মি
-          </span>
-        </div>
+        <div className="hidden w-32 sm:block" />
+
 
         {/* Center Top Stack: Street Alerts, Passenger Nav, Sandals */}
         <div className="flex max-w-md flex-col items-center gap-1.5 text-center">
@@ -264,6 +243,11 @@ export default function BaperHudOverlay({
               <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] text-slate-950">
                 {alert.dirArrow === 'left' ? '←' : alert.dirArrow === 'right' ? '→' : '↑'}
               </span>
+            </div>
+          )}
+          {grabCount > 0 && (
+            <div className="rounded-xl border border-rose-300 bg-rose-700/95 px-3 py-1 text-xs font-black text-white animate-pulse">
+              পাবলিক ধরেছে ({grabCount}/৩)! বুস্ট বা স্টিয়ার করে ঝেড়ে ফেলুন!
             </div>
           )}
           {localPlayer && localPlayer.sandalAlertTimer > 0 && (
@@ -295,20 +279,57 @@ export default function BaperHudOverlay({
           )}
         </div>
 
-        {/* Feed Compact */}
-        <div className="hidden w-56 space-y-1 sm:block">
-          {snap.feed.slice(0, 3).map((item) => (
-            <div key={item.id} className="rounded-lg border border-white/10 bg-slate-950/85 px-2 py-1 text-[10px] font-semibold text-slate-200">
-              {item.text}
-            </div>
-          ))}
+        {/* Top-Right Circular Radar + Battery/Speed */}
+        <div className="flex flex-col items-end gap-1.5">
+          <div className="relative h-24 w-24 overflow-hidden rounded-full border-2 border-amber-400/70 bg-slate-950/90 shadow-xl sm:h-28 sm:w-28">
+            <div className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-amber-400/45" />
+            <div className="absolute inset-x-0 top-1/2 h-px bg-white/15" />
+            {snap.traffic.slice(0, 14).map((tf) => {
+              if (!localPlayer || tf.smashedTimer > 0) return null;
+              const relZ = ((tf.z - localPlayer.z + BAPER_LOOP_LEN * 1.5) % BAPER_LOOP_LEN) - BAPER_LOOP_LEN * 0.5;
+              if (Math.abs(relZ) > 95) return null;
+              const px = 50 + (tf.x / 16) * 44;
+              const py = 50 + (relZ / 95) * 46;
+              return (
+                <span
+                  key={tf.id}
+                  style={{ left: `${px}%`, top: `${py}%` }}
+                  className={`absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                    tf.kind === 'vip' ? 'bg-pink-400' : tf.kind === 'bus' || tf.kind === 'truck' ? 'bg-rose-500' : 'bg-slate-400'
+                  }`}
+                />
+              );
+            })}
+            {snap.players.map((pl) => {
+              if (!localPlayer) return null;
+              const relZ = ((pl.z - localPlayer.z + BAPER_LOOP_LEN * 1.5) % BAPER_LOOP_LEN) - BAPER_LOOP_LEN * 0.5;
+              if (Math.abs(relZ) > 95) return null;
+              return (
+                <span
+                  key={pl.id}
+                  style={{ left: `${50 + (pl.x / 16) * 44}%`, top: `${50 + (relZ / 95) * 46}%` }}
+                  className={`absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                    pl.id === localPlayer.id ? 'bg-emerald-400 ring-2 ring-white' : 'bg-sky-400'
+                  }`}
+                />
+              );
+            })}
+            <span className="absolute bottom-1.5 inset-x-0 text-center font-mono text-[9px] font-black text-amber-300">
+              {speedKmh} km/h
+            </span>
+          </div>
+          <span className="rounded-full border border-emerald-400/50 bg-slate-950/90 px-2.5 py-0.5 font-mono text-[10px] font-black text-emerald-300">
+            🔋 {battery}% · জনতা {Math.round(localPlayer?.mobDistance || 18)}মি
+          </span>
         </div>
       </div>
 
       {/* Passenger Haggle Offer Modal */}
       {localPlayer?.activeOffer && !localPlayer.carryingPassenger && (
         <div className="pointer-events-auto mx-auto mb-2 w-full max-w-sm rounded-2xl border-2 border-emerald-400 bg-slate-950/95 p-3 text-white shadow-2xl">
-          <p className="text-xs font-black text-emerald-300">যাত্রী উঠেছে! গন্তব্য: {localPlayer.activeOffer.zoneBn}</p>
+          <p className="text-xs font-black text-emerald-300">
+            {localPlayer.activeOffer.archetypeLabel || 'যাত্রী উঠেছে!'} · গন্তব্য: {localPlayer.activeOffer.zoneBn}
+          </p>
           <p className="mt-0.5 text-[11px] text-slate-300">ভাড়া প্রস্তাব: ৳{localPlayer.activeOffer.baseFare} · ধৈর্য {Math.ceil(localPlayer.activeOffer.patienceSec)}সে.</p>
           <div className="mt-2 grid grid-cols-3 gap-1.5 text-xs font-bold">
             <button type="button" onClick={() => onHaggle('accept')} className="rounded-lg bg-emerald-500 py-1.5 text-slate-950">ঠিক আছে</button>
@@ -335,6 +356,15 @@ export default function BaperHudOverlay({
           </div>
         </div>
       )}
+
+      {rearHeavyDanger && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 h-14 bg-gradient-to-t from-rose-600/70 to-transparent" />
+      )}
+      {/* Bottom Breaking News Ticker */}
+      <div className="mb-1 hidden items-center gap-2 self-center rounded-lg border border-amber-400/30 bg-slate-950/85 px-3 py-1 text-[11px] font-bold text-amber-200 sm:flex">
+        <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-black text-white">ব্রেকিং</span>
+        <span>{TICKER_ITEMS[Math.floor((snap.timeLeft || 0) / 8) % TICKER_ITEMS.length]}</span>
+      </div>
 
       {/* Bottom Touch Controls */}
       <div className="flex items-end justify-between gap-2">

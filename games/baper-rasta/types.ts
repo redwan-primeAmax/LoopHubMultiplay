@@ -98,6 +98,9 @@ export interface PassengerOffer {
   maxPatienceSec: number;
   navPromptBn: string;
   navPromptEn: string;
+  archetypeLabel?: string;
+  speedWeight?: boolean;
+  noCrashBonus?: boolean;
 }
 
 export interface BaperPlayer {
@@ -132,7 +135,11 @@ export interface BaperPlayer {
   carsBikesSmashed: number;
   soundBombsNearTraffic: number;
   wrecked: boolean;
-  wreckReason: 'bus_truck' | 'admin_bust' | 'showcase_win' | 'showcase_fail' | 'time_up' | null;
+  wreckReason: 'bus_truck' | 'mob_beating' | 'admin_bust' | 'showcase_win' | 'showcase_fail' | 'time_up' | null;
+  jumpY?: number;
+  jumpVy?: number;
+  mobGrabbers?: number;
+  nearMissCooldown?: number;
   wrongSideActive: boolean;
   sergeantStop: boolean;
   sergeantCooldown: number;

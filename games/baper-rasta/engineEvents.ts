@@ -100,17 +100,28 @@ export function stepStreetEventsForPlayer(
         const destZone = DHAKA_ZONES[Math.floor((world.elapsed * 3 + p.slot) % DHAKA_ZONES.length)];
         const destZ = destZone.spawnZ;
         const nav = buildNavPrompt(destZ, p.z);
-        const fare = 120 + Math.floor((Math.abs(wrappedDeltaZ(destZ, p.z)) / 12) * 1.4);
+        const archetypes = [
+          { label: 'খালাম্মা (বাজারের ব্যাগ)', fare: 150, pat: 46, weight: false, noCrash: false },
+          { label: 'অফিস যাত্রী (তাড়া)', fare: 210, pat: 30, weight: false, noCrash: false },
+          { label: 'ছাত্র (হাফ ভাড়া)', fare: 60, pat: 48, weight: false, noCrash: false },
+          { label: 'সড়ক কমিটি (শর্ত: ০ ধাক্কা)', fare: 360, pat: 44, weight: false, noCrash: true },
+          { label: 'ঘুষখোর সাহেব (টাকার বস্তা)', fare: 380, pat: 38, weight: true, noCrash: false },
+          { label: 'প্রবাসী ভাই', fare: 280, pat: 52, weight: false, noCrash: false },
+        ];
+        const arch = archetypes[Math.floor(world.elapsed + p.slot) % archetypes.length];
         p.activeOffer = {
           zoneName: destZone.name,
           zoneBn: destZone.bn,
           destZ,
-          baseFare: fare,
+          baseFare: arch.fare,
           haggled: false,
-          patienceSec: 44,
-          maxPatienceSec: 44,
+          patienceSec: arch.pat,
+          maxPatienceSec: arch.pat,
           navPromptBn: nav.bn,
           navPromptEn: nav.en,
+          archetypeLabel: arch.label,
+          speedWeight: arch.weight,
+          noCrashBonus: arch.noCrash,
         };
       }
       continue;
@@ -142,14 +153,16 @@ export function stepStreetEventsForPlayer(
       } else if (prop.kind === 'oborodh') {
         prop.smashed = true;
         prop.respawnTimer = 18;
-        if (Math.abs(p.speed) >= 14) {
-          p.nationalLoss += Math.round(18000 * p.comboMult);
+        if (Math.abs(p.speed) >= 11) {
+          p.jumpVy = 9.8;
+          p.jumpY = 0.25;
+          p.nationalLoss += Math.round(4500 * p.comboMult);
           p.comboTimer = 4.2;
           p.comboMult = Math.min(5, p.comboMult + 0.5);
           p.mobAnger = Math.min(100, p.mobAnger + 14);
-          p.speechText = 'অবরোধ ব্যারিকেড ভেঙে পার!';
+          p.speechText = 'ঠেলাগাড়ি র‍্যাম্পে উড়ে পার! (+৳৪,৫০০)';
           p.speechTimer = 2.0;
-          addFeed(`${p.name}: রাস্তার অবরোধ ভেঙে দিল! (+৳১৮,০০০ ক্ষতি)`, 'event');
+          addFeed(`${p.name}: অবরোধের ঠেলাগাড়িতে উড়ে ব্যানার ছিঁড়ল!`, 'event');
           emitEvent('smash', p.speechText);
         } else {
           p.speed = -5;
@@ -236,7 +249,7 @@ export function stepStreetEventsForPlayer(
     p.isCharging = false;
   }
 
-  // Angry mob chase + sandal throwing
+  // Angry mob chase + 3-grabber public beating (baperrasta.com rule) + sandal throwing
   p.mobCount = Math.min(18, 4 + Math.floor(p.mobAnger / 8));
   if (p.wrongSideActive && Math.abs(p.speed) > 4) {
     p.mobAnger = Math.min(100, p.mobAnger + 2.8 * dt);
@@ -244,7 +257,27 @@ export function stepStreetEventsForPlayer(
     p.mobAnger = Math.max(4, p.mobAnger - 1.6 * dt);
   }
   const chaseSpeed = 12 + (p.mobAnger / 100) * 20;
-  p.mobDistance = Math.max(2.5, Math.min(26, p.mobDistance + (Math.abs(p.speed) - chaseSpeed) * dt * 0.45));
+  p.mobDistance = Math.max(1.5, Math.min(26, p.mobDistance + (Math.abs(p.speed) - chaseSpeed) * dt * 0.45));
+  if (p.mobAnger > 35 && p.mobDistance < 4.5 && !p.wrecked) {
+    if (inp.boost || Math.abs(inp.turn || 0) > 0.72) {
+      p.mobGrabbers = Math.max(0, (p.mobGrabbers ?? 0) - 1.8 * dt);
+    } else {
+      p.mobGrabbers = Math.min(3.2, (p.mobGrabbers ?? 0) + 0.55 * dt);
+    }
+    const grabCount = Math.floor(p.mobGrabbers ?? 0);
+    if (grabCount >= 3 || (grabCount >= 1 && Math.abs(p.speed) < 1.2 && !p.isCharging)) {
+      p.wrecked = true;
+      p.wreckReason = 'mob_beating';
+      p.wrecks += 1;
+      p.speed = 0;
+      p.speechText = 'পাবলিক ধরে ধোলাই দিছে! খেলা শেষ!';
+      p.speechTimer = 4.0;
+      addFeed(`${p.name}: ৩ জন পাবলিক অটো ধরে ধোলাই দিয়ে খেলা শেষ করে দিল!`, 'mob');
+      emitEvent('wreck', p.speechText);
+    }
+  } else {
+    p.mobGrabbers = Math.max(0, (p.mobGrabbers ?? 0) - 2.0 * dt);
+  }
   if (p.mobAnger > 35 && Math.abs(p.speed) > 4) {
     p.publicChaseMeters += Math.abs(p.speed) * dt;
   }

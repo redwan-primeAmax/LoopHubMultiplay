@@ -15,6 +15,7 @@ export function createTrafficMesh(
   const disposables: Array<() => void> = [];
 
   if (kind === 'bus') {
+    const isMohila = colorHex.toLowerCase() === '#ec4899';
     addBox(group, pool, mainMat, 2.48, 2.38, 8.2, 0, 1.72, 0);
     addBox(group, pool, pool.busStripeMat, 2.54, 0.28, 8.24, 0, 1.28, 0);
     addBox(group, pool, pool.busRoofMat, 2.38, 0.18, 7.9, 0, 2.98, 0);
@@ -23,6 +24,30 @@ export function createTrafficMesh(
     addBox(group, pool, pool.chromeMat, 2.52, 0.28, 0.26, 0, 0.65, -4.14);
     addBox(group, pool, pool.headlightMat, 0.36, 0.22, 0.08, -0.82, 1.0, -4.12);
     addBox(group, pool, pool.headlightMat, 0.36, 0.22, 0.08, 0.82, 1.0, -4.12);
+    addBox(group, pool, pool.taillightMat, 0.36, 0.22, 0.08, -0.82, 1.05, 4.12);
+    addBox(group, pool, pool.taillightMat, 0.36, 0.22, 0.08, 0.82, 1.05, 4.12);
+    // Side mirrors
+    addBox(group, pool, pool.chromeMat, 0.14, 0.38, 0.1, -1.36, 2.05, -3.95);
+    addBox(group, pool, pool.chromeMat, 0.14, 0.38, 0.1, 1.36, 2.05, -3.95);
+    // Destination board
+    const busTex = makeCanvasLabelTexture(
+      isMohila ? '#9d174d' : '#0f172a',
+      isMohila ? '#fbcfe8' : '#fde047',
+      isMohila ? 'মহিলা বাস' : 'মিরপুর-১০ ↔ মতিঝিল',
+      isMohila ? 'সাবধান!' : 'সুপ্রভাত / বলাকা'
+    );
+    const busMat = new THREE.MeshBasicMaterial({ map: busTex });
+    const busGeo = new THREE.PlaneGeometry(1.75, 0.42);
+    const busSign = new THREE.Mesh(busGeo, busMat);
+    busSign.position.set(0, 2.74, -4.13);
+    busSign.rotation.y = Math.PI;
+    group.add(busSign);
+    disposables.push(() => { busTex.dispose(); busMat.dispose(); busGeo.dispose(); });
+    // Iconic Baper Rasta red danger ring under bus
+    const ring = new THREE.Mesh(pool.dangerRing, pool.dangerRingMat);
+    ring.scale.set(1.15, 1, 2.15);
+    ring.position.y = 0.05;
+    group.add(ring);
     for (const sx of [-1.22, 1.22]) {
       addWheel(group, pool, 0.54, 0.32, sx, 0.54, -2.5);
       addWheel(group, pool, 0.54, 0.32, sx, 0.54, 2.4);
@@ -35,6 +60,13 @@ export function createTrafficMesh(
     addBox(group, pool, pool.truckTarpMat, 2.38, 1.38, 4.82, 0, 2.38, 1.15);
     addBox(group, pool, pool.headlightMat, 0.32, 0.2, 0.08, -0.78, 0.92, -3.52);
     addBox(group, pool, pool.headlightMat, 0.32, 0.2, 0.08, 0.78, 0.92, -3.52);
+    addBox(group, pool, pool.taillightMat, 0.32, 0.2, 0.08, -0.82, 0.92, 3.62);
+    addBox(group, pool, pool.taillightMat, 0.32, 0.2, 0.08, 0.82, 0.92, 3.62);
+    // Iconic Baper Rasta red danger ring under truck
+    const ring = new THREE.Mesh(pool.dangerRing, pool.dangerRingMat);
+    ring.scale.set(1.12, 1, 2.05);
+    ring.position.y = 0.05;
+    group.add(ring);
     for (const sx of [-1.14, 1.14]) {
       addWheel(group, pool, 0.5, 0.3, sx, 0.5, -2.35);
       addWheel(group, pool, 0.5, 0.3, sx, 0.5, 1.85);
@@ -86,6 +118,8 @@ export function createTrafficMesh(
     addBox(group, pool, pool.glassMat, 1.48, 0.46, 2.12, 0, 1.18, 0.08);
     addBox(group, pool, pool.headlightMat, 0.32, 0.16, 0.08, -0.62, 0.68, -2.04);
     addBox(group, pool, pool.headlightMat, 0.32, 0.16, 0.08, 0.62, 0.68, -2.04);
+    addBox(group, pool, pool.taillightMat, 0.32, 0.14, 0.08, -0.62, 0.68, 2.04);
+    addBox(group, pool, pool.taillightMat, 0.32, 0.14, 0.08, 0.62, 0.68, 2.04);
     for (const sx of [-0.9, 0.9]) {
       addWheel(group, pool, 0.34, 0.22, sx, 0.34, -1.25);
       addWheel(group, pool, 0.34, 0.22, sx, 0.34, 1.25);

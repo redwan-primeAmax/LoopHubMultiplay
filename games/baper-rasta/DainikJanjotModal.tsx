@@ -33,12 +33,15 @@ export default function DainikJanjotModal({
   const kacchiPlates = Math.floor(loss / 350);
   const metroTickets = Math.floor(loss / 60);
   const tongTeas = Math.floor(loss / 15);
+  const padmaBridgeMm = Math.floor(loss / 490);
   const challenge = SHOWCASE_CHALLENGES.find((c) => c.id === snap.mode);
   const sortedPlayers = [...snap.players].sort((a, b) => b.nationalLoss - a.nationalLoss);
 
   const headline =
     localPlayer?.wreckReason === 'showcase_win'
       ? `বিশেষ প্রতিবেদন: ${localPlayer.name} জিতল "${challenge?.titleBn || 'আজকের শো'}"!`
+      : localPlayer?.wreckReason === 'mob_beating'
+        ? `পাবলিক ধোলাইয়ে ${localPlayer.name}-এর অটো আটক! জাতীয় ক্ষতি ৳${loss.toLocaleString()}`
       : localPlayer?.wreckReason === 'bus_truck'
         ? `${localPlayer.name}-এর অটো বাসের নিচে চ্যাপ্টা! জাতীয় ক্ষতি ৳${loss.toLocaleString()}`
         : `ঢাকার রাস্তায় ৳${loss.toLocaleString()} ক্ষয়ক্ষতি, টং দোকানদাররা আতঙ্কে!`;
@@ -74,7 +77,10 @@ export default function DainikJanjotModal({
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
             <div className="md:col-span-6">
-              <div className="overflow-hidden rounded-lg border-2 border-stone-800 bg-stone-900">
+              <div className="relative overflow-hidden rounded-lg border-2 border-stone-800 bg-stone-900">
+                <div className="absolute bottom-7 right-2 z-10 rounded border-2 border-white bg-rose-700 px-2.5 py-0.5 font-mono text-sm font-black text-white shadow-lg">
+                  ৳{loss.toLocaleString()}
+                </div>
                 {crashSnapshotUrl ? (
                   /* eslint-disable @next/next/no-img-element */
                   <img
@@ -99,7 +105,7 @@ export default function DainikJanjotModal({
                   <Award className="h-4 w-4 text-amber-700" />
                   {lang === 'bn' ? 'এই টাকায় হতো…' : 'What This Loss Could Buy…'}
                 </p>
-                <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+                <div className="mt-2 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
                   <div className="rounded border border-stone-400 bg-white p-2">
                     <p className="font-mono text-base font-black text-rose-700">{kacchiPlates.toLocaleString()}</p>
                     <p className="text-[10px] font-bold text-stone-700">প্লেট কাচ্চি</p>
@@ -111,6 +117,10 @@ export default function DainikJanjotModal({
                   <div className="rounded border border-stone-400 bg-white p-2">
                     <p className="font-mono text-base font-black text-amber-700">{tongTeas.toLocaleString()}</p>
                     <p className="text-[10px] font-bold text-stone-700">কাপ টং চা</p>
+                  </div>
+                  <div className="rounded border border-stone-400 bg-white p-2">
+                    <p className="font-mono text-base font-black text-sky-700">{padmaBridgeMm.toLocaleString()} মিমি</p>
+                    <p className="text-[10px] font-bold text-stone-700">পদ্মা সেতু</p>
                   </div>
                 </div>
               </div>

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BaperGarageLoadout, DEFAULT_BAPER_LOADOUT, LedStyleId } from './garageProfile';
 import { addBox, addWheel, BaperModelPool } from './modelPool';
-import { getStickerLabel, makeCanvasLabelTexture, makeHoodArtTexture } from './textures';
+import { getStickerLabel, makeAutoBackArtTexture, makeCanvasLabelTexture, makeHoodArtTexture } from './textures';
 import { BaperVehicleType } from './types';
 
 export function addCustomizedMamaDriver(
@@ -210,7 +210,18 @@ export function createPlayerAutoMesh(
       }
     }
     addBox(group, pool, roofMat, 1.58, 0.14, 2.42, 0, 2.02, 0.1);
-    batteryGlow = addBox(group, pool, batteryMat, 0.98, 0.46, 0.44, 0, 0.72, 1.22);
+    const backArtTex = makeAutoBackArtTexture(accentHex);
+    const backArtMat = new THREE.MeshBasicMaterial({ map: backArtTex });
+    const backArtGeo = new THREE.PlaneGeometry(1.42, 0.96);
+    const backArtMesh = new THREE.Mesh(backArtGeo, backArtMat);
+    backArtMesh.position.set(0, 1.05, 1.32);
+    group.add(backArtMesh);
+    ownedDisposables.push(() => { backArtTex.dispose(); backArtMat.dispose(); backArtGeo.dispose(); });
+    const tasselColors = ['#facc15', '#22c55e', '#ef4444', '#38bdf8', '#ec4899'];
+    for (let ti = 0; ti < 7; ti++) {
+      addBox(group, pool, pool.getPaintMat(tasselColors[ti % tasselColors.length]), 0.08, 0.18, 0.06, -0.54 + ti * 0.18, 0.48, 1.32);
+    }
+    batteryGlow = addBox(group, pool, batteryMat, 0.72, 0.1, 0.12, 0, 0.34, 1.3);
     addBox(group, pool, pool.headlightMat, 0.28, 0.2, 0.09, -0.34, 0.82, -1.41);
     addBox(group, pool, pool.headlightMat, 0.28, 0.2, 0.09, 0.34, 0.82, -1.41);
     addBox(group, pool, pool.taillightMat, 0.22, 0.14, 0.08, -0.52, 0.64, 1.31);

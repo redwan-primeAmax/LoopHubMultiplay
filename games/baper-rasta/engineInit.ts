@@ -152,6 +152,10 @@ export function createInitialBaperWorld(
       wrongSideMeters: 0,
       wrecks: 0,
       hornPulse: 0,
+      jumpY: 0,
+      jumpVy: 0,
+      mobGrabbers: 0,
+      nearMissCooldown: 0,
       boardText: 'বাপের রাস্তা',
       hoodArt: 'lal_ful',
       ledStyle: 'four_color',
@@ -160,7 +164,7 @@ export function createInitialBaperWorld(
   });
 
   const traffic: TrafficVehicle[] = [];
-  const busColors = ['#e11d48', '#16a34a', '#2563eb', '#ea580c'];
+  const busColors = ['#e11d48', '#ec4899', '#16a34a', '#2563eb', '#ea580c'];
   const carColors = ['#e2e8f0', '#38bdf8', '#facc15', '#c084fc', '#fb7185'];
 
   for (let i = 0; i < 28; i++) {
