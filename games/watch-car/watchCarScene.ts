@@ -124,6 +124,9 @@ export class WatchCarSceneManager {
     }
     rig.bodyGroup.rotation.x = boosting ? -0.08 : 0;
 
+    rig.shieldDome.visible = car.shieldTimer > 0;
+    if (car.shieldTimer > 0) rig.shieldDome.rotation.y += dt * 3.5;
+
     rig.dragonAura.visible = car.dragonTimer > 0;
     if (car.dragonTimer > 0) {
       rig.dragonAura.rotation.y += dt * 10.5;
@@ -150,9 +153,10 @@ export class WatchCarSceneManager {
       this.lowFpsAccum = Math.max(0, this.lowFpsAccum - dt * 0.5);
     }
 
-    this.syncCarRig(this.playerRig, snap.player, dt);
-    this.syncCarRig(this.rivalRig, snap.rival, dt);
-    this.fxPool.syncAndStep(snap.projectiles, snap.pendingEffects, dt);
+    const fxDt = dt * snap.slowMoScale;
+    this.syncCarRig(this.playerRig, snap.player, fxDt);
+    this.syncCarRig(this.rivalRig, snap.rival, fxDt);
+    this.fxPool.syncAndStep(snap.projectiles, snap.pendingEffects, fxDt);
     this.arenaEnergyRing.rotation.y += dt * 0.15;
 
     const p = snap.player;
@@ -164,7 +168,9 @@ export class WatchCarSceneManager {
     const shakeX = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake : 0;
     const shakeY = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake * 0.7 : 0;
 
-    _camPos.set(p.x - fx * 9.8 + rx * 2.4 + shakeX, 5.2 + shakeY, p.z - fz * 9.8 + rz * 2.4);
+    const zoom = snap.slowMoTimer > 0 ? 7.4 : 9.8;
+    const camH = snap.slowMoTimer > 0 ? 4.1 : 5.2;
+    _camPos.set(p.x - fx * zoom + rx * 2.4 + shakeX, camH + shakeY, p.z - fz * zoom + rz * 2.4);
     this.camera.position.lerp(_camPos, Math.min(1, dt * 6.8));
 
     _camTarget.set(p.x * 0.55 + r.x * 0.45, 0.85, p.z * 0.55 + r.z * 0.45);

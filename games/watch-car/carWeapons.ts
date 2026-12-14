@@ -8,6 +8,7 @@ export interface CarWeaponsRig {
   rightChargeOrb: THREE.Mesh;
   boosterFlames: THREE.Mesh[];
   dragonAura: THREE.Group;
+  shieldDome: THREE.Mesh;
 }
 
 export function attachCarWeapons(
@@ -122,6 +123,23 @@ export function attachCarWeapons(
   bodyGroup.add(dragonAura);
   disposables.push(auraRingGeo, auraRingMat, auraGoldMat);
 
+
+  const shieldGeo = new THREE.SphereGeometry(2.35, 18, 14);
+  const shieldMat = new THREE.MeshBasicMaterial({
+    color: glowColor,
+    transparent: true,
+    opacity: 0.28,
+    wireframe: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const shieldDome = new THREE.Mesh(shieldGeo, shieldMat);
+  shieldDome.scale.set(0.95, 0.72, 1.15);
+  shieldDome.position.y = 0.55;
+  shieldDome.visible = false;
+  bodyGroup.add(shieldDome);
+  disposables.push(shieldGeo, shieldMat);
+
   return {
     leftBay: left.bay,
     rightBay: right.bay,
@@ -130,5 +148,6 @@ export function attachCarWeapons(
     rightChargeOrb: right.orb,
     boosterFlames: [flameL, flameR],
     dragonAura,
+    shieldDome,
   };
 }

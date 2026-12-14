@@ -7,6 +7,7 @@ import {
   Flame,
   Gamepad2,
   RotateCcw,
+  Shield,
   Sparkles,
   Trophy,
   Wind,
@@ -23,6 +24,8 @@ export function WatchSkillIcon({ id, className }: { id: SkillId; className?: str
       return <Zap className={className} />;
     case 'booster':
       return <Wind className={className} />;
+    case 'shield':
+      return <Shield className={className} />;
     case 'railgun':
       return <Flame className={className} />;
     case 'dragon':

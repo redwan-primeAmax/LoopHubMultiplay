@@ -14,6 +14,7 @@ export interface WatchCarRig {
   rightChargeOrb: THREE.Mesh;
   boosterFlames: THREE.Mesh[];
   dragonAura: THREE.Group;
+  shieldDome: THREE.Mesh;
   windshieldMat: THREE.MeshBasicMaterial;
   currentExpression: EyeExpression;
   eyeTextures: Record<EyeExpression, THREE.CanvasTexture>;

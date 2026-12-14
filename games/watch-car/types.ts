@@ -1,6 +1,6 @@
 export type WatchControlMode = 'watch' | 'direct';
 export type QualityPreset = 'low' | 'balanced' | 'high';
-export type SkillId = 'laser' | 'pulse' | 'booster' | 'railgun' | 'dragon';
+export type SkillId = 'laser' | 'pulse' | 'booster' | 'railgun' | 'dragon' | 'shield';
 export type EyeExpression = 'determined' | 'attack' | 'boost' | 'hit' | 'dragon';
 
 export interface WatchCarInput {
@@ -31,6 +31,8 @@ export interface WatchCarState {
   boostTimer: number; // >0 during Wind Booster
   dragonTimer: number; // >0 during Power Coin Blue Dragon Rush
   dodgeTimer: number; // >0 during quick side dodge
+  invulnTimer: number; // >0 i-frames during dodge
+  shieldTimer: number; // >0 active energy shield dome
   stunTimer: number; // >0 when hit by Electric Pulse
   hitFlashTimer: number; // >0 brief flash on taking damage
   cooldowns: Record<SkillId, number>;
@@ -74,6 +76,8 @@ export interface WatchBattleSnapshot {
   phase: 'guide' | 'countdown' | 'fighting' | 'victory' | 'defeat';
   countdown: number;
   timeRemaining: number;
+  slowMoTimer: number;
+  slowMoScale: number;
   player: WatchCarState;
   rival: WatchCarState;
   projectiles: ProjectileState[];

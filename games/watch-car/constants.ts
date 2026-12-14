@@ -2,7 +2,8 @@ import { QualityPreset, SkillId } from './types';
 
 export const ARENA_RADIUS = 27.5;
 export const CAR_COLLISION_RADIUS = 1.65;
-export const MATCH_DURATION_SEC = 90;
+export const MATCH_DURATION_SEC = 150;
+export const CAR_MAX_HP = 250;
 
 export const MAX_PROJECTILES = 32;
 
@@ -70,14 +71,21 @@ export const WATCH_SKILLS: SkillMeta[] = [
     id: 'booster',
     nameBn: 'উইন্ড বুস্টার',
     keyHint: '3 / L',
-    cooldown: 4.5,
+    cooldown: 4.2,
     accent: '#22D3EE',
+  },
+  {
+    id: 'shield',
+    nameBn: 'এনার্জি শিল্ড',
+    keyHint: 'R / F',
+    cooldown: 5.5,
+    accent: '#34D399',
   },
   {
     id: 'railgun',
     nameBn: 'ব্লু বাস্টার রেলগান',
     keyHint: '4 / U',
-    cooldown: 6.5,
+    cooldown: 7.0,
     accent: '#0EA5E9',
   },
   {

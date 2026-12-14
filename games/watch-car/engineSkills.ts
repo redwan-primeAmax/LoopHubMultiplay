@@ -43,14 +43,30 @@ export function applyDamage(
   amount: number,
   snap: WatchBattleSnapshot
 ): void {
-  target.hp = Math.max(0, target.hp - amount);
-  target.hitFlashTimer = 0.18;
-  target.expression = 'hit';
-  target.expressionTimer = 0.5;
-  attacker.powerCoin = Math.min(100, attacker.powerCoin + amount * 1.45);
-  if (attacker.isPlayer) {
-    snap.comboCount += 1;
+  // Dodge i-frames completely evade incoming attacks!
+  if (target.invulnTimer > 0) {
+    snap.pendingEffects.push({
+      kind: 'wind_trail',
+      x: target.x,
+      y: 0.55,
+      z: target.z,
+      heading: target.heading,
+      color: 0x38bdf8,
+      scale: 0.9,
+    });
+    return;
   }
+
+  // Energy Shield blocks 75% of incoming damage
+  const finalDmg = target.shieldTimer > 0 ? Math.max(1, Math.round(amount * 0.25)) : amount;
+  target.hp = Math.max(0, target.hp - finalDmg);
+  target.hitFlashTimer = 0.18;
+  if (target.shieldTimer <= 0) {
+    target.expression = 'hit';
+    target.expressionTimer = 0.45;
+  }
+  attacker.powerCoin = Math.min(100, attacker.powerCoin + finalDmg * 0.85);
+  if (attacker.isPlayer) snap.comboCount += 1;
   watchCarAudio.playHit();
 }
 
@@ -59,13 +75,16 @@ export function fireRailgunBeam(
   opponent: WatchCarState,
   snap: WatchBattleSnapshot
 ): void {
-  car.railgunFireTimer = 0.34;
+  car.railgunFireTimer = 0.4;
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
 
   car.vx -= fx * 7.5;
   car.vz -= fz * 7.5;
   snap.cameraShake = Math.max(snap.cameraShake, 0.55);
+  // Cinematic cartoon slow-motion on Blue Buster Railgun impact!
+  snap.slowMoTimer = 0.55;
+  snap.slowMoScale = 0.34;
 
   snap.pendingEffects.push({
     kind: 'railgun_beam',
@@ -82,10 +101,10 @@ export function fireRailgunBeam(
   const proj = dx * fx + dz * fz;
   if (proj > 0 && proj < 34) {
     const perp = Math.abs(dx * -fz + dz * fx);
-    if (perp < CAR_COLLISION_RADIUS + 1.35) {
-      applyDamage(opponent, car, 24, snap);
-      opponent.vx += fx * 16;
-      opponent.vz += fz * 16;
+    if (perp < CAR_COLLISION_RADIUS + 1.4) {
+      applyDamage(opponent, car, 36, snap);
+      opponent.vx += fx * 17;
+      opponent.vz += fz * 17;
       snap.pendingEffects.push({
         kind: 'shockwave',
         x: opponent.x,
@@ -93,7 +112,7 @@ export function fireRailgunBeam(
         z: opponent.z,
         heading: car.heading,
         color: 0xe0f2fe,
-        scale: 2.4,
+        scale: 2.5,
       });
     }
   }
@@ -112,14 +131,17 @@ export function triggerSkillForCar(
   if (skill === 'dragon') {
     if (car.powerCoin < 100) return;
     car.powerCoin = 0;
-    car.dragonTimer = 1.45;
+    car.dragonTimer = 1.6;
+    car.invulnTimer = 1.6;
     car.cooldowns.dragon = getSkillCooldown('dragon');
     car.expression = 'dragon';
-    car.expressionTimer = 1.6;
+    car.expressionTimer = 1.7;
     const angleToOpp = Math.atan2(opponent.x - car.x, opponent.z - car.z);
     car.heading = angleToOpp;
-    car.vx = Math.sin(angleToOpp) * 34;
-    car.vz = Math.cos(angleToOpp) * 34;
+    car.vx = Math.sin(angleToOpp) * 36;
+    car.vz = Math.cos(angleToOpp) * 36;
+    snap.slowMoTimer = 0.72;
+    snap.slowMoScale = 0.3;
     snap.pendingEffects.push({
       kind: 'dragon_aura',
       x: car.x,
@@ -140,21 +162,30 @@ export function triggerSkillForCar(
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
 
+  if (skill === 'shield') {
+    car.shieldTimer = 1.4;
+    if (car.isPlayer) {
+      snap.lastSkillBanner = { label: 'এনার্জি শিল্ড!', color: '#34D399', timer: 1.1 };
+      watchCarAudio.playPulse();
+    }
+    return;
+  }
+
   if (skill === 'laser') {
     car.expression = 'attack';
     car.expressionTimer = 0.45;
     const rx = Math.cos(car.heading);
     const rz = -Math.sin(car.heading);
     const kind = car.isPlayer ? 'laser' : 'enemy_bolt';
-    spawnProjectile(snap.projectiles, kind, car.id, car.x + fx * 1.9 + rx * 0.48, car.z + fz * 1.9 + rz * 0.48, fx * 42, fz * 42, 5, 0.55, 1.15);
-    spawnProjectile(snap.projectiles, kind, car.id, car.x + fx * 1.9 - rx * 0.48, car.z + fz * 1.9 - rz * 0.48, fx * 42, fz * 42, 5, 0.55, 1.15);
+    spawnProjectile(snap.projectiles, kind, car.id, car.x + fx * 1.9 + rx * 0.48, car.z + fz * 1.9 + rz * 0.48, fx * 42, fz * 42, 6, 0.55, 1.15);
+    spawnProjectile(snap.projectiles, kind, car.id, car.x + fx * 1.9 - rx * 0.48, car.z + fz * 1.9 - rz * 0.48, fx * 42, fz * 42, 6, 0.55, 1.15);
     if (car.isPlayer) watchCarAudio.playLaser();
   } else if (skill === 'pulse') {
     car.expression = 'attack';
     car.expressionTimer = 0.7;
-    car.bayOpen = 0.8;
+    car.bayOpen = 0.85;
     const kind = car.isPlayer ? 'pulse' : 'enemy_plasma';
-    spawnProjectile(snap.projectiles, kind, car.id, car.x + fx * 2.1, car.z + fz * 2.1, fx * 30, fz * 30, 12, 0.95, 1.4);
+    spawnProjectile(snap.projectiles, kind, car.id, car.x + fx * 2.1, car.z + fz * 2.1, fx * 30, fz * 30, 14, 0.95, 1.4);
     snap.pendingEffects.push({
       kind: 'electric_ring',
       x: car.x + fx * 1.8,
@@ -169,11 +200,12 @@ export function triggerSkillForCar(
       watchCarAudio.playPulse();
     }
   } else if (skill === 'booster') {
-    car.boostTimer = 1.35;
+    car.boostTimer = 1.45;
+    car.invulnTimer = Math.max(car.invulnTimer, 0.35);
     car.expression = 'boost';
-    car.expressionTimer = 1.35;
-    car.vx += fx * 24;
-    car.vz += fz * 24;
+    car.expressionTimer = 1.45;
+    car.vx += fx * 26;
+    car.vz += fz * 26;
     snap.pendingEffects.push({
       kind: 'wind_trail',
       x: car.x,
@@ -190,7 +222,7 @@ export function triggerSkillForCar(
   } else if (skill === 'railgun') {
     car.railgunCharge = 0.01;
     car.expression = 'attack';
-    car.expressionTimer = 1.1;
+    car.expressionTimer = 1.2;
     if (car.isPlayer) {
       snap.lastSkillBanner = { label: 'ব্লু বাস্টার রেলগান!', color: '#38BDF8', timer: 1.5 };
       watchCarAudio.playRailgunCharge();

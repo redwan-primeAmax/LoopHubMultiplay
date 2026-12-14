@@ -27,6 +27,8 @@ export function stepCarPhysics(
   if (car.boostTimer > 0) car.boostTimer = Math.max(0, car.boostTimer - dt);
   if (car.dragonTimer > 0) car.dragonTimer = Math.max(0, car.dragonTimer - dt);
   if (car.dodgeTimer > 0) car.dodgeTimer = Math.max(0, car.dodgeTimer - dt);
+  if (car.invulnTimer > 0) car.invulnTimer = Math.max(0, car.invulnTimer - dt);
+  if (car.shieldTimer > 0) car.shieldTimer = Math.max(0, car.shieldTimer - dt);
   if (car.stunTimer > 0) car.stunTimer = Math.max(0, car.stunTimer - dt);
   if (car.hitFlashTimer > 0) car.hitFlashTimer = Math.max(0, car.hitFlashTimer - dt);
   if (car.railgunFireTimer > 0) car.railgunFireTimer = Math.max(0, car.railgunFireTimer - dt);
@@ -44,13 +46,15 @@ export function stepCarPhysics(
     car.bayOpen = Math.max(0, car.bayOpen - dt * 3.5);
   }
 
+  // Crisp side dodge with invulnerability frames (i-frames)
   if (dodgeDir !== 0 && car.dodgeTimer <= 0 && car.stunTimer <= 0) {
     car.dodgeTimer = 0.55;
+    car.invulnTimer = 0.35;
     const rx = Math.cos(car.heading) * dodgeDir;
     const rz = -Math.sin(car.heading) * dodgeDir;
-    car.vx += rx * 19;
-    car.vz += rz * 19;
-    car.powerCoin = Math.min(100, car.powerCoin + 5);
+    car.vx += rx * 21;
+    car.vz += rz * 21;
+    car.powerCoin = Math.min(100, car.powerCoin + 6);
     snap.pendingEffects.push({
       kind: 'wind_trail',
       x: car.x,
@@ -58,20 +62,32 @@ export function stepCarPhysics(
       z: car.z,
       heading: car.heading,
       color: 0x38bdf8,
-      scale: 0.8,
+      scale: 0.85,
     });
   }
 
-  const stunnedFactor = car.stunTimer > 0 ? 0.35 : 1.0;
-  car.heading = normalizeAngle(car.heading - steer * 3.2 * stunnedFactor * dt);
+  const stunnedFactor = car.stunTimer > 0 ? 0.38 : 1.0;
+  // Responsive arcade steering
+  car.heading = normalizeAngle(car.heading - steer * 3.9 * stunnedFactor * dt);
 
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
-  const accel = (car.boostTimer > 0 ? 48 : car.dragonTimer > 0 ? 60 : 30) * stunnedFactor;
+  const rx = Math.cos(car.heading);
+  const rz = -Math.sin(car.heading);
+
+  const accel = (car.boostTimer > 0 ? 54 : car.dragonTimer > 0 ? 68 : 42) * stunnedFactor;
   car.vx += fx * throttle * accel * dt;
   car.vz += fz * throttle * accel * dt;
 
-  const drag = Math.exp(-3.1 * dt);
+  // Lateral tire grip so the car carves smoothly where steered instead of sliding sideways
+  if (car.dodgeTimer <= 0) {
+    const lateralSpeed = car.vx * rx + car.vz * rz;
+    const grip = Math.min(1, dt * 8.5);
+    car.vx -= rx * lateralSpeed * grip;
+    car.vz -= rz * lateralSpeed * grip;
+  }
+
+  const drag = Math.exp(-2.8 * dt);
   car.vx *= drag;
   car.vz *= drag;
   car.x += car.vx * dt;
