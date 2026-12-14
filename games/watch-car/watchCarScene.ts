@@ -3,7 +3,7 @@ import { createWatchCarRig, WatchCarRig } from './carModels';
 import { QUALITY_CONFIG } from './constants';
 import { WatchSceneFxPool } from './sceneFxPool';
 import { createStadiumArena } from './stadiumArena';
-import { QualityPreset, WatchBattleSnapshot, WatchCarState } from './types';
+import { QualityPreset, WatchBattleSnapshot, WatchCarId, WatchCarState } from './types';
 
 const _camPos = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
@@ -13,8 +13,10 @@ export class WatchCarSceneManager {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
 
-  private readonly playerRig: WatchCarRig;
-  private readonly rivalRig: WatchCarRig;
+  private playerRig: WatchCarRig;
+  private rivalRig: WatchCarRig;
+  private playerRigCarId: WatchCarId = 'bluewill';
+  private rivalRigCarId: WatchCarId = 'avan';
   private readonly arenaDispose: () => void;
   private readonly arenaEnergyRing: THREE.Mesh;
   private readonly fxPool: WatchSceneFxPool;
@@ -54,27 +56,30 @@ export class WatchCarSceneManager {
     this.arenaEnergyRing = arena.energyRing;
     this.arenaDispose = arena.dispose;
 
-    this.playerRig = createWatchCarRig({
-      isPlayer: true,
-      bodyColor: 0x2563eb,
-      secondaryColor: 0xf8fafc,
-      trimColor: 0x0f172a,
-      glowColor: 0x38bdf8,
-      eyeHex: '#38bdf8',
-    });
+    this.playerRig = createWatchCarRig(this.playerRigCarId);
     this.scene.add(this.playerRig.root);
 
-    this.rivalRig = createWatchCarRig({
-      isPlayer: false,
-      bodyColor: 0xb91c1c,
-      secondaryColor: 0x1e293b,
-      trimColor: 0x090d16,
-      glowColor: 0xef4444,
-      eyeHex: '#f87171',
-    });
+    this.rivalRig = createWatchCarRig(this.rivalRigCarId);
     this.scene.add(this.rivalRig.root);
 
     this.fxPool = new WatchSceneFxPool(this.scene, cfg.maxParticles, this.disposables);
+  }
+
+  private ensureRigsMatchSnapshot(snap: WatchBattleSnapshot): void {
+    if (snap.playerCarId !== this.playerRigCarId) {
+      this.scene.remove(this.playerRig.root);
+      this.playerRig.dispose();
+      this.playerRigCarId = snap.playerCarId;
+      this.playerRig = createWatchCarRig(this.playerRigCarId);
+      this.scene.add(this.playerRig.root);
+    }
+    if (snap.rivalCarId !== this.rivalRigCarId) {
+      this.scene.remove(this.rivalRig.root);
+      this.rivalRig.dispose();
+      this.rivalRigCarId = snap.rivalCarId;
+      this.rivalRig = createWatchCarRig(this.rivalRigCarId);
+      this.scene.add(this.rivalRig.root);
+    }
   }
 
   public setQuality(quality: QualityPreset): void {
@@ -143,6 +148,8 @@ export class WatchCarSceneManager {
   }
 
   public update(snap: WatchBattleSnapshot, dt: number): void {
+    this.ensureRigsMatchSnapshot(snap);
+
     if (dt > 0.042) {
       this.lowFpsAccum += dt;
       if (this.lowFpsAccum > 1.5 && this.fxPool.maxActiveFx > 16) {
@@ -166,7 +173,6 @@ export class WatchCarSceneManager {
     const shakeX = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake : 0;
     const shakeY = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake * 0.7 : 0;
 
-    // Centered 3rd-person chase camera so left/right steering always matches screen left/right
     const zoom = snap.slowMoTimer > 0 ? 7.8 : 10.4;
     const camH = snap.slowMoTimer > 0 ? 4.4 : 5.6;
     _camPos.set(p.x - fx * zoom + shakeX, camH + shakeY, p.z - fz * zoom);

@@ -1,5 +1,4 @@
 'use client';
-
 import React from 'react';
 import {
   ArrowLeft,
@@ -13,16 +12,17 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { JoystickVector, VirtualJoystick } from '@/components/VirtualGamepad';
-import { WATCH_SKILLS } from './constants';
-import { QualityPreset, SkillId, WatchBattleSnapshot, WatchControlMode } from './types';
+import { WATCH_CARS, WATCH_SKILLS } from './constants';
+import { QualityPreset, SkillId, WatchBattleSnapshot, WatchCarId, WatchControlMode } from './types';
 import { WatchGuideModal, WatchResultModal, WatchSkillIcon } from './WatchGuideModal';
-
 interface WatchHudOverlayProps {
   snapshot: WatchBattleSnapshot;
+  selectedCarId: WatchCarId;
   controlMode: WatchControlMode;
   quality: QualityPreset;
   muted: boolean;
   guideOpen: boolean;
+  onSelectCar: (id: WatchCarId) => void;
   onStartBattle: () => void;
   onToggleGuide: (open: boolean) => void;
   onToggleControlMode: () => void;
@@ -34,13 +34,14 @@ interface WatchHudOverlayProps {
   onJoystickMove: (vec: JoystickVector) => void;
   onPlayAgain: () => void;
 }
-
 export default function WatchHudOverlay({
   snapshot,
+  selectedCarId,
   controlMode,
   quality,
   muted,
   guideOpen,
+  onSelectCar,
   onStartBattle,
   onToggleGuide,
   onToggleControlMode,
@@ -54,13 +55,13 @@ export default function WatchHudOverlay({
 }: WatchHudOverlayProps) {
   const { player, rival, phase, countdown, timeRemaining, lastSkillBanner } = snapshot;
   const showGuide = phase === 'guide' || guideOpen;
-
+  const playerProfile = WATCH_CARS[player.carId];
   return (
     <div className="pointer-events-none absolute inset-0 select-none overflow-hidden">
       <div className="pointer-events-auto flex items-start justify-between gap-2 p-2.5 sm:p-3.5">
         <div className="w-[36%] max-w-[230px] rounded-xl border border-sky-400/30 bg-slate-950/75 p-2 backdrop-blur-md">
           <div className="flex items-center justify-between text-[11px] font-bold text-sky-200">
-            <span className="truncate">ব্লুউইল</span>
+            <span className="truncate">{player.name}</span>
             <span className="tabular-nums text-sky-300">{Math.ceil(player.hp)}</span>
           </div>
           <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
@@ -90,7 +91,6 @@ export default function WatchHudOverlay({
             </span>
           </div>
         </div>
-
         <div className="mt-9 flex flex-col items-center gap-1.5">
           <div className="rounded-full border border-white/15 bg-slate-950/80 px-3.5 py-1 text-sm font-extrabold tabular-nums text-white shadow backdrop-blur-md">
             {Math.ceil(timeRemaining)}s
@@ -141,11 +141,10 @@ export default function WatchHudOverlay({
             </button>
           </div>
         </div>
-
         <div className="w-[36%] max-w-[230px] rounded-xl border border-rose-500/30 bg-slate-950/75 p-2 text-right backdrop-blur-md">
           <div className="flex items-center justify-between text-[11px] font-bold text-rose-200">
             <span className="tabular-nums text-rose-300">{Math.ceil(rival.hp)}</span>
-            <span className="truncate">ব্লাড (AI)</span>
+            <span className="truncate">{rival.name} (AI)</span>
           </div>
           <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
             <div
@@ -159,7 +158,6 @@ export default function WatchHudOverlay({
           </div>
         </div>
       </div>
-
       {lastSkillBanner && phase === 'fighting' && (
         <div className="pointer-events-none flex justify-center">
           <div
@@ -170,12 +168,11 @@ export default function WatchHudOverlay({
           </div>
         </div>
       )}
-
       {phase === 'countdown' && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="rounded-3xl border border-sky-400/40 bg-slate-950/80 px-8 py-4 text-center backdrop-blur-md">
             <div className="text-xs font-bold uppercase tracking-widest text-sky-300">
-              পাওয়ার ব্যাটল শুরু হচ্ছে
+              {player.name} বনাম {rival.name}
             </div>
             <div className="mt-1 text-5xl font-black tabular-nums text-white">
               {Math.max(1, Math.ceil(countdown))}
@@ -183,7 +180,6 @@ export default function WatchHudOverlay({
           </div>
         </div>
       )}
-
       {phase === 'fighting' && !showGuide && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-3 sm:p-4">
           <div className="pointer-events-auto flex items-end gap-2.5" style={{ touchAction: 'none' }}>
@@ -217,7 +213,6 @@ export default function WatchHudOverlay({
               </button>
             </div>
           </div>
-
           <div
             className="pointer-events-auto flex max-w-[260px] flex-wrap justify-end gap-2 sm:max-w-none"
             style={{ touchAction: 'none' }}
@@ -231,7 +226,7 @@ export default function WatchHudOverlay({
                 : cd <= 0
                 ? 100
                 : Math.max(0, 100 - (cd / skill.cooldown) * 100);
-
+              const label = playerProfile.skills[skill.id].nameBn;
               return (
                 <button
                   key={skill.id}
@@ -241,8 +236,8 @@ export default function WatchHudOverlay({
                     e.preventDefault();
                     if (ready) onTriggerSkill(skill.id);
                   }}
-                  title={`${skill.nameBn} (${skill.keyHint})`}
-                  aria-label={skill.nameBn}
+                  title={`${label} (${skill.keyHint})`}
+                  aria-label={label}
                   className={`relative flex h-13 w-13 flex-col items-center justify-center overflow-hidden rounded-2xl border transition active:scale-95 sm:h-14 sm:w-14 ${
                     ready
                       ? isDragon
@@ -265,22 +260,24 @@ export default function WatchHudOverlay({
           </div>
         </div>
       )}
-
       {showGuide && (
         <WatchGuideModal
           phase={phase}
+          selectedCarId={selectedCarId}
           controlMode={controlMode}
           quality={quality}
+          onSelectCar={onSelectCar}
           onStartBattle={onStartBattle}
           onClose={() => onToggleGuide(false)}
           onToggleControlMode={onToggleControlMode}
           onChangeQuality={onChangeQuality}
         />
       )}
-
       {(phase === 'victory' || phase === 'defeat') && (
         <WatchResultModal
           phase={phase}
+          playerName={player.name}
+          rivalName={rival.name}
           playerHp={player.hp}
           rivalHp={rival.hp}
           onPlayAgain={onPlayAgain}

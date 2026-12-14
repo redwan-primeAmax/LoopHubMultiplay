@@ -1,6 +1,8 @@
+export type WatchCarId = 'bluewill' | 'avan' | 'rocky';
+export type ElementType = 'electric' | 'fire' | 'kinetic' | 'wind';
 export type WatchControlMode = 'watch' | 'direct';
 export type QualityPreset = 'low' | 'balanced' | 'high';
-export type SkillId = 'laser' | 'pulse' | 'booster' | 'railgun' | 'dragon' | 'shield';
+export type SkillId = 'laser' | 'pulse' | 'booster' | 'shield' | 'railgun' | 'dragon';
 export type EyeExpression = 'determined' | 'attack' | 'boost' | 'hit' | 'dragon';
 
 export interface WatchCarInput {
@@ -8,14 +10,15 @@ export interface WatchCarInput {
   steer: number; // -1..1
   dodgeDir: -1 | 0 | 1;
   triggerSkill: SkillId | null;
-  joyX?: number; // 360° mobile stick X (-1..1)
-  joyY?: number; // 360° mobile stick Y (-1..1)
-  camFx?: number; // Camera XZ forward X
-  camFz?: number; // Camera XZ forward Z
+  joyX?: number;
+  joyY?: number;
+  camFx?: number;
+  camFz?: number;
 }
 
 export interface WatchCarState {
   id: string;
+  carId: WatchCarId;
   name: string;
   isPlayer: boolean;
   x: number;
@@ -29,16 +32,16 @@ export interface WatchCarState {
   powerCoin: number; // 0..100
   expression: EyeExpression;
   expressionTimer: number;
-  bayOpen: number; // 0..1 pop-out weapon bay extension
-  railgunCharge: number; // 0..1 charge-up glow before firing
-  railgunFireTimer: number; // >0 while beam is active
-  boostTimer: number; // >0 during Wind Booster
-  dragonTimer: number; // >0 during Power Coin Blue Dragon Rush
-  dodgeTimer: number; // >0 during quick side dodge
-  invulnTimer: number; // >0 i-frames during dodge
-  shieldTimer: number; // >0 active energy shield dome
-  stunTimer: number; // >0 when hit by Electric Pulse
-  hitFlashTimer: number; // >0 brief flash on taking damage
+  bayOpen: number;
+  railgunCharge: number;
+  railgunFireTimer: number;
+  boostTimer: number;
+  dragonTimer: number;
+  dodgeTimer: number;
+  invulnTimer: number;
+  shieldTimer: number;
+  stunTimer: number;
+  hitFlashTimer: number;
   cooldowns: Record<SkillId, number>;
 }
 
@@ -47,6 +50,7 @@ export type ProjectileKind = 'laser' | 'pulse' | 'enemy_bolt' | 'enemy_plasma';
 export interface ProjectileState {
   active: boolean;
   kind: ProjectileKind;
+  element: ElementType;
   ownerId: string;
   x: number;
   y: number;
@@ -56,6 +60,7 @@ export interface ProjectileState {
   ttl: number;
   damage: number;
   radius: number;
+  power: number; // 1=light, 2=medium/stun, 3=heavy
 }
 
 export type EffectKind =
@@ -82,6 +87,8 @@ export interface WatchBattleSnapshot {
   timeRemaining: number;
   slowMoTimer: number;
   slowMoScale: number;
+  playerCarId: WatchCarId;
+  rivalCarId: WatchCarId;
   player: WatchCarState;
   rival: WatchCarState;
   projectiles: ProjectileState[];

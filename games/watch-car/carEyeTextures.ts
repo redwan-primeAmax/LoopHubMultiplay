@@ -1,143 +1,122 @@
 import * as THREE from 'three';
-import { EyeExpression } from './types';
+import { EyeExpression, WatchCarId } from './types';
 
-function drawFrontBumperFace(
+const CAR_EYE_HEX: Record<WatchCarId, string> = {
+  bluewill: '#38bdf8',
+  avan: '#fb923c',
+  rocky: '#facc15',
+};
+
+const CAR_MASK_BG: Record<WatchCarId, string> = {
+  bluewill: '#f8fafc',
+  avan: '#18181b',
+  rocky: '#1e293b',
+};
+
+function drawFrontMaskExpression(
+  ctx: CanvasRenderingContext2D,
   expression: EyeExpression,
-  isPlayer: boolean
-): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
+  carId: WatchCarId
+): void {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  const accent = CAR_EYE_HEX[carId];
+  const bg = CAR_MASK_BG[carId];
 
-  const neonColor =
-    expression === 'dragon'
-      ? '#facc15'
-      : isPlayer
-      ? '#38bdf8'
-      : '#ef4444';
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
 
-  // Dark recess background
-  ctx.fillStyle = isPlayer ? '#0f172a' : '#09090b';
-  ctx.fillRect(0, 0, 256, 128);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(10, 6, w - 20, h - 14);
 
-  // Rounded glowing front face mask (Bluewill white mask / Blood dark mask)
+  const eyeColor =
+    expression === 'hit'
+      ? '#f87171'
+      : expression === 'dragon'
+      ? '#fde047'
+      : expression === 'boost'
+      ? '#22d3ee'
+      : accent;
+
   ctx.save();
-  ctx.shadowColor = neonColor;
-  ctx.shadowBlur = 16;
-  ctx.fillStyle = isPlayer ? '#f8fafc' : '#18181b';
-  ctx.strokeStyle = neonColor;
-  ctx.lineWidth = 7;
+  ctx.shadowColor = eyeColor;
+  ctx.shadowBlur = 12;
 
-  ctx.beginPath();
-  ctx.moveTo(22, 18);
-  ctx.quadraticCurveTo(128, 30, 234, 18);
-  ctx.quadraticCurveTo(246, 64, 224, 108);
-  ctx.quadraticCurveTo(128, 120, 32, 108);
-  ctx.quadraticCurveTo(10, 64, 22, 18);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  // Large expressive Watch Car eyes on front bumper (act as headlights!)
-  const drawEye = (cx: number, flip: number) => {
-    ctx.save();
-    ctx.translate(cx, 54);
-    ctx.scale(flip, 1);
-
-    if (expression === 'hit') {
-      ctx.lineWidth = 8;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = isPlayer ? '#0284c7' : '#ef4444';
-      ctx.beginPath();
-      ctx.moveTo(-22, -12);
-      ctx.lineTo(12, 0);
-      ctx.lineTo(-22, 12);
-      ctx.stroke();
-    } else {
-      // Dark eye socket / sclera outline
-      ctx.fillStyle = isPlayer ? '#0c192c' : '#2a0808';
-      ctx.beginPath();
-      if (expression === 'attack' || expression === 'dragon') {
-        ctx.moveTo(-30, -18);
-        ctx.lineTo(26, -2);
-        ctx.lineTo(18, 18);
-        ctx.lineTo(-24, 14);
-      } else if (expression === 'boost') {
-        ctx.moveTo(-30, -12);
-        ctx.lineTo(26, -6);
-        ctx.lineTo(20, 12);
-        ctx.lineTo(-26, 10);
-      } else {
-        ctx.moveTo(-28, -16);
-        ctx.lineTo(24, -6);
-        ctx.lineTo(20, 18);
-        ctx.lineTo(-24, 15);
-      }
-      ctx.closePath();
-      ctx.fill();
-
-      // Glowing iris
-      ctx.fillStyle = isPlayer ? (expression === 'dragon' ? '#facc15' : '#38bdf8') : '#ef4444';
-      ctx.beginPath();
-      ctx.arc(2, 2, 11, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Pupil + white anime glint
-      ctx.fillStyle = '#020617';
-      ctx.beginPath();
-      ctx.arc(3, 2, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(-1, -3, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  };
-
-  drawEye(66, 1);
-  drawEye(190, -1);
-
-  // Expressive Watch Car mouth on front bumper
-  ctx.save();
-  ctx.strokeStyle = isPlayer ? '#334155' : '#ef4444';
-  ctx.fillStyle = isPlayer ? '#1e293b' : '#450a0a';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  if (expression === 'attack' || expression === 'dragon') {
-    // Fierce battle mouth
-    ctx.moveTo(96, 86);
-    ctx.quadraticCurveTo(128, 76, 160, 86);
-    ctx.quadraticCurveTo(128, 102, 96, 86);
-    ctx.fill();
-    ctx.stroke();
-  } else if (expression === 'hit') {
-    ctx.moveTo(104, 92);
-    ctx.quadraticCurveTo(128, 80, 152, 92);
+  if (expression === 'hit') {
+    ctx.strokeStyle = eyeColor;
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(46, 20);
+    ctx.lineTo(86, 46);
+    ctx.moveTo(86, 20);
+    ctx.lineTo(46, 46);
+    ctx.moveTo(w - 86, 20);
+    ctx.lineTo(w - 46, 46);
+    ctx.moveTo(w - 46, 20);
+    ctx.lineTo(w - 86, 46);
     ctx.stroke();
   } else {
-    // Confident smirk / determined mouth
-    ctx.moveTo(102, 86);
-    ctx.quadraticCurveTo(128, 96, 154, 84);
-    ctx.stroke();
-  }
-  ctx.restore();
+    const browTilt = expression === 'attack' || expression === 'dragon' ? 14 : 7;
+    const eyeH = expression === 'boost' ? 16 : 24;
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.roundRect(40, 20, 66, eyeH, 8);
+    ctx.roundRect(w - 106, 20, 66, eyeH, 8);
+    ctx.fill();
+
+    ctx.fillStyle = eyeColor;
+    ctx.beginPath();
+    ctx.arc(76, 20 + eyeH * 0.55, 9, 0, Math.PI * 2);
+    ctx.arc(w - 76, 20 + eyeH * 0.55, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.moveTo(36, 14);
+    ctx.lineTo(110, 14 + browTilt);
+    ctx.lineTo(110, 22 + browTilt);
+    ctx.lineTo(36, 20);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(w - 36, 14);
+    ctx.lineTo(w - 110, 14 + browTilt);
+    ctx.lineTo(w - 110, 22 + browTilt);
+    ctx.lineTo(w - 36, 20);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = carId === 'bluewill' ? '#38bdf8' : accent;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  if (expression === 'hit') {
+    ctx.arc(w / 2, h - 10, 18, Math.PI, Math.PI * 2);
+  } else {
+    ctx.moveTo(w / 2 - 26, h - 22);
+    ctx.quadraticCurveTo(w / 2, h - 10, w / 2 + 26, h - 22);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
-export function createEyeTextureSet(
-  isPlayer: boolean
-): Record<EyeExpression, THREE.CanvasTexture> {
-  return {
-    determined: drawFrontBumperFace('determined', isPlayer),
-    attack: drawFrontBumperFace('attack', isPlayer),
-    boost: drawFrontBumperFace('boost', isPlayer),
-    hit: drawFrontBumperFace('hit', isPlayer),
-    dragon: drawFrontBumperFace('dragon', isPlayer),
-  };
+export function createEyeTextureSet(carId: WatchCarId): Record<EyeExpression, THREE.CanvasTexture> {
+  const expressions: EyeExpression[] = ['determined', 'attack', 'boost', 'hit', 'dragon'];
+  const out = {} as Record<EyeExpression, THREE.CanvasTexture>;
+  for (const exp of expressions) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+    if (ctx) drawFrontMaskExpression(ctx, exp, carId);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    out[exp] = tex;
+  }
+  return out;
 }

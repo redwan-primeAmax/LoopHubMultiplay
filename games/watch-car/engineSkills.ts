@@ -1,37 +1,37 @@
-import { CAR_COLLISION_RADIUS, WATCH_SKILLS } from './constants';
-import { ProjectileState, SkillId, WatchBattleSnapshot, WatchCarState } from './types';
+import { WATCH_CARS, WATCH_SKILLS } from './constants';
+import { ElementType, ProjectileKind, SkillId, WatchBattleSnapshot, WatchCarState } from './types';
 import { watchCarAudio } from './watchCarAudio';
 
-export function getSkillCooldown(skill: SkillId): number {
-  return WATCH_SKILLS.find((s) => s.id === skill)?.cooldown ?? 1.0;
-}
-
 export function spawnProjectile(
-  pool: ProjectileState[],
-  kind: ProjectileState['kind'],
+  snap: WatchBattleSnapshot,
   ownerId: string,
+  kind: ProjectileKind,
+  element: ElementType,
   x: number,
   z: number,
-  vx: number,
-  vz: number,
+  heading: number,
+  speed: number,
   damage: number,
   radius: number,
-  ttl: number
+  ttl: number,
+  power: number
 ): void {
-  for (let i = 0; i < pool.length; i++) {
-    if (!pool[i].active) {
-      const p = pool[i];
+  for (let i = 0; i < snap.projectiles.length; i++) {
+    const p = snap.projectiles[i];
+    if (!p.active) {
       p.active = true;
       p.kind = kind;
+      p.element = element;
       p.ownerId = ownerId;
       p.x = x;
-      p.y = 0.56;
+      p.y = 0.58;
       p.z = z;
-      p.vx = vx;
-      p.vz = vz;
+      p.vx = Math.sin(heading) * speed;
+      p.vz = Math.cos(heading) * speed;
       p.damage = damage;
       p.radius = radius;
       p.ttl = ttl;
+      p.power = power;
       return;
     }
   }
@@ -41,14 +41,14 @@ export function applyDamage(
   target: WatchCarState,
   attacker: WatchCarState,
   amount: number,
-  snap: WatchBattleSnapshot
+  snap: WatchBattleSnapshot,
+  element: ElementType = WATCH_CARS[attacker.carId].element
 ): void {
-  // Dodge i-frames completely evade incoming attacks!
   if (target.invulnTimer > 0) {
     snap.pendingEffects.push({
       kind: 'wind_trail',
       x: target.x,
-      y: 0.55,
+      y: 0.7,
       z: target.z,
       heading: target.heading,
       color: 0x38bdf8,
@@ -57,17 +57,31 @@ export function applyDamage(
     return;
   }
 
-  // Energy Shield blocks 75% of incoming damage
-  const finalDmg = target.shieldTimer > 0 ? Math.max(1, Math.round(amount * 0.25)) : amount;
-  target.hp = Math.max(0, target.hp - finalDmg);
-  target.hitFlashTimer = 0.18;
-  if (target.shieldTimer <= 0) {
-    target.expression = 'hit';
-    target.expressionTimer = 0.45;
+  let finalDmg = amount * WATCH_CARS[target.carId].armorFactor;
+  // Elemental synergy: Electric deals +22% against Kinetic/Metal armor; Fire deals +15% against Electric
+  if (element === 'electric' && target.carId === 'rocky') finalDmg *= 1.22;
+  else if (element === 'fire' && target.carId === 'bluewill') finalDmg *= 1.15;
+
+  if (target.shieldTimer > 0) {
+    finalDmg *= 0.25;
+    snap.pendingEffects.push({
+      kind: 'electric_ring',
+      x: target.x,
+      y: 0.7,
+      z: target.z,
+      heading: 0,
+      color: 0x34d399,
+      scale: 1.5,
+    });
   }
-  attacker.powerCoin = Math.min(100, attacker.powerCoin + finalDmg * 0.85);
+
+  target.hp = Math.max(0, target.hp - finalDmg);
+  target.hitFlashTimer = 0.25;
+  target.expression = 'hit';
+  target.expressionTimer = 0.65;
+  attacker.powerCoin = Math.min(100, attacker.powerCoin + finalDmg * 0.45);
+  target.powerCoin = Math.min(100, target.powerCoin + finalDmg * 0.3);
   if (attacker.isPlayer) snap.comboCount += 1;
-  watchCarAudio.playHit();
 }
 
 export function fireRailgunBeam(
@@ -75,157 +89,150 @@ export function fireRailgunBeam(
   opponent: WatchCarState,
   snap: WatchBattleSnapshot
 ): void {
-  car.railgunFireTimer = 0.4;
+  const profile = WATCH_CARS[car.carId];
+  const skillInfo = profile.skills.railgun;
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
-
-  car.vx -= fx * 7.5;
-  car.vz -= fz * 7.5;
-  snap.cameraShake = Math.max(snap.cameraShake, 0.55);
-  // Cinematic cartoon slow-motion on Blue Buster Railgun impact!
-  snap.slowMoTimer = 0.55;
-  snap.slowMoScale = 0.34;
-
-  snap.pendingEffects.push({
-    kind: 'railgun_beam',
-    x: car.x + fx * 1.4,
-    y: 0.62,
-    z: car.z + fz * 1.4,
-    heading: car.heading,
-    color: car.isPlayer ? 0x38bdf8 : 0xef4444,
-    scale: 1.0,
-  });
-
   const dx = opponent.x - car.x;
   const dz = opponent.z - car.z;
   const proj = dx * fx + dz * fz;
-  if (proj > 0 && proj < 34) {
-    const perp = Math.abs(dx * -fz + dz * fx);
-    if (perp < CAR_COLLISION_RADIUS + 1.4) {
-      applyDamage(opponent, car, 36, snap);
-      opponent.vx += fx * 17;
-      opponent.vz += fz * 17;
-      snap.pendingEffects.push({
-        kind: 'shockwave',
-        x: opponent.x,
-        y: 0.6,
-        z: opponent.z,
-        heading: car.heading,
-        color: 0xe0f2fe,
-        scale: 2.5,
-      });
+  const perp = Math.abs(dx * -fz + dz * fx);
+
+  car.railgunFireTimer = 0.48;
+  car.expression = 'attack';
+  car.expressionTimer = 0.9;
+  snap.cameraShake = 0.65;
+  snap.slowMoTimer = 0.52;
+  snap.slowMoScale = 0.34;
+  snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 1.65 };
+  watchCarAudio.playRailgunFire();
+
+  snap.pendingEffects.push({
+    kind: 'railgun_beam',
+    x: car.x + fx * 15,
+    y: 0.9,
+    z: car.z + fz * 15,
+    heading: car.heading,
+    color: skillInfo.colorNum,
+    scale: 1.45,
+  });
+
+  // Railgun destroys opposing mid-air projectiles along its beam!
+  for (let i = 0; i < snap.projectiles.length; i++) {
+    const p = snap.projectiles[i];
+    if (!p.active || p.ownerId === car.id) continue;
+    const pdx = p.x - car.x;
+    const pdz = p.z - car.z;
+    const pProj = pdx * fx + pdz * fz;
+    const pPerp = Math.abs(pdx * -fz + pdz * fx);
+    if (pProj > 0 && pProj < 34 && pPerp < 2.2) {
+      p.active = false;
+      snap.pendingEffects.push({ kind: 'spark', x: p.x, y: 0.65, z: p.z, heading: 0, color: skillInfo.colorNum, scale: 1.1 });
     }
   }
 
-  if (car.isPlayer) watchCarAudio.playRailgunFire();
+  if (proj > 0 && proj < 34 && perp < 2.95) {
+    applyDamage(opponent, car, 34, snap, profile.element);
+    opponent.vx += fx * 17;
+    opponent.vz += fz * 17;
+    snap.pendingEffects.push({
+      kind: 'shockwave',
+      x: opponent.x,
+      y: 0.7,
+      z: opponent.z,
+      heading: car.heading,
+      color: skillInfo.colorNum,
+      scale: 2.3,
+    });
+  }
 }
 
 export function triggerSkillForCar(
   car: WatchCarState,
   opponent: WatchCarState,
-  skill: SkillId,
+  skillId: SkillId,
   snap: WatchBattleSnapshot
 ): void {
-  if (car.stunTimer > 0 || car.cooldowns[skill] > 0) return;
+  if (car.stunTimer > 0) return;
+  if (skillId !== 'dragon' && car.cooldowns[skillId] > 0) return;
+  if (skillId === 'dragon' && car.powerCoin < 100) return;
 
-  if (skill === 'dragon') {
-    if (car.powerCoin < 100) return;
-    car.powerCoin = 0;
-    car.dragonTimer = 1.6;
-    car.invulnTimer = 1.6;
-    car.cooldowns.dragon = getSkillCooldown('dragon');
-    car.expression = 'dragon';
-    car.expressionTimer = 1.7;
-    const angleToOpp = Math.atan2(opponent.x - car.x, opponent.z - car.z);
-    car.heading = angleToOpp;
-    car.vx = Math.sin(angleToOpp) * 36;
-    car.vz = Math.cos(angleToOpp) * 36;
-    snap.slowMoTimer = 0.72;
-    snap.slowMoScale = 0.3;
-    snap.pendingEffects.push({
-      kind: 'dragon_aura',
-      x: car.x,
-      y: 0.65,
-      z: car.z,
-      heading: car.heading,
-      color: 0xfacc15,
-      scale: 1.4,
-    });
-    if (car.isPlayer) {
-      snap.lastSkillBanner = { label: 'পাওয়ার কয়েন: ব্লু ড্রাগন রাশ!', color: '#FACC15', timer: 1.6 };
-      watchCarAudio.playDragonRush();
-    }
-    return;
-  }
+  const meta = WATCH_SKILLS.find((s) => s.id === skillId);
+  if (meta) car.cooldowns[skillId] = meta.cooldown;
 
-  car.cooldowns[skill] = getSkillCooldown(skill);
+  const profile = WATCH_CARS[car.carId];
+  const skillInfo = profile.skills[skillId];
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
+  const rx = Math.cos(car.heading);
+  const rz = -Math.sin(car.heading);
 
-  if (skill === 'shield') {
-    car.shieldTimer = 1.4;
-    if (car.isPlayer) {
-      snap.lastSkillBanner = { label: 'এনার্জি শিল্ড!', color: '#34D399', timer: 1.1 };
-      watchCarAudio.playPulse();
-    }
+  if (skillId === 'laser') {
+    car.expression = 'attack';
+    car.expressionTimer = 0.55;
+    watchCarAudio.playLaser();
+    const kind: ProjectileKind = car.isPlayer ? 'laser' : 'enemy_bolt';
+    spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 1.9 + rx * 0.42, car.z + fz * 1.9 + rz * 0.42, car.heading, 36, 11, 0.55, 1.35, 1);
+    spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 1.9 - rx * 0.42, car.z + fz * 1.9 - rz * 0.42, car.heading, 36, 11, 0.55, 1.35, 1);
     return;
   }
 
-  if (skill === 'laser') {
-    car.expression = 'attack';
-    car.expressionTimer = 0.45;
-    const rx = Math.cos(car.heading);
-    const rz = -Math.sin(car.heading);
-    const kind = car.isPlayer ? 'laser' : 'enemy_bolt';
-    spawnProjectile(snap.projectiles, kind, car.id, car.x + fx * 1.9 + rx * 0.48, car.z + fz * 1.9 + rz * 0.48, fx * 42, fz * 42, 6, 0.55, 1.15);
-    spawnProjectile(snap.projectiles, kind, car.id, car.x + fx * 1.9 - rx * 0.48, car.z + fz * 1.9 - rz * 0.48, fx * 42, fz * 42, 6, 0.55, 1.15);
-    if (car.isPlayer) watchCarAudio.playLaser();
-  } else if (skill === 'pulse') {
+  if (skillId === 'pulse') {
     car.expression = 'attack';
     car.expressionTimer = 0.7;
-    car.bayOpen = 0.85;
-    const kind = car.isPlayer ? 'pulse' : 'enemy_plasma';
-    spawnProjectile(snap.projectiles, kind, car.id, car.x + fx * 2.1, car.z + fz * 2.1, fx * 30, fz * 30, 14, 0.95, 1.4);
-    snap.pendingEffects.push({
-      kind: 'electric_ring',
-      x: car.x + fx * 1.8,
-      y: 0.55,
-      z: car.z + fz * 1.8,
-      heading: car.heading,
-      color: car.isPlayer ? 0x60a5fa : 0xf87171,
-      scale: 1.0,
-    });
-    if (car.isPlayer) {
-      snap.lastSkillBanner = { label: 'ইলেকট্রিক পালস!', color: '#60A5FA', timer: 1.1 };
-      watchCarAudio.playPulse();
-    }
-  } else if (skill === 'booster') {
-    car.boostTimer = 1.45;
-    car.invulnTimer = Math.max(car.invulnTimer, 0.35);
+    watchCarAudio.playPulse();
+    const kind: ProjectileKind = car.isPlayer ? 'pulse' : 'enemy_plasma';
+    spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.1, car.z + fz * 2.1, car.heading, 29, 20, 0.9, 1.45, 2);
+    if (car.isPlayer) snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 1.2 };
+    return;
+  }
+
+  if (skillId === 'booster') {
+    car.boostTimer = 1.85;
     car.expression = 'boost';
-    car.expressionTimer = 1.45;
-    car.vx += fx * 26;
-    car.vz += fz * 26;
-    snap.pendingEffects.push({
-      kind: 'wind_trail',
-      x: car.x,
-      y: 0.5,
-      z: car.z,
-      heading: car.heading,
-      color: 0x22d3ee,
-      scale: 1.2,
-    });
-    if (car.isPlayer) {
-      snap.lastSkillBanner = { label: 'ব্লু উইন্ড বুস্টার!', color: '#22D3EE', timer: 1.2 };
-      watchCarAudio.playBooster();
-    }
-  } else if (skill === 'railgun') {
-    car.railgunCharge = 0.01;
-    car.expression = 'attack';
     car.expressionTimer = 1.2;
-    if (car.isPlayer) {
-      snap.lastSkillBanner = { label: 'ব্লু বাস্টার রেলগান!', color: '#38BDF8', timer: 1.5 };
-      watchCarAudio.playRailgunCharge();
-    }
+    car.vx += fx * 19;
+    car.vz += fz * 19;
+    watchCarAudio.playBooster();
+    snap.pendingEffects.push({ kind: 'wind_trail', x: car.x, y: 0.45, z: car.z, heading: car.heading, color: skillInfo.colorNum, scale: 1.4 });
+    if (car.isPlayer) snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 1.1 };
+    return;
+  }
+
+  if (skillId === 'shield') {
+    car.shieldTimer = 1.45;
+    car.expression = 'determined';
+    car.expressionTimer = 0.9;
+    watchCarAudio.playPulse();
+    snap.pendingEffects.push({ kind: 'electric_ring', x: car.x, y: 0.65, z: car.z, heading: 0, color: skillInfo.colorNum, scale: 1.8 });
+    if (car.isPlayer) snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 1.1 };
+    return;
+  }
+
+  if (skillId === 'railgun') {
+    car.railgunCharge = 0.01;
+    watchCarAudio.playRailgunCharge();
+    car.expression = 'attack';
+    car.expressionTimer = 0.9;
+    if (car.isPlayer) snap.lastSkillBanner = { label: `${skillInfo.nameBn} চার্জ হচ্ছে...`, color: skillInfo.colorHex, timer: 0.9 };
+    return;
+  }
+
+  if (skillId === 'dragon') {
+    car.powerCoin = 0;
+    car.dragonTimer = 2.6;
+    car.invulnTimer = 0.8;
+    car.expression = 'dragon';
+    car.expressionTimer = 2.5;
+    const angle = Math.atan2(opponent.x - car.x, opponent.z - car.z);
+    car.heading = angle;
+    car.vx = Math.sin(angle) * 28;
+    car.vz = Math.cos(angle) * 28;
+    snap.cameraShake = 0.65;
+    snap.slowMoTimer = 0.65;
+    snap.slowMoScale = 0.3;
+    snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 2.1 };
+    watchCarAudio.playDragonRush();
+    snap.pendingEffects.push({ kind: 'shockwave', x: car.x, y: 0.7, z: car.z, heading: angle, color: skillInfo.colorNum, scale: 2.4 });
   }
 }

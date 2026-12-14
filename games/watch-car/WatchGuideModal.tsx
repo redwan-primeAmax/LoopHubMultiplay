@@ -2,6 +2,7 @@
 
 import React from 'react';
 import {
+  Car,
   Cpu,
   Crosshair,
   Flame,
@@ -13,8 +14,8 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
-import { QUALITY_CONFIG, WATCH_SKILLS } from './constants';
-import { QualityPreset, SkillId, WatchBattleSnapshot, WatchControlMode } from './types';
+import { QUALITY_CONFIG, WATCH_CARS, WATCH_CAR_LIST, WATCH_SKILLS } from './constants';
+import { QualityPreset, SkillId, WatchBattleSnapshot, WatchCarId, WatchControlMode } from './types';
 
 export function WatchSkillIcon({ id, className }: { id: SkillId; className?: string }) {
   switch (id) {
@@ -35,8 +36,10 @@ export function WatchSkillIcon({ id, className }: { id: SkillId; className?: str
 
 interface WatchGuideModalProps {
   phase: WatchBattleSnapshot['phase'];
+  selectedCarId: WatchCarId;
   controlMode: WatchControlMode;
   quality: QualityPreset;
+  onSelectCar: (id: WatchCarId) => void;
   onStartBattle: () => void;
   onClose: () => void;
   onToggleControlMode: () => void;
@@ -45,13 +48,17 @@ interface WatchGuideModalProps {
 
 export function WatchGuideModal({
   phase,
+  selectedCarId,
   controlMode,
   quality,
+  onSelectCar,
   onStartBattle,
   onClose,
   onToggleControlMode,
   onChangeQuality,
 }: WatchGuideModalProps) {
+  const activeProfile = WATCH_CARS[selectedCarId];
+
   return (
     <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-md">
       <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-sky-400/35 bg-slate-900/95 p-4 text-slate-100 shadow-2xl">
@@ -61,7 +68,7 @@ export function WatchGuideModal({
               ওয়াচ কার: ব্যাটল লিগ (v0.2.0)
             </h2>
             <p className="text-[11px] text-slate-400">
-              ব্লুউইল বনাম ব্লাড · কন্ট্রোল ও গ্রাফিক্স সেটিংস
+              আপনার ওয়াচ কার বেছে নিন · এআই র‍্যান্ডম প্রতিপক্ষ নেবে
             </p>
           </div>
           {phase !== 'guide' && (
@@ -75,7 +82,40 @@ export function WatchGuideModal({
           )}
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="mt-3 rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-sky-300">
+            <Car className="h-3.5 w-3.5" /> গাড়ি নির্বাচন (৩টি ওয়াচ কার)
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {WATCH_CAR_LIST.map((car) => {
+              const selected = car.id === selectedCarId;
+              return (
+                <button
+                  key={car.id}
+                  type="button"
+                  onClick={() => onSelectCar(car.id)}
+                  className={`rounded-xl border p-2 text-left transition ${
+                    selected
+                      ? 'border-sky-400 bg-sky-500/20 shadow-md'
+                      : 'border-white/10 bg-slate-900/80 hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-full"
+                      style={{ backgroundColor: car.accentHex }}
+                    />
+                    <span className="text-xs font-extrabold text-white">{car.nameBn}</span>
+                  </div>
+                  <div className="mt-1 text-[10px] text-slate-300">{car.elementBn}</div>
+                  <div className="mt-0.5 text-[10px] font-bold text-slate-400">HP {car.maxHp}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
             <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-sky-300">
               <Gamepad2 className="h-3.5 w-3.5" /> কন্ট্রোল মোড
@@ -83,25 +123,21 @@ export function WatchGuideModal({
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => controlMode !== 'watch' && onToggleControlMode()}
-                className={`rounded-lg px-2 py-1.5 text-[11px] font-bold ${
-                  controlMode === 'watch'
-                    ? 'bg-sky-500 text-slate-950'
-                    : 'bg-slate-800 text-slate-300'
-                }`}
-              >
-                ওয়াচ কমান্ড
-              </button>
-              <button
-                type="button"
                 onClick={() => controlMode !== 'direct' && onToggleControlMode()}
                 className={`rounded-lg px-2 py-1.5 text-[11px] font-bold ${
-                  controlMode === 'direct'
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-slate-800 text-slate-300'
+                  controlMode === 'direct' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
                 }`}
               >
                 ডাইরেক্ট ড্রাইভ
+              </button>
+              <button
+                type="button"
+                onClick={() => controlMode !== 'watch' && onToggleControlMode()}
+                className={`rounded-lg px-2 py-1.5 text-[11px] font-bold ${
+                  controlMode === 'watch' ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                ওয়াচ কমান্ড
               </button>
             </div>
           </div>
@@ -117,9 +153,7 @@ export function WatchGuideModal({
                   type="button"
                   onClick={() => onChangeQuality(q)}
                   className={`rounded-lg px-1.5 py-1.5 text-[10px] font-bold ${
-                    quality === q
-                      ? 'bg-amber-400 text-slate-950'
-                      : 'bg-slate-800 text-slate-300'
+                    quality === q ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300'
                   }`}
                 >
                   {QUALITY_CONFIG[q].label}
@@ -129,19 +163,9 @@ export function WatchGuideModal({
           </div>
         </div>
 
-        <div className="mt-3 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-xs">
-          <div className="mb-1.5 font-bold text-white">কিবোর্ড ও মোবাইল কন্ট্রোল গাইড:</div>
-          <ul className="space-y-1 text-[11px] text-slate-300">
-            <li>
-              <span className="font-bold text-sky-300">পিসি ড্রাইভ (Direct):</span> W A S D বা Arrow Keys ·{' '}
-              <span className="font-bold text-sky-300">ডজ:</span> Q / E ·{' '}
-              <span className="font-bold text-sky-300">মোড:</span> Tab / M
-            </li>
-            <li>
-              <span className="font-bold text-sky-300">মোবাইল টাচ:</span> বামে জয়স্টিক / ডজ বাটন, ডানে ওয়াচ-ডায়াল পাওয়ার আইকন
-            </li>
-          </ul>
-          <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+        <div className="mt-2.5 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-xs">
+          <div className="mb-1.5 font-bold text-white">{activeProfile.nameBn}-এর পাওয়ার ও কন্ট্রোল:</div>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {WATCH_SKILLS.map((s) => (
               <div
                 key={s.id}
@@ -149,7 +173,9 @@ export function WatchGuideModal({
               >
                 <div className="flex items-center gap-2">
                   <WatchSkillIcon id={s.id} className="h-3.5 w-3.5 text-sky-300" />
-                  <span className="text-[11px] font-semibold text-slate-200">{s.nameBn}</span>
+                  <span className="text-[11px] font-semibold text-slate-200">
+                    {activeProfile.skills[s.id].nameBn}
+                  </span>
                 </div>
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
                   {s.keyHint}
@@ -173,12 +199,16 @@ export function WatchGuideModal({
 
 export function WatchResultModal({
   phase,
+  playerName,
+  rivalName,
   playerHp,
   rivalHp,
   onPlayAgain,
   onExitToLobby,
 }: {
   phase: 'victory' | 'defeat';
+  playerName: string;
+  rivalName: string;
   playerHp: number;
   rivalHp: number;
   onPlayAgain: () => void;
@@ -191,10 +221,10 @@ export function WatchResultModal({
           className={`mx-auto h-11 w-11 ${phase === 'victory' ? 'text-amber-400' : 'text-rose-400'}`}
         />
         <h3 className="mt-2 text-xl font-black text-white">
-          {phase === 'victory' ? 'ব্লুউইল বিজয়ী!' : 'ব্লাড জয়ী হয়েছে!'}
+          {phase === 'victory' ? `${playerName} বিজয়ী!` : `${rivalName} জয়ী হয়েছে!`}
         </h3>
         <p className="mt-1 text-xs text-slate-300">
-          অবশিষ্ট HP: ব্লুউইল {Math.ceil(playerHp)} · ব্লাড {Math.ceil(rivalHp)}
+          অবশিষ্ট HP: {playerName} {Math.ceil(playerHp)} · {rivalName} {Math.ceil(rivalHp)}
         </p>
         <div className="mt-4 grid grid-cols-2 gap-2.5">
           <button

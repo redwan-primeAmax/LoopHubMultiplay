@@ -7,7 +7,7 @@ import { JoystickVector } from '@/components/VirtualGamepad';
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
 import { createInitialBattleSnapshot, stepBattleWorld } from './engine';
-import { QualityPreset, SkillId, WatchBattleSnapshot, WatchControlMode } from './types';
+import { QualityPreset, SkillId, WatchBattleSnapshot, WatchCarId, WatchControlMode } from './types';
 import { watchCarAudio } from './watchCarAudio';
 import { WatchCarSceneManager } from './watchCarScene';
 import WatchHudOverlay from './WatchHudOverlay';
@@ -32,15 +32,16 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneMgrRef = useRef<WatchCarSceneManager | null>(null);
 
+  const [selectedCarId, setSelectedCarId] = useState<WatchCarId>('bluewill');
   const [quality, setQuality] = useState<QualityPreset>(() => detectInitialQuality());
   const [controlMode, setControlMode] = useState<WatchControlMode>('direct');
   const [muted, setMuted] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<WatchBattleSnapshot>(() =>
-    createInitialBattleSnapshot(false)
+    createInitialBattleSnapshot(false, 'bluewill')
   );
 
-  const worldRef = useRef<WatchBattleSnapshot>(createInitialBattleSnapshot(false));
+  const worldRef = useRef<WatchBattleSnapshot>(createInitialBattleSnapshot(false, 'bluewill'));
   const controlModeRef = useRef<WatchControlMode>('direct');
   const guideOpenRef = useRef(false);
   const keysRef = useRef<Set<string>>(new Set());
@@ -73,18 +74,25 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
     setControlMode((prev) => (prev === 'watch' ? 'direct' : 'watch'));
   }, []);
 
+  const handleSelectCar = useCallback((carId: WatchCarId) => {
+    setSelectedCarId(carId);
+    const preview = createInitialBattleSnapshot(false, carId);
+    worldRef.current = preview;
+    setSnapshot({ ...preview });
+  }, []);
+
   const handleStartBattle = useCallback(() => {
-    const next = createInitialBattleSnapshot(true);
+    const next = createInitialBattleSnapshot(true, selectedCarId);
     worldRef.current = next;
     setSnapshot({ ...next });
     setGuideOpen(false);
-  }, []);
+  }, [selectedCarId]);
 
   const handlePlayAgain = useCallback(() => {
-    const next = createInitialBattleSnapshot(true);
+    const next = createInitialBattleSnapshot(true, selectedCarId);
     worldRef.current = next;
     setSnapshot({ ...next });
-  }, []);
+  }, [selectedCarId]);
 
   const handleTriggerSkill = useCallback((skill: SkillId) => {
     pendingSkillRef.current = skill;
@@ -102,7 +110,6 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
     }
   }, []);
 
-  // Desktop keyboard bindings (including Shield on R/F/6)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -151,7 +158,6 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
     };
   }, []);
 
-  // Three.js mount + simulation loop
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
@@ -242,10 +248,12 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
         <div ref={mountRef} className="h-full w-full" />
         <WatchHudOverlay
           snapshot={snapshot}
+          selectedCarId={selectedCarId}
           controlMode={controlMode}
           quality={quality}
           muted={muted}
           guideOpen={guideOpen}
+          onSelectCar={handleSelectCar}
           onStartBattle={handleStartBattle}
           onToggleGuide={setGuideOpen}
           onToggleControlMode={handleToggleControlMode}

@@ -1,16 +1,19 @@
 import {
   ARENA_RADIUS,
   CAR_COLLISION_RADIUS,
-  CAR_MAX_HP,
   MATCH_DURATION_SEC,
   MAX_PROJECTILES,
+  WATCH_CARS,
+  WATCH_CAR_LIST,
 } from './constants';
+import { stepRivalAi } from './engineAi';
 import { normalizeAngle, stepCarPhysics } from './enginePhysics';
 import { applyDamage, triggerSkillForCar } from './engineSkills';
 import {
   ProjectileState,
   SkillId,
   WatchBattleSnapshot,
+  WatchCarId,
   WatchCarInput,
   WatchCarState,
   WatchControlMode,
@@ -20,10 +23,12 @@ function createEmptyCooldowns(): Record<SkillId, number> {
   return { laser: 0, pulse: 0, booster: 0, shield: 0, railgun: 0, dragon: 0 };
 }
 
-function createCar(id: string, name: string, isPlayer: boolean, z: number, heading: number): WatchCarState {
+function createCar(id: string, carId: WatchCarId, isPlayer: boolean, z: number, heading: number): WatchCarState {
+  const profile = WATCH_CARS[carId];
   return {
     id,
-    name,
+    carId,
+    name: profile.nameBn,
     isPlayer,
     x: 0,
     z,
@@ -31,8 +36,8 @@ function createCar(id: string, name: string, isPlayer: boolean, z: number, headi
     vz: 0,
     heading,
     speed: 0,
-    hp: CAR_MAX_HP,
-    maxHp: CAR_MAX_HP,
+    hp: profile.maxHp,
+    maxHp: profile.maxHp,
     powerCoin: 0,
     expression: 'determined',
     expressionTimer: 0,
@@ -56,29 +61,42 @@ function createProjectilePool(): ProjectileState[] {
     pool.push({
       active: false,
       kind: 'laser',
+      element: 'electric',
       ownerId: '',
       x: 0,
-      y: 0.55,
+      y: 0.58,
       z: 0,
       vx: 0,
       vz: 0,
       ttl: 0,
       damage: 0,
       radius: 0.5,
+      power: 1,
     });
   }
   return pool;
 }
 
-export function createInitialBattleSnapshot(startImmediately = false): WatchBattleSnapshot {
+function pickRandomRivalCar(playerCarId: WatchCarId): WatchCarId {
+  const others = WATCH_CAR_LIST.filter((c) => c.id !== playerCarId);
+  return others[Math.floor(Math.random() * others.length)].id;
+}
+
+export function createInitialBattleSnapshot(
+  startImmediately = false,
+  playerCarId: WatchCarId = 'bluewill'
+): WatchBattleSnapshot {
+  const rivalCarId = pickRandomRivalCar(playerCarId);
   return {
     phase: startImmediately ? 'countdown' : 'guide',
     countdown: 2.2,
     timeRemaining: MATCH_DURATION_SEC,
     slowMoTimer: 0,
     slowMoScale: 1.0,
-    player: createCar('player', 'ব্লুউইল', true, 12, Math.PI),
-    rival: createCar('rival', 'ব্লাড', false, -12, 0),
+    playerCarId,
+    rivalCarId,
+    player: createCar('player', playerCarId, true, 12, Math.PI),
+    rival: createCar('rival', rivalCarId, false, -12, 0),
     projectiles: createProjectilePool(),
     pendingEffects: [],
     cameraShake: 0,
@@ -94,7 +112,6 @@ export function stepBattleWorld(
   rawDt: number
 ): void {
   snap.pendingEffects.length = 0;
-
   if (snap.slowMoTimer > 0) {
     snap.slowMoTimer = Math.max(0, snap.slowMoTimer - rawDt);
     if (snap.slowMoTimer === 0) snap.slowMoScale = 1.0;
@@ -143,7 +160,6 @@ export function stepBattleWorld(
     playerInput.joyY !== undefined &&
     Math.hypot(playerInput.joyX, playerInput.joyY) > 0.12
   ) {
-    // 360-degree camera-relative mobile thumbstick steering
     const camFx = playerInput.camFx ?? Math.sin(player.heading);
     const camFz = playerInput.camFz ?? Math.cos(player.heading);
     const dirX = camFx * playerInput.joyY + -camFz * playerInput.joyX;
@@ -160,34 +176,16 @@ export function stepBattleWorld(
     if (controlMode === 'watch') {
       player.heading = angleToRival;
     } else if (playerInput.triggerSkill !== 'shield' && playerInput.triggerSkill !== 'booster') {
-      // Soft aim-assist within 40 degrees so manual skill shots connect cleanly
       const diff = normalizeAngle(angleToRival - player.heading);
-      if (Math.abs(diff) < 0.7) {
-        player.heading = normalizeAngle(player.heading + diff * 0.85);
-      }
+      if (Math.abs(diff) < 0.7) player.heading = normalizeAngle(player.heading + diff * 0.85);
     }
     triggerSkillForCar(player, rival, playerInput.triggerSkill, snap);
   }
   stepCarPhysics(player, rival, pThrottle, pSteer, playerInput.dodgeDir, dt, snap);
 
-  const rdx = player.x - rival.x;
-  const rdz = player.z - rival.z;
-  const rDist = Math.hypot(rdx, rdz);
-  const rDiff = normalizeAngle(Math.atan2(rdx, rdz) - rival.heading);
-  const rSteer = Math.max(-1, Math.min(1, -rDiff * 2.1));
-  const rThrottle = rDist > 13 ? 0.85 : rDist < 7 ? -0.25 : 0.62;
-  const rDodge: -1 | 0 | 1 =
-    player.railgunCharge > 0.4 && rival.dodgeTimer <= 0 ? (Math.random() > 0.5 ? 1 : -1) : 0;
+  stepRivalAi(rival, player, snap, dt);
 
-  if (player.railgunCharge > 0.5 && rival.cooldowns.shield <= 0 && Math.random() < 0.35) {
-    triggerSkillForCar(rival, player, 'shield', snap);
-  } else if (Math.abs(rDiff) < 0.32 && rDist < 24) {
-    if (rival.cooldowns.pulse <= 0 && rDist < 17) triggerSkillForCar(rival, player, 'pulse', snap);
-    else if (rival.cooldowns.laser <= 0) triggerSkillForCar(rival, player, 'laser', snap);
-  }
-  if (rival.powerCoin >= 100) triggerSkillForCar(rival, player, 'dragon', snap);
-  stepCarPhysics(rival, player, rThrottle, rSteer, rDodge, dt, snap);
-
+  // Car-to-car collision & kinetic impact
   const cdx = rival.x - player.x;
   const cdz = rival.z - player.z;
   const cDist = Math.hypot(cdx, cdz);
@@ -229,6 +227,7 @@ export function stepBattleWorld(
     }
   }
 
+  // Particle-vs-particle mid-air collision & car hit detection
   for (let i = 0; i < snap.projectiles.length; i++) {
     const p = snap.projectiles[i];
     if (!p.active) continue;
@@ -239,22 +238,39 @@ export function stepBattleWorld(
       p.active = false;
       continue;
     }
+
+    for (let j = i + 1; j < snap.projectiles.length; j++) {
+      const q = snap.projectiles[j];
+      if (!q.active || q.ownerId === p.ownerId) continue;
+      if (Math.hypot(p.x - q.x, p.z - q.z) < p.radius + q.radius) {
+        if (p.power >= q.power) q.active = false;
+        if (q.power >= p.power) p.active = false;
+        snap.pendingEffects.push({ kind: 'spark', x: (p.x + q.x) * 0.5, y: 0.65, z: (p.z + q.z) * 0.5, heading: 0, color: 0xfde047, scale: 1.25 });
+        break;
+      }
+    }
+    if (!p.active) continue;
+
     const target = p.ownerId === player.id ? rival : player;
     const attacker = p.ownerId === player.id ? player : rival;
     if (Math.hypot(target.x - p.x, target.z - p.z) < CAR_COLLISION_RADIUS + p.radius) {
       p.active = false;
-      applyDamage(target, attacker, p.damage, snap);
+      if (target.shieldTimer > 0 && p.power === 1) {
+        snap.pendingEffects.push({ kind: 'spark', x: p.x, y: 0.65, z: p.z, heading: 0, color: 0x34d399, scale: 1.3 });
+        continue;
+      }
+      applyDamage(target, attacker, p.damage, snap, p.element);
       if (p.kind === 'pulse' || p.kind === 'enemy_plasma') {
         if (target.shieldTimer <= 0 && target.invulnTimer <= 0) target.stunTimer = 0.85;
-        snap.pendingEffects.push({ kind: 'electric_ring', x: p.x, y: 0.6, z: p.z, heading: 0, color: p.kind === 'pulse' ? 0x60a5fa : 0xf87171, scale: 1.6 });
+        snap.pendingEffects.push({ kind: 'electric_ring', x: p.x, y: 0.6, z: p.z, heading: 0, color: WATCH_CARS[attacker.carId].glowColor, scale: 1.6 });
       } else {
-        snap.pendingEffects.push({ kind: 'spark', x: p.x, y: 0.6, z: p.z, heading: 0, color: p.kind === 'laser' ? 0x38bdf8 : 0xf87171, scale: 1.0 });
+        snap.pendingEffects.push({ kind: 'spark', x: p.x, y: 0.6, z: p.z, heading: 0, color: WATCH_CARS[attacker.carId].glowColor, scale: 1.0 });
       }
     }
   }
 
   player.powerCoin = Math.min(100, player.powerCoin + dt * 3.5);
-  rival.powerCoin = Math.min(100, rival.powerCoin + dt * 2.6);
+  rival.powerCoin = Math.min(100, rival.powerCoin + dt * 2.8);
 
   if (rival.hp <= 0) snap.phase = 'victory';
   else if (player.hp <= 0) snap.phase = 'defeat';
