@@ -5,23 +5,17 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  Cpu,
-  Crosshair,
-  Flame,
   Gamepad2,
   HelpCircle,
-  RotateCcw,
   Shield,
   Sparkles,
-  Trophy,
   Volume2,
   VolumeX,
-  Wind,
-  Zap,
 } from 'lucide-react';
-import { VirtualJoystick, JoystickVector } from '@/components/VirtualGamepad';
-import { QUALITY_CONFIG, WATCH_SKILLS } from './constants';
+import { JoystickVector, VirtualJoystick } from '@/components/VirtualGamepad';
+import { WATCH_SKILLS } from './constants';
 import { QualityPreset, SkillId, WatchBattleSnapshot, WatchControlMode } from './types';
+import { WatchGuideModal, WatchResultModal, WatchSkillIcon } from './WatchGuideModal';
 
 interface WatchHudOverlayProps {
   snapshot: WatchBattleSnapshot;
@@ -39,21 +33,6 @@ interface WatchHudOverlayProps {
   onDodge: (dir: -1 | 1) => void;
   onJoystickMove: (vec: JoystickVector) => void;
   onPlayAgain: () => void;
-}
-
-function SkillIcon({ id, className }: { id: SkillId; className?: string }) {
-  switch (id) {
-    case 'laser':
-      return <Crosshair className={className} />;
-    case 'pulse':
-      return <Zap className={className} />;
-    case 'booster':
-      return <Wind className={className} />;
-    case 'railgun':
-      return <Flame className={className} />;
-    case 'dragon':
-      return <Sparkles className={className} />;
-  }
 }
 
 export default function WatchHudOverlay({
@@ -78,9 +57,7 @@ export default function WatchHudOverlay({
 
   return (
     <div className="pointer-events-none absolute inset-0 select-none overflow-hidden">
-      {/* Top Bar: Compact HP Bars, Power Coin Gauge, Timer & Icon Controls */}
       <div className="pointer-events-auto flex items-start justify-between gap-2 p-2.5 sm:p-3.5">
-        {/* Player (Bluewill) Status */}
         <div className="w-[36%] max-w-[230px] rounded-xl border border-sky-400/30 bg-slate-950/75 p-2 backdrop-blur-md">
           <div className="flex items-center justify-between text-[11px] font-bold text-sky-200">
             <span className="truncate">ব্লুউইল</span>
@@ -92,7 +69,6 @@ export default function WatchHudOverlay({
               style={{ width: `${Math.max(0, (player.hp / player.maxHp) * 100)}%` }}
             />
           </div>
-          {/* Power Coin Gauge */}
           <div className="mt-1.5 flex items-center gap-1.5">
             <Sparkles
               className={`h-3 w-3 shrink-0 ${
@@ -115,7 +91,6 @@ export default function WatchHudOverlay({
           </div>
         </div>
 
-        {/* Center Timer + Quick Icon Toolbar */}
         <div className="mt-9 flex flex-col items-center gap-1.5">
           <div className="rounded-full border border-white/15 bg-slate-950/80 px-3.5 py-1 text-sm font-extrabold tabular-nums text-white shadow backdrop-blur-md">
             {Math.ceil(timeRemaining)}s
@@ -167,7 +142,6 @@ export default function WatchHudOverlay({
           </div>
         </div>
 
-        {/* Rival (Blood) Status */}
         <div className="w-[36%] max-w-[230px] rounded-xl border border-rose-500/30 bg-slate-950/75 p-2 text-right backdrop-blur-md">
           <div className="flex items-center justify-between text-[11px] font-bold text-rose-200">
             <span className="tabular-nums text-rose-300">{Math.ceil(rival.hp)}</span>
@@ -186,7 +160,6 @@ export default function WatchHudOverlay({
         </div>
       </div>
 
-      {/* Skill Activation Banner */}
       {lastSkillBanner && phase === 'fighting' && (
         <div className="pointer-events-none flex justify-center">
           <div
@@ -198,7 +171,6 @@ export default function WatchHudOverlay({
         </div>
       )}
 
-      {/* Countdown Overlay */}
       {phase === 'countdown' && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="rounded-3xl border border-sky-400/40 bg-slate-950/80 px-8 py-4 text-center backdrop-blur-md">
@@ -212,10 +184,8 @@ export default function WatchHudOverlay({
         </div>
       )}
 
-      {/* Active Battle Touch / Watch-Dial Controls */}
       {phase === 'fighting' && !showGuide && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-3 sm:p-4">
-          {/* Bottom-Left: Direct Joystick OR Watch Dodge L/R */}
           <div className="pointer-events-auto" style={{ touchAction: 'none' }}>
             {controlMode === 'direct' ? (
               <VirtualJoystick onChange={onJoystickMove} label="ড্রাইভ" />
@@ -249,9 +219,8 @@ export default function WatchHudOverlay({
             )}
           </div>
 
-          {/* Bottom-Right: SVG Watch-Dial Skill Buttons (Zero Text Clutter) */}
           <div
-            className="pointer-events-auto flex flex-wrap justify-end gap-2 max-w-[260px] sm:max-w-none"
+            className="pointer-events-auto flex max-w-[260px] flex-wrap justify-end gap-2 sm:max-w-none"
             style={{ touchAction: 'none' }}
           >
             {WATCH_SKILLS.map((skill, idx) => {
@@ -275,7 +244,7 @@ export default function WatchHudOverlay({
                   }}
                   title={`${skill.nameBn} (${skill.keyHint})`}
                   aria-label={skill.nameBn}
-                  className={`relative flex h-13 w-13 sm:h-14 sm:w-14 flex-col items-center justify-center overflow-hidden rounded-2xl border transition active:scale-95 ${
+                  className={`relative flex h-13 w-13 flex-col items-center justify-center overflow-hidden rounded-2xl border transition active:scale-95 sm:h-14 sm:w-14 ${
                     ready
                       ? isDragon
                         ? 'border-amber-300 bg-amber-500/25 text-amber-200 shadow-[0_0_18px_rgba(250,204,21,0.45)]'
@@ -283,12 +252,11 @@ export default function WatchHudOverlay({
                       : 'border-white/10 bg-slate-950/60 text-slate-500'
                   }`}
                 >
-                  {/* Fill level indicator */}
                   <div
                     className="pointer-events-none absolute inset-x-0 bottom-0 bg-sky-400/15"
                     style={{ height: `${pct}%` }}
                   />
-                  <SkillIcon id={skill.id} className="relative z-10 h-5 w-5" />
+                  <WatchSkillIcon id={skill.id} className="relative z-10 h-5 w-5" />
                   <span className="relative z-10 mt-0.5 text-[9px] font-bold tabular-nums opacity-80">
                     {cd > 0 && !isDragon ? `${cd.toFixed(1)}` : idx + 1}
                   </span>
@@ -299,164 +267,26 @@ export default function WatchHudOverlay({
         </div>
       )}
 
-      {/* Pre-Match Control Guide & Quality Modal */}
       {showGuide && (
-        <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-md">
-          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-sky-400/35 bg-slate-900/95 p-4 text-slate-100 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-              <div>
-                <h2 className="text-base font-extrabold text-sky-300">
-                  ওয়াচ কার: ব্যাটল লিগ (v0.2.0)
-                </h2>
-                <p className="text-[11px] text-slate-400">
-                  ব্লুউইল বনাম ব্লাড · কন্ট্রোল ও গ্রাফিক্স সেটিংস
-                </p>
-              </div>
-              {phase !== 'guide' && (
-                <button
-                  type="button"
-                  onClick={() => onToggleGuide(false)}
-                  className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-300 hover:bg-slate-700"
-                >
-                  বন্ধ করুন
-                </button>
-              )}
-            </div>
-
-            {/* Control Mode + Quality Selector */}
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
-                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-sky-300">
-                  <Gamepad2 className="h-3.5 w-3.5" /> কন্ট্রোল মোড
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => controlMode !== 'watch' && onToggleControlMode()}
-                    className={`rounded-lg px-2 py-1.5 text-[11px] font-bold ${
-                      controlMode === 'watch'
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    ওয়াচ কমান্ড
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => controlMode !== 'direct' && onToggleControlMode()}
-                    className={`rounded-lg px-2 py-1.5 text-[11px] font-bold ${
-                      controlMode === 'direct'
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    ডাইরেক্ট ড্রাইভ
-                  </button>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
-                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-amber-300">
-                  <Cpu className="h-3.5 w-3.5" /> গ্রাফিক্স (Zero-Lag)
-                </div>
-                <div className="grid grid-cols-3 gap-1">
-                  {(['low', 'balanced', 'high'] as QualityPreset[]).map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => onChangeQuality(q)}
-                      className={`rounded-lg px-1.5 py-1.5 text-[10px] font-bold ${
-                        quality === q
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {QUALITY_CONFIG[q].label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* PC & Mobile Key Guide */}
-            <div className="mt-3 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-xs">
-              <div className="font-bold text-white mb-1.5">
-                কিবোর্ড ও মোবাইল কন্ট্রোল গাইড:
-              </div>
-              <ul className="space-y-1 text-[11px] text-slate-300">
-                <li>
-                  <span className="font-bold text-sky-300">পিসি ড্রাইভ (Direct):</span> W A S D বা Arrow Keys ·{' '}
-                  <span className="font-bold text-sky-300">ডজ:</span> Q / E ·{' '}
-                  <span className="font-bold text-sky-300">মোড:</span> Tab / M
-                </li>
-                <li>
-                  <span className="font-bold text-sky-300">মোবাইল টাচ:</span> বামে জয়স্টিক / ডজ বাটন, ডানে ওয়াচ-ডায়াল পাওয়ার আইকন
-                </li>
-              </ul>
-              <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {WATCH_SKILLS.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex items-center justify-between rounded-lg bg-slate-900 px-2.5 py-1.5 border border-white/5"
-                  >
-                    <div className="flex items-center gap-2">
-                      <SkillIcon id={s.id} className="h-3.5 w-3.5 text-sky-300" />
-                      <span className="text-[11px] font-semibold text-slate-200">
-                        {s.nameBn}
-                      </span>
-                    </div>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
-                      {s.keyHint}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={phase === 'guide' ? onStartBattle : () => onToggleGuide(false)}
-              className="mt-3.5 w-full rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg hover:brightness-110 active:scale-[0.99]"
-            >
-              {phase === 'guide' ? 'ব্যাটল শুরু করুন' : 'খেলায় ফিরে যান'}
-            </button>
-          </div>
-        </div>
+        <WatchGuideModal
+          phase={phase}
+          controlMode={controlMode}
+          quality={quality}
+          onStartBattle={onStartBattle}
+          onClose={() => onToggleGuide(false)}
+          onToggleControlMode={onToggleControlMode}
+          onChangeQuality={onChangeQuality}
+        />
       )}
 
-      {/* Victory / Defeat Result Modal */}
       {(phase === 'victory' || phase === 'defeat') && (
-        <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md">
-          <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-slate-900 p-5 text-center shadow-2xl">
-            <Trophy
-              className={`mx-auto h-11 w-11 ${
-                phase === 'victory' ? 'text-amber-400' : 'text-rose-400'
-              }`}
-            />
-            <h3 className="mt-2 text-xl font-black text-white">
-              {phase === 'victory' ? 'ব্লুউইল বিজয়ী!' : 'ব্লাড জয়ী হয়েছে!'}
-            </h3>
-            <p className="mt-1 text-xs text-slate-300">
-              অবশিষ্ট HP: ব্লুউইল {Math.ceil(player.hp)} · ব্লাড {Math.ceil(rival.hp)}
-            </p>
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={onPlayAgain}
-                className="flex items-center justify-center gap-1.5 rounded-xl bg-sky-500 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-sky-400"
-              >
-                <RotateCcw className="h-4 w-4" /> আবার খেলুন
-              </button>
-              <button
-                type="button"
-                onClick={onExitToLobby}
-                className="rounded-xl border border-white/15 bg-slate-800 py-2.5 text-xs font-bold text-slate-200 hover:bg-slate-700"
-              >
-                লবিতে ফিরুন
-              </button>
-            </div>
-          </div>
-        </div>
+        <WatchResultModal
+          phase={phase}
+          playerHp={player.hp}
+          rivalHp={rival.hp}
+          onPlayAgain={onPlayAgain}
+          onExitToLobby={onExitToLobby}
+        />
       )}
     </div>
   );
