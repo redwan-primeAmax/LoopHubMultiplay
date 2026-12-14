@@ -106,7 +106,7 @@ function makeFootpathTex(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 10);
+  tex.repeat.set(2, 130);
   return tex;
 }
 
@@ -125,7 +125,7 @@ function makeCurbStripeTex(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 10);
+  tex.repeat.set(1, 140);
   return tex;
 }
 
