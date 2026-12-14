@@ -450,37 +450,70 @@ export function generateCityLayout(seed: number): CityLayout {
 
       const glbVariant = Math.floor(rng() * 9);
       const isHouse = glbVariant >= 7;
-      const w = isHospital ? 22 : isPoliceStation ? 18 : isConstruction ? 18 : isHouse ? 14 : 15 + rng() * 6;
-      const d = isHospital ? 18 : isPoliceStation ? 16 : isConstruction ? 18 : isHouse ? 14 : 15 + rng() * 6;
-      const h = isHospital ? 14 : isPoliceStation ? 9 : isConstruction ? 22 : isHouse ? 10.5 : 14 + rng() * 14;
+      const w = isHospital ? 22 : isPoliceStation ? 18 : isConstruction ? 18 : isHouse ? 12 : 12 + rng() * 4;
+      const d = isHospital ? 18 : isPoliceStation ? 16 : isConstruction ? 18 : isHouse ? 12 : 12 + rng() * 4;
+      const h = isHospital ? 14 : isPoliceStation ? 9 : isConstruction ? 22 : isHouse ? 10.5 : 14 + rng() * 16;
       const hasFixedLandmarkMesh = isHospital || isPoliceStation || isConstruction;
 
-      buildings.push({
-        id: bId++,
-        x: bx,
-        z: bz,
-        w,
-        d,
-        h,
-        color: wallPalette[Math.floor(rng() * wallPalette.length)],
-        roofAccent: accentPalette[Math.floor(rng() * accentPalette.length)],
-        glbVariant,
-        rotY: hasFixedLandmarkMesh ? 0 : Math.floor(rng() * 4) * (Math.PI / 2),
-        isHospital,
-        // Police Station uses hollow walkable colliders from worldInteriors; mark skipRender & zero solid wall here
-        isPoliceStation,
-        skipRender: isPoliceStation ? true : undefined,
-        minY: isPoliceStation ? 50 : undefined,
-        isConstruction,
-      });
-
-      if (rng() > 0.35) {
-        treeSpots.push({
-          x: bx + (w / 2 + 1.8) * (rng() > 0.5 ? 1 : -1),
-          z: bz + (d / 2 + 1.8) * (rng() > 0.5 ? 1 : -1),
-          scale: 0.9 + rng() * 0.4,
-          variant: bId % 2,
+      if (hasFixedLandmarkMesh) {
+        buildings.push({
+          id: bId++,
+          x: bx,
+          z: bz,
+          w,
+          d,
+          h,
+          color: wallPalette[Math.floor(rng() * wallPalette.length)],
+          roofAccent: accentPalette[Math.floor(rng() * accentPalette.length)],
+          glbVariant,
+          rotY: 0,
+          isHospital,
+          isPoliceStation,
+          skipRender: isPoliceStation ? true : undefined,
+          minY: isPoliceStation ? 50 : undefined,
+          isConstruction,
         });
+      } else {
+        // Multi-building dense city block (main tower + companion shop/mid-rise + lush corner trees)
+        const offX = (rng() > 0.5 ? 1 : -1) * 4.5;
+        const offZ = (rng() > 0.5 ? 1 : -1) * 4.2;
+        buildings.push({
+          id: bId++,
+          x: bx + offX,
+          z: bz + offZ,
+          w,
+          d,
+          h,
+          color: wallPalette[Math.floor(rng() * wallPalette.length)],
+          roofAccent: accentPalette[Math.floor(rng() * accentPalette.length)],
+          glbVariant,
+          rotY: Math.floor(rng() * 4) * (Math.PI / 2),
+        });
+        buildings.push({
+          id: bId++,
+          x: bx - offX * 1.45,
+          z: bz - offZ * 1.45,
+          w: 7.5 + rng() * 2.5,
+          d: 7.5 + rng() * 2.5,
+          h: 6.5 + rng() * 7.5,
+          color: wallPalette[Math.floor(rng() * wallPalette.length)],
+          roofAccent: accentPalette[Math.floor(rng() * accentPalette.length)],
+          glbVariant: (glbVariant + 3) % 9,
+          rotY: 0,
+        });
+        // Add 2-3 sidewalk trees in the block's open corners
+        for (let tc = 0; tc < 3; tc++) {
+          const sx = tc === 0 ? 11.5 : tc === 1 ? -11.5 : 11.5;
+          const sz = tc === 0 ? -11.5 : tc === 1 ? 11.5 : 11.5;
+          if (Math.hypot((bx + sx) - (bx + offX), (bz + sz) - (bz + offZ)) > 9.5) {
+            treeSpots.push({
+              x: bx + sx,
+              z: bz + sz,
+              scale: 0.9 + rng() * 0.45,
+              variant: (bId + tc) % 2,
+            });
+          }
+        }
       }
     }
   }
@@ -2394,19 +2427,23 @@ export function stepOpenWorld(
         detachPlayerFromVehicle(p);
       } else {
         let bestVeh: OpenWorldVehicle | null = null;
-        let bestDist = 9.5;
+        let bestDist = Infinity;
         for (const veh of vehicles) {
           const maxSeats = veh.maxSeats ?? 2;
           const hasFreeSeat = !veh.driverId || (veh.passengerIds?.length ?? 0) < maxSeats - 1;
           if (!hasFreeSeat) continue;
+          const allowedDist =
+            veh.category === 'plane' || veh.category === 'helicopter' || veh.category === 'ufo' || veh.category === 'balloon' || veh.category === 'tank' || veh.category === 'truck' || veh.category === 'heavy_machinery'
+              ? 5.5
+              : 3.8;
           const dist = Math.hypot(veh.x - p.x, veh.z - p.z);
-          if (dist < bestDist) {
+          if (dist < allowedDist && dist < bestDist) {
             bestDist = dist;
             bestVeh = veh;
           }
         }
         let bestCreature: WorldCreature | null = null;
-        let bestCreatureDist = 5.5;
+        let bestCreatureDist = 3.8;
         for (const cr of creatures) {
           if (!cr.rideable || cr.riderId) continue;
           const dist = Math.hypot(cr.x - p.x, cr.z - p.z);
@@ -3962,7 +3999,7 @@ export function stepOpenWorld(
   }
 
   // 9. Autonomous AI City Traffic (14 normal, 24 with cheat 54321)
-  const targetTrafficCount = modifiers.extraTraffic ? 24 : 14;
+  const targetTrafficCount = modifiers.extraTraffic ? 26 : 18;
   let trafficRelocSeed = Math.floor(nextElapsedMs / 100);
   for (const veh of vehicles) {
     if (!veh.driverId) {

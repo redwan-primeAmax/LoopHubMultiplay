@@ -1334,6 +1334,36 @@ export default function OpenWorld3D({
     runway.receiveShadow = true;
     scene.add(runway);
 
+    // Raised concrete city block sidewalks (gives every downtown block clean urban curbs)
+    const sidewalkMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x94a3b8 }));
+    const blockLawnMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x5da453 }));
+    const sidewalkPadGeo = trackGeo(new THREE.BoxGeometry(29.2, 0.04, 29.2));
+    const blockLawnGeo = trackGeo(new THREE.BoxGeometry(25.2, 0.05, 25.2));
+    const blockXs = [-84, -42, 42, 84];
+    const blockZs = [-126, -84, -42, 42, 84, 126];
+    const swInst = new THREE.InstancedMesh(sidewalkPadGeo, sidewalkMat, blockXs.length * blockZs.length);
+    const blInst = new THREE.InstancedMesh(blockLawnGeo, blockLawnMat, blockXs.length * blockZs.length);
+    swInst.receiveShadow = true;
+    blInst.receiveShadow = true;
+    const swDummy = new THREE.Object3D();
+    let swIdx = 0;
+    for (const bx of blockXs) {
+      for (const bz of blockZs) {
+        swDummy.position.set(bx, 0.02, bz);
+        swDummy.rotation.set(0, 0, 0);
+        swDummy.scale.set(1, 1, 1);
+        swDummy.updateMatrix();
+        swInst.setMatrixAt(swIdx, swDummy.matrix);
+        swDummy.position.set(bx, 0.026, bz);
+        swDummy.updateMatrix();
+        blInst.setMatrixAt(swIdx, swDummy.matrix);
+        swIdx++;
+      }
+    }
+    swInst.instanceMatrix.needsUpdate = true;
+    blInst.instanceMatrix.needsUpdate = true;
+    scene.add(swInst, blInst);
+
     // Crisp Airport Runway Centerline, Threshold Piano Keys & Edge Markings
     const runwayMarkMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
     const rwCenterGeo = trackGeo(new THREE.BoxGeometry(0.85, 0.015, 6.5));
@@ -3468,8 +3498,16 @@ export default function OpenWorld3D({
       }
     }
   }
+  const enterVehMaxDist =
+    nearestVeh &&
+    (isAirCategory(nearestVeh.category) ||
+      nearestVeh.category === 'tank' ||
+      nearestVeh.category === 'truck' ||
+      nearestVeh.category === 'heavy_machinery')
+      ? 5.2
+      : 3.6;
   const canEnterNearby =
-    !inControlMount && (nearestVehDist < 11.5 || nearestCreatureDist < 6.5);
+    !inControlMount && (nearestVehDist < enterVehMaxDist || nearestCreatureDist < 3.5);
   const preferMountIcon = Boolean(
     nearestCreature && (!nearestVeh || nearestCreatureDist <= nearestVehDist)
   );
@@ -4287,93 +4325,75 @@ export default function OpenWorld3D({
               </button>
             </div>
           ) : !inControlMount ? (
-            <>
-              <div className="flex items-end gap-1.5">
-                <div className="flex flex-col items-center gap-1.5">
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={triggerEmoteDance}
-                    aria-label="Emote Dance"
-                    title="Emote / Dance"
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-pink-400/70 bg-pink-500/20 text-pink-300 shadow-lg active:scale-95 select-none touch-none"
-                  >
-                    <Music className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={triggerDeployGloo}
-                    disabled={glooCd > 0}
-                    aria-label="Deploy Gloo Wall"
-                    title="Gloo Wall (5s)"
-                    className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-300/80 bg-cyan-500/25 text-cyan-200 shadow-lg active:scale-95 disabled:opacity-50 select-none touch-none"
-                  >
-                    <Shield className="h-4 w-4" />
-                    {glooCd > 0 && (
-                      <span className="absolute -bottom-1 rounded bg-slate-950/90 px-1 font-mono text-[9px] font-black text-cyan-300">
-                        {glooCd}s
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={triggerThrowGrenade}
-                    disabled={(me?.grenades ?? 0) <= 0}
-                    aria-label="Throw Grenade"
-                    title="Throw Grenade"
-                    className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/75 bg-amber-500/20 text-amber-300 shadow-lg active:scale-95 disabled:opacity-40 select-none touch-none"
-                  >
-                    <Bomb className="h-4 w-4" />
-                    <span className="absolute -top-1 -right-1 rounded-full bg-slate-950 px-1 font-mono text-[9px] font-bold text-amber-300">
-                      {me?.grenades ?? 0}
+            <div className="flex flex-col items-end gap-2">
+              {/* Compact translucent utility strip */}
+              <div className="flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/65 px-2 py-1 shadow-lg">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setAimActive((a) => !a)}
+                  aria-label="Toggle Aim or Scope"
+                  title="Aim / Scope"
+                  className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors active:scale-95 select-none touch-none ${
+                    aimActive ? 'bg-amber-400 text-slate-950' : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <Target className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={triggerPunch}
+                  aria-label="Fist Punch"
+                  title="Punch / Melee"
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-amber-300 hover:bg-white/10 active:scale-95 select-none touch-none"
+                >
+                  <Hand className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={triggerThrowGrenade}
+                  disabled={(me?.grenades ?? 0) <= 0}
+                  aria-label="Throw Grenade"
+                  title="Grenade"
+                  className="relative flex h-8 w-8 items-center justify-center rounded-full text-slate-200 hover:bg-white/10 active:scale-95 disabled:opacity-40 select-none touch-none"
+                >
+                  <Bomb className="h-4 w-4" />
+                  <span className="absolute -top-0.5 -right-0.5 rounded-full bg-amber-500 px-1 font-mono text-[8px] font-black text-slate-950">
+                    {me?.grenades ?? 0}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={triggerDeployGloo}
+                  disabled={glooCd > 0}
+                  aria-label="Deploy Gloo Wall"
+                  title="Shield Wall"
+                  className="relative flex h-8 w-8 items-center justify-center rounded-full text-cyan-300 hover:bg-white/10 active:scale-95 disabled:opacity-45 select-none touch-none"
+                >
+                  <Shield className="h-4 w-4" />
+                  {glooCd > 0 && (
+                    <span className="absolute -bottom-1 rounded bg-slate-950 px-1 font-mono text-[8px] font-bold text-cyan-300">
+                      {glooCd}
                     </span>
-                  </button>
-                </div>
-
-                <div className="flex flex-col items-center gap-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={() => setAimActive((a) => !a)}
-                      aria-label="Toggle Aim or Scope"
-                      title="Aim / Sniper Scope (V)"
-                      className={`flex h-11 w-11 items-center justify-center rounded-xl border-2 transition-colors active:scale-95 select-none touch-none ${
-                        aimActive
-                          ? 'border-amber-300 bg-amber-500 text-slate-950'
-                          : 'border-white/20 bg-[#070D19]/92 text-slate-200 hover:bg-white/10'
-                      }`}
-                    >
-                      <Target className="h-5 w-5" />
-                    </button>
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={triggerPunch}
-                      aria-label="Fist Punch"
-                      title="Melee Punch / Kick"
-                      className="flex h-11 w-11 items-center justify-center rounded-xl border-2 border-orange-300/80 bg-orange-500/85 text-slate-950 shadow-lg active:scale-95 select-none touch-none"
-                    >
-                      <Hand className="h-5 w-5" />
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    data-testid="foot-fire-btn"
-                    aria-label={me?.weapon === 'fists' ? 'Punch' : 'Fire Weapon'}
-                    title={me?.weapon === 'fists' ? 'Punch / Kick' : 'Fire / Throw'}
-                    {...holdKey('fire')}
-                    className="flex h-14 w-full items-center justify-center rounded-2xl border-2 border-rose-400/80 bg-rose-600/90 text-white shadow-lg active:scale-95 select-none touch-none"
-                  >
-                    <Crosshair className="h-6 w-6" />
-                  </button>
-                </div>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={triggerEmoteDance}
+                  aria-label="Emote Dance"
+                  title="Dance"
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-pink-300 hover:bg-white/10 active:scale-95 select-none touch-none"
+                >
+                  <Music className="h-4 w-4" />
+                </button>
               </div>
 
-              <div className="flex flex-col items-end gap-1.5">
+              {/* Clean ergonomic primary action cluster */}
+              <div className="flex items-end gap-2">
                 {canEnterNearby && (
                   <button
                     type="button"
@@ -4386,7 +4406,7 @@ export default function OpenWorld3D({
                     }}
                     aria-label={preferMountIcon ? 'Mount Creature' : 'Enter Vehicle'}
                     title="Enter / Mount (E)"
-                    className="flex h-11 min-w-[48px] items-center justify-center gap-1 rounded-xl border-2 border-emerald-300 bg-emerald-500 px-2.5 text-xs font-black text-slate-950 shadow-xl active:scale-95 select-none touch-none"
+                    className="flex h-12 min-w-[52px] items-center justify-center gap-1 rounded-full border-2 border-emerald-300 bg-emerald-500/95 px-3 text-xs font-black text-slate-950 shadow-xl active:scale-95 select-none touch-none"
                   >
                     {preferMountIcon ? (
                       <Sparkles className="h-5 w-5" />
@@ -4406,27 +4426,36 @@ export default function OpenWorld3D({
                     )}
                   </button>
                 )}
-                <div className="flex items-end gap-1.5">
-                  <GameActionButton
-                    label={isJetpackMode ? 'Fly Up' : 'Hold Sprint'}
-                    iconOnly
-                    variant="primary"
-                    icon={isJetpackMode ? <Flame className="h-6 w-6" /> : <Footprints className="h-6 w-6" />}
-                    onHoldChange={(held) => {
-                      localInputRef.current.boost = held;
-                    }}
-                    className="h-14 w-14 rounded-2xl"
-                  />
-                  <GameActionButton
-                    label="Jump"
-                    iconOnly
-                    icon={<ArrowUp className="h-6 w-6" />}
-                    onPress={triggerJump}
-                    className="h-14 w-14 rounded-2xl"
-                  />
-                </div>
+
+                <GameActionButton
+                  label={isJetpackMode ? 'Fly Up' : 'Hold Sprint'}
+                  iconOnly
+                  icon={isJetpackMode ? <Flame className="h-5 w-5 text-amber-300" /> : <Footprints className="h-5 w-5 text-amber-300" />}
+                  onHoldChange={(held) => {
+                    localInputRef.current.boost = held;
+                  }}
+                  className="h-12 w-12 rounded-full border border-white/25 bg-slate-950/75"
+                />
+                <GameActionButton
+                  label="Jump"
+                  iconOnly
+                  icon={<ArrowUp className="h-5 w-5 text-sky-300" />}
+                  onPress={triggerJump}
+                  className="h-12 w-12 rounded-full border border-white/25 bg-slate-950/75"
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="foot-fire-btn"
+                  aria-label={me?.weapon === 'fists' ? 'Punch' : 'Fire Weapon'}
+                  title={me?.weapon === 'fists' ? 'Punch / Kick' : 'Fire / Throw'}
+                  {...holdKey('fire')}
+                  className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-rose-300/80 bg-rose-600/85 text-white shadow-xl active:scale-95 select-none touch-none"
+                >
+                  <Crosshair className="h-6 w-6" />
+                </button>
               </div>
-            </>
+            </div>
           ) : (
             <div className="flex items-end gap-2">
               {isDrivingTank && (
