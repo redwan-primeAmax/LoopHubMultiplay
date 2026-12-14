@@ -58,7 +58,6 @@ export function applyDamage(
   }
 
   let finalDmg = amount * WATCH_CARS[target.carId].armorFactor;
-  // Elemental synergy: Electric deals +22% against Kinetic/Metal armor; Fire deals +15% against Electric
   if (element === 'electric' && target.carId === 'rocky') finalDmg *= 1.22;
   else if (element === 'fire' && target.carId === 'bluewill') finalDmg *= 1.15;
 
@@ -101,9 +100,9 @@ export function fireRailgunBeam(
   car.railgunFireTimer = 0.48;
   car.expression = 'attack';
   car.expressionTimer = 0.9;
-  snap.cameraShake = 0.65;
-  snap.slowMoTimer = 0.52;
-  snap.slowMoScale = 0.34;
+  snap.cameraShake = 0.72;
+  snap.slowMoTimer = 0.55;
+  snap.slowMoScale = 0.32;
   snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 1.65 };
   watchCarAudio.playRailgunFire();
 
@@ -114,10 +113,9 @@ export function fireRailgunBeam(
     z: car.z + fz * 15,
     heading: car.heading,
     color: skillInfo.colorNum,
-    scale: 1.45,
+    scale: 1.55,
   });
 
-  // Railgun destroys opposing mid-air projectiles along its beam!
   for (let i = 0; i < snap.projectiles.length; i++) {
     const p = snap.projectiles[i];
     if (!p.active || p.ownerId === car.id) continue;
@@ -132,9 +130,9 @@ export function fireRailgunBeam(
   }
 
   if (proj > 0 && proj < 34 && perp < 2.95) {
-    applyDamage(opponent, car, 34, snap, profile.element);
-    opponent.vx += fx * 17;
-    opponent.vz += fz * 17;
+    applyDamage(opponent, car, 36, snap, profile.element);
+    opponent.vx += fx * 19;
+    opponent.vz += fz * 19;
     snap.pendingEffects.push({
       kind: 'shockwave',
       x: opponent.x,
@@ -142,7 +140,7 @@ export function fireRailgunBeam(
       z: opponent.z,
       heading: car.heading,
       color: skillInfo.colorNum,
-      scale: 2.3,
+      scale: 2.5,
     });
   }
 }
@@ -172,8 +170,8 @@ export function triggerSkillForCar(
     car.expressionTimer = 0.55;
     watchCarAudio.playLaser();
     const kind: ProjectileKind = car.isPlayer ? 'laser' : 'enemy_bolt';
-    spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 1.9 + rx * 0.42, car.z + fz * 1.9 + rz * 0.42, car.heading, 36, 11, 0.55, 1.35, 1);
-    spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 1.9 - rx * 0.42, car.z + fz * 1.9 - rz * 0.42, car.heading, 36, 11, 0.55, 1.35, 1);
+    spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 1.9 + rx * 0.42, car.z + fz * 1.9 + rz * 0.42, car.heading, 37, 11, 0.55, 1.35, 1);
+    spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 1.9 - rx * 0.42, car.z + fz * 1.9 - rz * 0.42, car.heading, 37, 11, 0.55, 1.35, 1);
     return;
   }
 
@@ -182,19 +180,31 @@ export function triggerSkillForCar(
     car.expressionTimer = 0.7;
     watchCarAudio.playPulse();
     const kind: ProjectileKind = car.isPlayer ? 'pulse' : 'enemy_plasma';
-    spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.1, car.z + fz * 2.1, car.heading, 29, 20, 0.9, 1.45, 2);
+    if (car.carId === 'avan') {
+      // Avan's Fire Rain: 3-way blazing spread!
+      for (const offset of [-0.18, 0, 0.18]) {
+        spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.0, car.z + fz * 2.0, car.heading + offset, 31, 11, 0.75, 1.35, 2);
+      }
+    } else if (car.carId === 'rocky') {
+      // Rocky's Crazy Missiles: Twin heavy missiles!
+      spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.0 + rx * 0.55, car.z + fz * 2.0 + rz * 0.55, car.heading, 28, 13, 0.85, 1.5, 2);
+      spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.0 - rx * 0.55, car.z + fz * 2.0 - rz * 0.55, car.heading, 28, 13, 0.85, 1.5, 2);
+    } else {
+      // Bluewill's Electric Pulse: Fast high-voltage ring!
+      spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.1, car.z + fz * 2.1, car.heading, 33, 22, 0.95, 1.45, 2);
+    }
     if (car.isPlayer) snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 1.2 };
     return;
   }
 
   if (skillId === 'booster') {
-    car.boostTimer = 1.85;
+    car.boostTimer = 1.95;
     car.expression = 'boost';
     car.expressionTimer = 1.2;
-    car.vx += fx * 19;
-    car.vz += fz * 19;
+    car.vx += fx * 21;
+    car.vz += fz * 21;
     watchCarAudio.playBooster();
-    snap.pendingEffects.push({ kind: 'wind_trail', x: car.x, y: 0.45, z: car.z, heading: car.heading, color: skillInfo.colorNum, scale: 1.4 });
+    snap.pendingEffects.push({ kind: 'wind_trail', x: car.x, y: 0.45, z: car.z, heading: car.heading, color: skillInfo.colorNum, scale: 1.55 });
     if (car.isPlayer) snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 1.1 };
     return;
   }
@@ -226,13 +236,13 @@ export function triggerSkillForCar(
     car.expressionTimer = 2.5;
     const angle = Math.atan2(opponent.x - car.x, opponent.z - car.z);
     car.heading = angle;
-    car.vx = Math.sin(angle) * 28;
-    car.vz = Math.cos(angle) * 28;
-    snap.cameraShake = 0.65;
+    car.vx = Math.sin(angle) * 29;
+    car.vz = Math.cos(angle) * 29;
+    snap.cameraShake = 0.72;
     snap.slowMoTimer = 0.65;
     snap.slowMoScale = 0.3;
     snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 2.1 };
     watchCarAudio.playDragonRush();
-    snap.pendingEffects.push({ kind: 'shockwave', x: car.x, y: 0.7, z: car.z, heading: angle, color: skillInfo.colorNum, scale: 2.4 });
+    snap.pendingEffects.push({ kind: 'shockwave', x: car.x, y: 0.7, z: car.z, heading: angle, color: skillInfo.colorNum, scale: 2.6 });
   }
 }

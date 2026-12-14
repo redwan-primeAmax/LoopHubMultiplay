@@ -59,7 +59,7 @@ export default function WatchHudOverlay({
   onTouchDriveChange,
   onPlayAgain,
 }: WatchHudOverlayProps) {
-  const { player, rival, phase, countdown, timeRemaining, lastSkillBanner } = snapshot;
+  const { player, rival, phase, countdown, timeRemaining, lastSkillBanner, comboCount } = snapshot;
   const showGuide = phase === 'guide' || guideOpen;
   const playerProfile = WATCH_CARS[player.carId];
 
@@ -135,6 +135,13 @@ export default function WatchHudOverlay({
         </div>
       </div>
 
+      {comboCount >= 2 && phase === 'fighting' && (
+        <div className="pointer-events-none mt-1 flex justify-center">
+          <div className="rounded-full border border-amber-400/50 bg-amber-500/20 px-3 py-0.5 text-[11px] font-black tracking-wider text-amber-300 shadow">
+            COMBO x{comboCount}
+          </div>
+        </div>
+      )}
       {lastSkillBanner && phase === 'fighting' && (
         <div className="pointer-events-none flex justify-center">
           <div className="animate-bounce rounded-full border border-white/20 bg-slate-950/85 px-4 py-1 text-xs font-extrabold tracking-wide shadow-lg backdrop-blur" style={{ color: lastSkillBanner.color }}>

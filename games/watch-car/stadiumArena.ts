@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA_RADIUS } from './constants';
+import { ARENA_RADIUS, BOOST_PAD_COORDS } from './constants';
 
 export function createStadiumArena(
   scene: THREE.Scene,
@@ -11,7 +11,7 @@ export function createStadiumArena(
   const disposables: Array<{ dispose: () => void }> = [];
 
   const floorGeo = new THREE.CylinderGeometry(ARENA_RADIUS, ARENA_RADIUS + 1.4, 1.4, segments);
-  const floorMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+  const floorMat = new THREE.MeshLambertMaterial({ color: 0x162238 });
   const floor = new THREE.Mesh(floorGeo, floorMat);
   floor.position.y = -0.7;
   scene.add(floor);
@@ -19,65 +19,96 @@ export function createStadiumArena(
 
   const innerDeckGeo = new THREE.CircleGeometry(ARENA_RADIUS - 3.0, segments);
   innerDeckGeo.rotateX(-Math.PI / 2);
-  const innerDeckMat = new THREE.MeshLambertMaterial({ color: 0x263449 });
+  const innerDeckMat = new THREE.MeshLambertMaterial({ color: 0x1e2e4a });
   const innerDeck = new THREE.Mesh(innerDeckGeo, innerDeckMat);
   innerDeck.position.y = 0.01;
   scene.add(innerDeck);
   disposables.push(innerDeckGeo, innerDeckMat);
 
+  // Arena speed-reference grid lines & tech rings so speed feels visceral
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28 });
+  const crossGeo = new THREE.PlaneGeometry(ARENA_RADIUS * 1.85, 0.24);
+  crossGeo.rotateX(-Math.PI / 2);
+  const cross1 = new THREE.Mesh(crossGeo, lineMat);
+  cross1.position.y = 0.02;
+  const cross2 = new THREE.Mesh(crossGeo, lineMat);
+  cross2.rotation.y = Math.PI / 2;
+  cross2.position.y = 0.02;
+  scene.add(cross1, cross2);
+  disposables.push(lineMat, crossGeo);
+
   const outerTrackGeo = new THREE.RingGeometry(ARENA_RADIUS - 3.3, ARENA_RADIUS - 2.6, segments);
   outerTrackGeo.rotateX(-Math.PI / 2);
-  const trackMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
-    transparent: true,
-    opacity: 0.65,
-  });
+  const trackMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72 });
   const outerTrack = new THREE.Mesh(outerTrackGeo, trackMat);
   outerTrack.position.y = 0.025;
   scene.add(outerTrack);
 
   const centerRingGeo = new THREE.RingGeometry(5.5, 6.2, segments);
   centerRingGeo.rotateX(-Math.PI / 2);
-  const centerMat = new THREE.MeshBasicMaterial({
-    color: 0xf97316,
-    transparent: true,
-    opacity: 0.72,
-  });
+  const centerMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.78 });
   const centerRing = new THREE.Mesh(centerRingGeo, centerMat);
   centerRing.position.y = 0.025;
   scene.add(centerRing);
   disposables.push(outerTrackGeo, trackMat, centerRingGeo, centerMat);
 
-  const barrierGeo = new THREE.TorusGeometry(ARENA_RADIUS, 0.28, 10, segments);
+  // 4 Glowing Power-Coin / Speed Boost Pads
+  const padOuterGeo = new THREE.RingGeometry(1.45, 2.05, 20);
+  padOuterGeo.rotateX(-Math.PI / 2);
+  const padCoreGeo = new THREE.CircleGeometry(1.15, 20);
+  padCoreGeo.rotateX(-Math.PI / 2);
+  const padOuterMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.88 });
+  const padCoreMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.45 });
+  for (const [px, pz] of BOOST_PAD_COORDS) {
+    const ring = new THREE.Mesh(padOuterGeo, padOuterMat);
+    ring.position.set(px, 0.035, pz);
+    const core = new THREE.Mesh(padCoreGeo, padCoreMat);
+    core.position.set(px, 0.03, pz);
+    scene.add(ring, core);
+  }
+  disposables.push(padOuterGeo, padCoreGeo, padOuterMat, padCoreMat);
+
+  const barrierGeo = new THREE.TorusGeometry(ARENA_RADIUS, 0.32, 10, segments);
   barrierGeo.rotateX(Math.PI / 2);
   const barrierMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const energyRing = new THREE.Mesh(barrierGeo, barrierMat);
-  energyRing.position.y = 0.36;
+  energyRing.position.y = 0.38;
   scene.add(energyRing);
   disposables.push(barrierGeo, barrierMat);
 
-  const pylonGeo = new THREE.BoxGeometry(1.1, 9.5, 1.1);
+  // Colosseum Stadium Tiers & Neon Crowd Rim
+  const tier1Geo = new THREE.CylinderGeometry(ARENA_RADIUS + 6.5, ARENA_RADIUS + 2.2, 4.2, segments, 1, true);
+  const tier1Mat = new THREE.MeshLambertMaterial({ color: 0x0f172a, side: THREE.BackSide });
+  const tier1 = new THREE.Mesh(tier1Geo, tier1Mat);
+  tier1.position.y = 2.1;
+  const rimGeo = new THREE.TorusGeometry(ARENA_RADIUS + 4.8, 0.22, 8, segments);
+  rimGeo.rotateX(Math.PI / 2);
+  const rimMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+  const stadiumRim = new THREE.Mesh(rimGeo, rimMat);
+  stadiumRim.position.y = 4.25;
+  scene.add(tier1, stadiumRim);
+  disposables.push(tier1Geo, tier1Mat, rimGeo, rimMat);
+
+  const pylonGeo = new THREE.BoxGeometry(1.1, 10.5, 1.1);
   const pylonMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
-  const lampGeo = new THREE.BoxGeometry(2.0, 0.9, 0.6);
+  const lampGeo = new THREE.BoxGeometry(2.4, 1.0, 0.6);
   const lampMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
   disposables.push(pylonGeo, pylonMat, lampGeo, lampMat);
 
   for (let i = 0; i < 6; i++) {
     const angle = (i / 6) * Math.PI * 2;
-    const dist = ARENA_RADIUS + 2.4;
+    const dist = ARENA_RADIUS + 4.2;
     const pylon = new THREE.Mesh(pylonGeo, pylonMat);
-    pylon.position.set(Math.cos(angle) * dist, 4.2, Math.sin(angle) * dist);
-    pylon.lookAt(0, 4.2, 0);
+    pylon.position.set(Math.cos(angle) * dist, 5.2, Math.sin(angle) * dist);
+    pylon.lookAt(0, 5.2, 0);
     const lamp = new THREE.Mesh(lampGeo, lampMat);
-    lamp.position.set(0, 4.4, 0.65);
+    lamp.position.set(0, 5.0, 0.65);
     pylon.add(lamp);
     scene.add(pylon);
   }
 
   return {
     energyRing,
-    dispose: () => {
-      disposables.forEach((d) => d.dispose());
-    },
+    dispose: () => disposables.forEach((d) => d.dispose()),
   };
 }

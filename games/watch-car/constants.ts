@@ -5,6 +5,7 @@ export const CAR_COLLISION_RADIUS = 1.65;
 export const MATCH_DURATION_SEC = 150;
 export const CAR_MAX_HP = 250;
 export const MAX_PROJECTILES = 36;
+export const BOOST_PAD_COORDS: ReadonlyArray<[number, number]> = [[13, 0], [-13, 0], [0, 13], [0, -13]];
 
 export const QUALITY_CONFIG: Record<
   QualityPreset,

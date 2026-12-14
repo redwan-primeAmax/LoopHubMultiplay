@@ -183,6 +183,12 @@ export class WatchCarSceneManager {
     _camTarget.set(lookX * 0.82 + r.x * 0.18, 0.95, lookZ * 0.82 + r.z * 0.18);
     this.camera.lookAt(_camTarget);
 
+    const targetFov = snap.slowMoTimer > 0 ? 46 : p.boostTimer > 0 || p.dragonTimer > 0 ? 64 : 52 + Math.min(6, p.speed * 0.18);
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 7);
+      this.camera.updateProjectionMatrix();
+    }
+
     this.renderer.render(this.scene, this.camera);
   }
 

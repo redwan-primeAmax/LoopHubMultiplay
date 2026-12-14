@@ -1,5 +1,6 @@
 import {
   ARENA_RADIUS,
+  BOOST_PAD_COORDS,
   CAR_COLLISION_RADIUS,
   MATCH_DURATION_SEC,
   MAX_PROJECTILES,
@@ -18,11 +19,9 @@ import {
   WatchCarState,
   WatchControlMode,
 } from './types';
-
 function createEmptyCooldowns(): Record<SkillId, number> {
   return { laser: 0, pulse: 0, booster: 0, shield: 0, railgun: 0, dragon: 0 };
 }
-
 function createCar(id: string, carId: WatchCarId, isPlayer: boolean, z: number, heading: number): WatchCarState {
   const profile = WATCH_CARS[carId];
   return {
@@ -54,7 +53,6 @@ function createCar(id: string, carId: WatchCarId, isPlayer: boolean, z: number, 
     cooldowns: createEmptyCooldowns(),
   };
 }
-
 function createProjectilePool(): ProjectileState[] {
   const pool: ProjectileState[] = [];
   for (let i = 0; i < MAX_PROJECTILES; i++) {
@@ -76,12 +74,10 @@ function createProjectilePool(): ProjectileState[] {
   }
   return pool;
 }
-
 function pickRandomRivalCar(playerCarId: WatchCarId): WatchCarId {
   const others = WATCH_CAR_LIST.filter((c) => c.id !== playerCarId);
   return others[Math.floor(Math.random() * others.length)].id;
 }
-
 export function createInitialBattleSnapshot(
   startImmediately = false,
   playerCarId: WatchCarId = 'bluewill'
@@ -104,7 +100,6 @@ export function createInitialBattleSnapshot(
     lastSkillBanner: null,
   };
 }
-
 export function stepBattleWorld(
   snap: WatchBattleSnapshot,
   playerInput: WatchCarInput,
@@ -118,12 +113,10 @@ export function stepBattleWorld(
   }
   const dt = rawDt * snap.slowMoScale;
   snap.cameraShake = Math.max(0, snap.cameraShake - rawDt * 1.9);
-
   if (snap.lastSkillBanner) {
     snap.lastSkillBanner.timer -= rawDt;
     if (snap.lastSkillBanner.timer <= 0) snap.lastSkillBanner = null;
   }
-
   if (snap.phase === 'guide') return;
   if (snap.phase === 'countdown') {
     snap.countdown -= rawDt;
@@ -134,13 +127,10 @@ export function stepBattleWorld(
     return;
   }
   if (snap.phase !== 'fighting') return;
-
   snap.timeRemaining = Math.max(0, snap.timeRemaining - dt);
   const { player, rival } = snap;
-
   let pThrottle = playerInput.throttle;
   let pSteer = playerInput.steer;
-
   if (controlMode === 'watch') {
     const dx = rival.x - player.x;
     const dz = rival.z - player.z;
@@ -170,7 +160,6 @@ export function stepBattleWorld(
     pSteer = Math.max(-1, Math.min(1, -diff * 2.2));
     pThrottle = mag * (0.45 + 0.55 * Math.max(0, Math.cos(diff)));
   }
-
   if (playerInput.triggerSkill) {
     const angleToRival = Math.atan2(rival.x - player.x, rival.z - player.z);
     if (controlMode === 'watch') {
@@ -182,9 +171,7 @@ export function stepBattleWorld(
     triggerSkillForCar(player, rival, playerInput.triggerSkill, snap);
   }
   stepCarPhysics(player, rival, pThrottle, pSteer, playerInput.dodgeDir, dt, snap);
-
   stepRivalAi(rival, player, snap, dt);
-
   // Car-to-car collision & kinetic impact
   const cdx = rival.x - player.x;
   const cdz = rival.z - player.z;
@@ -198,8 +185,19 @@ export function stepBattleWorld(
     player.z -= nz * overlap * 0.5;
     rival.x += nx * overlap * 0.5;
     rival.z += nz * overlap * 0.5;
-
-    if (player.dragonTimer > 0) {
+    if (player.dragonTimer > 0 && rival.dragonTimer > 0) {
+      player.dragonTimer = 0;
+      rival.dragonTimer = 0;
+      player.vx -= nx * 24;
+      player.vz -= nz * 24;
+      rival.vx += nx * 24;
+      rival.vz += nz * 24;
+      snap.cameraShake = 0.95;
+      snap.slowMoTimer = 0.5;
+      snap.slowMoScale = 0.25;
+      snap.lastSkillBanner = { label: 'পাওয়ার ক্ল্যাশ!', color: '#FDE047', timer: 1.5 };
+      snap.pendingEffects.push({ kind: 'shockwave', x: (player.x + rival.x) * 0.5, y: 0.8, z: (player.z + rival.z) * 0.5, heading: 0, color: 0xfde047, scale: 3.8 });
+    } else if (player.dragonTimer > 0) {
       player.dragonTimer = 0;
       applyDamage(rival, player, 65, snap);
       rival.vx += nx * 26;
@@ -226,7 +224,6 @@ export function stepBattleWorld(
       rival.vz += nz * 6;
     }
   }
-
   // Particle-vs-particle mid-air collision & car hit detection
   for (let i = 0; i < snap.projectiles.length; i++) {
     const p = snap.projectiles[i];
@@ -238,7 +235,6 @@ export function stepBattleWorld(
       p.active = false;
       continue;
     }
-
     for (let j = i + 1; j < snap.projectiles.length; j++) {
       const q = snap.projectiles[j];
       if (!q.active || q.ownerId === p.ownerId) continue;
@@ -250,7 +246,6 @@ export function stepBattleWorld(
       }
     }
     if (!p.active) continue;
-
     const target = p.ownerId === player.id ? rival : player;
     const attacker = p.ownerId === player.id ? player : rival;
     if (Math.hypot(target.x - p.x, target.z - p.z) < CAR_COLLISION_RADIUS + p.radius) {
@@ -268,10 +263,20 @@ export function stepBattleWorld(
       }
     }
   }
-
+  // Arena Boost Pads: instant speed surge + +10% Power Coin!
+  for (const [px, pz] of BOOST_PAD_COORDS) {
+    for (const car of [player, rival]) {
+      if (car.boostTimer <= 0.2 && Math.hypot(car.x - px, car.z - pz) < 2.2) {
+        car.boostTimer = 0.9;
+        car.powerCoin = Math.min(100, car.powerCoin + 10);
+        car.vx += Math.sin(car.heading) * 14;
+        car.vz += Math.cos(car.heading) * 14;
+        snap.pendingEffects.push({ kind: 'wind_trail', x: px, y: 0.4, z: pz, heading: car.heading, color: 0xfacc15, scale: 1.25 });
+      }
+    }
+  }
   player.powerCoin = Math.min(100, player.powerCoin + dt * 3.5);
   rival.powerCoin = Math.min(100, rival.powerCoin + dt * 2.8);
-
   if (rival.hp <= 0) snap.phase = 'victory';
   else if (player.hp <= 0) snap.phase = 'defeat';
   else if (snap.timeRemaining <= 0) snap.phase = player.hp >= rival.hp ? 'victory' : 'defeat';
