@@ -15,7 +15,6 @@ export const QUALITY_CONFIG: Record<
     maxParticles: number;
     antialias: boolean;
     arenaSegments: number;
-    lightsCount: number;
   }
 > = {
   low: {
@@ -24,7 +23,6 @@ export const QUALITY_CONFIG: Record<
     maxParticles: 24,
     antialias: false,
     arenaSegments: 36,
-    lightsCount: 2,
   },
   balanced: {
     label: 'Balanced',
@@ -32,7 +30,6 @@ export const QUALITY_CONFIG: Record<
     maxParticles: 48,
     antialias: true,
     arenaSegments: 48,
-    lightsCount: 3,
   },
   high: {
     label: 'High',
@@ -40,7 +37,6 @@ export const QUALITY_CONFIG: Record<
     maxParticles: 72,
     antialias: true,
     arenaSegments: 64,
-    lightsCount: 4,
   },
 };
 
