@@ -112,11 +112,79 @@ export function createIndianSafehouse(initialColor = '#F8FAFC'): {
   nightstand.position.set(-3.9, 0.52, -7.45);
   const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.38, 10), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
   lampShade.position.set(-3.9, 1.12, -7.45);
-  const sofa = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.85, 1.1), sofaMat);
-  sofa.position.set(1.2, 0.6, -5.6);
-  const tvScreen = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.35, 0.12), tvMat);
-  tvScreen.position.set(1.2, 1.9, -8.85);
-  group.add(bedBase, headboard, mattress, blanket, pillowL, pillowR, nightstand, lampShade, sofa, tvScreen);
+  // L-shaped Living Room Sofa, Coffee Table, TV Console & Wall Art
+  const sofa = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.85, 1.1), sofaMat);
+  sofa.position.set(1.3, 0.6, -5.1);
+  const sofaChaise = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.85, 2.3), sofaMat);
+  sofaChaise.position.set(3.1, 0.6, -5.7);
+  const coffeeTable = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.42, 1.05), woodMat);
+  coffeeTable.position.set(1.2, 0.41, -6.65);
+  const tvConsole = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.65, 0.7), accentDark);
+  tvConsole.position.set(1.2, 0.52, -8.6);
+  const tvScreen = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.45, 0.12), tvMat);
+  tvScreen.position.set(1.2, 2.0, -8.85);
+  const wallArt = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.15, 0.08), new THREE.MeshLambertMaterial({ color: 0xf59e0b }));
+  wallArt.position.set(-5.8, 2.55, -8.9);
+
+  // IBD3D Home Gym Corner (Treadmill, Weight Bench, Barbell & Dumbbell Rack)
+  const gymMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+  const chromeMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+  const treadmillDeck = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.22, 2.2), gymMat);
+  treadmillDeck.position.set(-1.6, 0.31, -7.2);
+  const treadmillPost = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 0.24), accentDark);
+  treadmillPost.position.set(-1.6, 0.95, -8.15);
+  const weightBench = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.48, 1.65), gymMat);
+  weightBench.position.set(-3.2, 0.44, -4.6);
+  const barbell = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.7, 8), chromeMat);
+  barbell.rotation.z = Math.PI / 2;
+  barbell.position.set(-3.2, 1.05, -5.1);
+  const dbRack = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.72, 0.45), accentDark);
+  dbRack.position.set(-3.2, 0.56, -8.45);
+
+  // Kitchenette Counter, Fridge & Bar Stools (front-left interior)
+  const kitchenCounter = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.96, 0.95), whiteWall);
+  kitchenCounter.position.set(-7.1, 0.68, -0.5);
+  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.08, 1.02), accentDark);
+  counterTop.position.set(-7.1, 1.18, -0.5);
+  const fridge = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.15, 0.95), chromeMat);
+  fridge.position.set(-8.95, 1.27, -2.0);
+
+  // Indoor Potted Plants & Bright Interior Ceiling Lights
+  const potMat = new THREE.MeshLambertMaterial({ color: 0xb45309 });
+  const leafMat = new THREE.MeshLambertMaterial({ color: 0x16a34a });
+  const plantPot1 = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.5, 10), potMat);
+  plantPot1.position.set(4.8, 0.45, -8.3);
+  const plantLeaf1 = new THREE.Mesh(new THREE.SphereGeometry(0.52, 8, 8), leafMat);
+  plantLeaf1.position.set(4.8, 1.05, -8.3);
+  const plantPot2 = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.22, 0.48, 10), potMat);
+  plantPot2.position.set(-0.4, 0.44, 1.3);
+  const plantLeaf2 = new THREE.Mesh(new THREE.SphereGeometry(0.48, 8, 8), leafMat);
+  plantLeaf2.position.set(-0.4, 1.0, 1.3);
+
+  const ceilingLightMat = new THREE.MeshBasicMaterial({ color: 0xfffbeb });
+  const lightPanel1 = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 1.4), ceilingLightMat);
+  lightPanel1.position.set(1.2, 4.38, -4.5);
+  const lightPanel2 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 1.4), ceilingLightMat);
+  lightPanel2.position.set(-5.6, 4.38, -4.5);
+  const interiorLight = new THREE.PointLight(0xfffbeb, 1.5, 26, 1.2);
+  interiorLight.position.set(-1.5, 3.9, -4.0);
+
+  // Front Welcome Porch Canopy & Mat outside doorway
+  const porchMat = new THREE.MeshLambertMaterial({ color: 0x991b1b });
+  const welcomeMat = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.05, 1.3), porchMat);
+  welcomeMat.position.set(2.2, 0.19, 3.0);
+  const porchCanopy = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.2, 2.2), accentDark);
+  porchCanopy.position.set(2.2, 3.45, 3.25);
+
+  group.add(
+    bedBase, headboard, mattress, blanket, pillowL, pillowR, nightstand, lampShade,
+    sofa, sofaChaise, coffeeTable, tvConsole, tvScreen, wallArt,
+    treadmillDeck, treadmillPost, weightBench, barbell, dbRack,
+    kitchenCounter, counterTop, fridge,
+    plantPot1, plantLeaf1, plantPot2, plantLeaf2,
+    lightPanel1, lightPanel2, interiorLight,
+    welcomeMat, porchCanopy
+  );
 
   // Second floor + Rooftop Helipad
   const floor2 = new THREE.Mesh(new THREE.BoxGeometry(13.5, 4.2, 10.5), whiteWall);

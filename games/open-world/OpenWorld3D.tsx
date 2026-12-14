@@ -73,6 +73,7 @@ import {
   createInitialOpenWorld,
   DINO_PARK_CENTER,
   generateCityLayout,
+  getTerrainHeight,
   HILL_TUNNEL_POS,
   HOUSE2_POS,
   HOUSE3_POS,
@@ -1215,8 +1216,17 @@ export default function OpenWorld3D({
     grassTex.anisotropy = maxAniso;
     ownedTex.push(grassTex);
 
+    const grassGeo = trackGeo(new THREE.PlaneGeometry(1040, 1040, 128, 128));
+    const grassPos = grassGeo.attributes.position;
+    for (let i = 0; i < grassPos.count; i++) {
+      const wx = grassPos.getX(i);
+      const wz = -grassPos.getY(i);
+      grassPos.setZ(i, getTerrainHeight(wx, wz));
+    }
+    grassPos.needsUpdate = true;
+    grassGeo.computeVertexNormals();
     const grass = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(1040, 1040)),
+      grassGeo,
       trackMat(new THREE.MeshLambertMaterial({ map: grassTex }))
     );
     grass.rotation.x = -Math.PI / 2;

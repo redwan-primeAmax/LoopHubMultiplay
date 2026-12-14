@@ -132,6 +132,54 @@ export function isInWaterZone(x: number, z: number): boolean {
   );
 }
 
+function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Rolling / undulating hills in the outer countryside (IBD3D-style hills)
+ * while keeping the city road grid, Safehouse, airport, stunt pad, waterfront,
+ * and railway track corridor completely flat at y = 0.
+ */
+export function getTerrainHeight(x: number, z: number): number {
+  // Distance outside flat city road & building grid (x: -104..116, z: -144..136)
+  const dxCity = Math.max(0, Math.max(-104 - x, x - 116));
+  const dzCity = Math.max(0, Math.max(-144 - z, z - 136));
+  const dCity = Math.hypot(dxCity, dzCity);
+  if (dCity <= 0.01) return 0;
+
+  // Distance outside Airport runway & terminal (x: 118..205, z: -132..115)
+  const dxAir = Math.max(0, Math.max(118 - x, x - 205));
+  const dzAir = Math.max(0, Math.max(-132 - z, z - 115));
+  const dAir = Math.hypot(dxAir, dzAir);
+
+  // Distance outside StuntPad (x: -176..-98, z: -76..76)
+  const dxStunt = Math.max(0, Math.max(-176 - x, x - -98));
+  const dzStunt = Math.max(0, Math.max(-76 - z, z - 76));
+  const dStunt = Math.hypot(dxStunt, dzStunt);
+
+  // Distance outside Waterfront & Beach (x: -205..205, z: 162..232)
+  const dxWater = Math.max(0, Math.max(-205 - x, x - 205));
+  const dzWater = Math.max(0, Math.max(162 - z, z - 232));
+  const dWater = Math.hypot(dxWater, dzWater);
+
+  // Distance outside Railway Track loop corridor (RAIL_TRACK_HALF = 236 ± 12)
+  const railDist = Math.abs(Math.max(Math.abs(x), Math.abs(z)) - RAIL_TRACK_HALF);
+  const dRail = Math.max(0, railDist - 12);
+
+  const clearance = Math.min(dCity, dAir, dStunt, dWater, dRail);
+  if (clearance <= 0.01) return 0;
+
+  const blend = smoothstep01(clearance / 18);
+  const wave =
+    Math.sin(x * 0.032) * Math.cos(z * 0.028) +
+    0.55 * Math.sin((x + z) * 0.019) +
+    0.45 * Math.cos(z * 0.045) +
+    0.85;
+  return Math.max(0, wave) * 2.35 * blend;
+}
+
 export function getRailwayLoopLength(): number {
   const straightLen = (RAIL_TRACK_HALF - RAIL_CORNER_RADIUS) * 2;
   const arcLen = (Math.PI / 2) * RAIL_CORNER_RADIUS;
@@ -849,8 +897,8 @@ export function createInitialOpenWorld(
   const outfitCycle: OutfitId[] = ['casual', 'suit', 'swat', 'punk', 'soldier'];
 
   const worldPlayers: OpenWorldPlayer[] = sorted.map((p, idx) => {
-    const spreadX = idx === 0 ? 1.8 : ((idx % 2 === 0 ? 1 : -1) * Math.ceil(idx / 2)) * 2.2;
-    const spreadZ = 14.5 + Math.floor(idx / 4) * 2.5;
+    const spreadX = idx === 0 ? 1.8 : Math.max(-2.0, Math.min(3.8, 1.8 + ((idx % 2 === 0 ? 1 : -1) * Math.ceil(idx / 2)) * 1.1));
+    const spreadZ = -3.8 - Math.floor(idx / 4) * 1.2;
     return {
       id: p.id,
       slot: p.slot,
@@ -858,7 +906,7 @@ export function createInitialOpenWorld(
       color: p.color,
       kind: p.kind,
       x: spreadX,
-      y: 0,
+      y: 0.22,
       z: spreadZ,
       vy: 0,
       rotY: Math.PI,
@@ -1302,12 +1350,13 @@ function resolveRampInteraction(
 ): { x: number; z: number; height: number; slope: number; hitWall: boolean } {
   let nx = x;
   let nz = z;
-  let maxY = 0;
+  let maxY = getTerrainHeight(nx, nz);
   let slope = 0;
   let hitWall = false;
 
   for (const r of ramps) {
     const baseY = r.y ?? 0;
+    if (baseY > 0.5 && y + 1.8 < baseY) continue;
     const dx = nx - r.x;
     const dz = nz - r.z;
     const cos = Math.cos(-r.rotY);
