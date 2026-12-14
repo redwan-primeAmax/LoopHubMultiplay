@@ -102,7 +102,7 @@ export class WatchCarSceneManager {
     const baySlide = car.bayOpen * 0.42;
     rig.leftBay.position.x = -0.72 - baySlide;
     rig.rightBay.position.x = 0.72 + baySlide;
-    rig.roofRailgunPod.position.y = 0.94 + car.bayOpen * 0.34;
+    rig.roofRailgunPod.position.y = 0.78 + car.bayOpen * 0.34;
 
     const chargeMatL = rig.leftChargeOrb.material as THREE.MeshBasicMaterial;
     const chargeMatR = rig.rightChargeOrb.material as THREE.MeshBasicMaterial;

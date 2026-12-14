@@ -16,29 +16,44 @@ export function attachCarWeapons(
   glowMat: THREE.Material,
   disposables: Array<{ dispose: () => void }>
 ): CarWeaponsRig {
-  const bayGeo = new THREE.BoxGeometry(0.34, 0.26, 0.92);
-  const bayMat = new THREE.MeshPhongMaterial({ color: 0x1e293b, shininess: 60 });
-  const barrelGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.76, 10);
+  const gunMetalMat = new THREE.MeshPhongMaterial({
+    color: 0x1e293b,
+    specular: 0x94a3b8,
+    shininess: 80,
+  });
+  const doorMat = new THREE.MeshPhongMaterial({
+    color: glowColor,
+    specular: 0xffffff,
+    shininess: 70,
+  });
+  const bayHousingGeo = new THREE.BoxGeometry(0.28, 0.28, 0.85);
+  const doorGeo = new THREE.BoxGeometry(0.06, 0.34, 0.92);
+  const barrelGeo = new THREE.CylinderGeometry(0.08, 0.11, 0.78, 12);
   barrelGeo.rotateX(Math.PI / 2);
-  const orbGeo = new THREE.SphereGeometry(0.2, 12, 10);
+  const chargeRingGeo = new THREE.TorusGeometry(0.18, 0.035, 8, 18);
+  const orbGeo = new THREE.SphereGeometry(0.22, 12, 10);
   const baseOrbMat = new THREE.MeshBasicMaterial({
     color: 0xe0f2fe,
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
   });
-  disposables.push(bayGeo, bayMat, barrelGeo, orbGeo, baseOrbMat);
+  disposables.push(gunMetalMat, doorMat, bayHousingGeo, doorGeo, barrelGeo, chargeRingGeo, orbGeo, baseOrbMat);
 
   const buildWeaponBay = (side: -1 | 1) => {
     const bay = new THREE.Group();
-    const housing = new THREE.Mesh(bayGeo, bayMat);
-    const barrel = new THREE.Mesh(barrelGeo, glowMat);
-    barrel.position.set(side * 0.08, 0.02, 0.38);
+    const housing = new THREE.Mesh(bayHousingGeo, gunMetalMat);
+    const door = new THREE.Mesh(doorGeo, doorMat);
+    door.position.set(side * 0.16, 0.02, 0);
+    const barrel = new THREE.Mesh(barrelGeo, gunMetalMat);
+    barrel.position.set(side * 0.04, 0.02, 0.42);
+    const ring = new THREE.Mesh(chargeRingGeo, glowMat);
+    ring.position.set(side * 0.04, 0.02, 0.76);
     const orb = new THREE.Mesh(orbGeo, baseOrbMat.clone());
     disposables.push(orb.material);
-    orb.position.set(side * 0.08, 0.02, 0.8);
-    bay.add(housing, barrel, orb);
-    bay.position.set(side * 0.72, 0.52, -0.15);
+    orb.position.set(side * 0.04, 0.02, 0.84);
+    bay.add(housing, door, barrel, ring, orb);
+    bay.position.set(side * 0.74, 0.5, -0.35);
     bodyGroup.add(bay);
     return { bay, orb };
   };
@@ -46,38 +61,45 @@ export function attachCarWeapons(
   const left = buildWeaponBay(-1);
   const right = buildWeaponBay(1);
 
+  // Rear-deck pop-up Blue Buster Railgun / Missile Hatch (matches ep 12s & 56s)
   const roofRailgunPod = new THREE.Group();
-  const podBaseGeo = new THREE.BoxGeometry(0.54, 0.2, 0.68);
-  const podBase = new THREE.Mesh(podBaseGeo, bayMat);
+  const podBaseGeo = new THREE.BoxGeometry(0.62, 0.22, 0.72);
+  const podBase = new THREE.Mesh(podBaseGeo, gunMetalMat);
+  const podHatchGeo = new THREE.BoxGeometry(0.66, 0.06, 0.76);
+  const podHatch = new THREE.Mesh(podHatchGeo, doorMat);
+  podHatch.position.set(0, 0.14, -0.05);
+  podHatch.rotation.x = 0.25;
   const podBarrelL = new THREE.Mesh(barrelGeo, glowMat);
-  podBarrelL.position.set(-0.16, 0.04, 0.44);
+  podBarrelL.position.set(-0.17, 0.04, 0.44);
   const podBarrelR = new THREE.Mesh(barrelGeo, glowMat);
-  podBarrelR.position.set(0.16, 0.04, 0.44);
-  roofRailgunPod.add(podBase, podBarrelL, podBarrelR);
-  roofRailgunPod.position.set(0, 0.94, -0.15);
+  podBarrelR.position.set(0.17, 0.04, 0.44);
+  roofRailgunPod.add(podBase, podHatch, podBarrelL, podBarrelR);
+  roofRailgunPod.position.set(0, 0.78, -0.68);
   bodyGroup.add(roofRailgunPod);
-  disposables.push(podBaseGeo);
+  disposables.push(podBaseGeo, podHatchGeo);
 
-  const flameGeo = new THREE.ConeGeometry(0.18, 1.05, 10);
+  // Twin rear Wind Booster flames
+  const flameGeo = new THREE.ConeGeometry(0.18, 1.15, 10);
   flameGeo.rotateX(-Math.PI / 2);
   const flameMat = new THREE.MeshBasicMaterial({
     color: glowColor,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
     blending: THREE.AdditiveBlending,
   });
   disposables.push(flameGeo, flameMat);
 
   const flameL = new THREE.Mesh(flameGeo, flameMat);
-  flameL.position.set(-0.36, 0.34, -2.22);
+  flameL.position.set(-0.38, 0.34, -2.28);
   flameL.visible = false;
   const flameR = new THREE.Mesh(flameGeo, flameMat);
-  flameR.position.set(0.36, 0.34, -2.22);
+  flameR.position.set(0.38, 0.34, -2.28);
   flameR.visible = false;
   bodyGroup.add(flameL, flameR);
 
+  // Power Coin Blue Dragon Rush Aura
   const dragonAura = new THREE.Group();
-  const auraRingGeo = new THREE.TorusGeometry(2.05, 0.11, 10, 28);
+  const auraRingGeo = new THREE.TorusGeometry(2.08, 0.11, 10, 28);
   const auraRingMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
@@ -87,7 +109,7 @@ export function attachCarWeapons(
   const auraGoldMat = new THREE.MeshBasicMaterial({
     color: 0xfacc15,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.8,
     blending: THREE.AdditiveBlending,
   });
   const ring1 = new THREE.Mesh(auraRingGeo, auraRingMat);
