@@ -1303,20 +1303,17 @@ export default function OpenWorld3D({
 
     for (const rx of AVENUE_X) {
       if (rx === 0) {
-        // Leave Safehouse compound (-21..21) clear of asphalt road; add north/south segments + clean driveway
+        // IBD3D House Front: driveway opens onto left-right road (z = 21); north road connects behind; ahead is open rolling hills
         const roadN = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.05, 129)), roadMat);
         roadN.position.set(0, 0.025, -85.5);
         roadN.receiveShadow = true;
-        const roadS = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.05, 129)), roadMat);
-        roadS.position.set(0, 0.025, 85.5);
-        roadS.receiveShadow = true;
         const driveway = new THREE.Mesh(
           trackGeo(new THREE.BoxGeometry(14, 0.04, 19)),
           trackMat(new THREE.MeshLambertMaterial({ color: 0xcbd5e1 }))
         );
         driveway.position.set(0, 0.02, 10.5);
         driveway.receiveShadow = true;
-        scene.add(roadN, roadS, driveway);
+        scene.add(roadN, driveway);
       } else {
         const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.05, 300)), roadMat);
         road.position.set(rx, 0.025, 0);
@@ -1419,7 +1416,7 @@ export default function OpenWorld3D({
     let dIdx = 0;
     for (const rx of AVENUE_X) {
       for (let z = -140; z <= 140; z += 10) {
-        if (rx === 0 && z > -22 && z < 22) continue;
+        if (rx === 0 && z > -22) continue;
         dummy.position.set(rx, 0.072, z);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(1, 1, 1);
@@ -1447,6 +1444,7 @@ export default function OpenWorld3D({
     let zIdx = 0;
     for (const ix of AVENUE_X) {
       for (const iz of AVENUE_Z) {
+        if (ix === 0 && iz === 21) continue;
         for (const sOff of [-3.6, -1.2, 1.2, 3.6]) {
           // North & South crosswalks
           for (const dz of [-7.8, 7.8]) {
@@ -1738,13 +1736,14 @@ export default function OpenWorld3D({
     crownInst.receiveShadow = true;
     layout.treeSpots.forEach((spot, idx) => {
       const s = spot.scale;
-      dummy.position.set(spot.x, 1.4 * s, spot.z);
+      const groundY = getTerrainHeight(spot.x, spot.z);
+      dummy.position.set(spot.x, groundY + 1.4 * s, spot.z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(s, s, s);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(spot.x, 3.9 * s, spot.z);
+      dummy.position.set(spot.x, groundY + 3.9 * s, spot.z);
       dummy.rotation.set(0, idx * 0.6, 0);
       dummy.scale.set(s, s * 1.15, s);
       dummy.updateMatrix();

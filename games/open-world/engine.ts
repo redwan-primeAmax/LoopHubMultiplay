@@ -143,6 +143,21 @@ function smoothstep01(t: number): number {
  * and railway track corridor completely flat at y = 0.
  */
 export function getTerrainHeight(x: number, z: number): number {
+  // Safehouse Front Rolling Hill Park (across the z = 21 front road, between x = -14.5..14.5)
+  if (Math.abs(x) < 14.5 && z > 28 && z < 156) {
+    // Keep cross-avenues z = 63 and z = 105 flat
+    const dRoadZ = Math.min(Math.abs(z - 21), Math.abs(z - 63), Math.abs(z - 105));
+    const dSideX = 14.5 - Math.abs(x);
+    const dFront = z - 28;
+    const dBack = 156 - z;
+    const parkClear = Math.min(dRoadZ - 7.0, dSideX, dFront, dBack);
+    if (parkClear > 0.01) {
+      const b = smoothstep01(parkClear / 6.0);
+      const w = 0.65 + 0.55 * Math.sin(x * 0.22) * Math.cos(z * 0.14) + 0.35 * Math.sin(z * 0.09);
+      return Math.max(0, w) * 2.4 * b;
+    }
+  }
+
   // Distance outside flat city road & building grid (x: -104..116, z: -144..136)
   const dxCity = Math.max(0, Math.max(-104 - x, x - 116));
   const dzCity = Math.max(0, Math.max(-144 - z, z - 136));
@@ -574,7 +589,7 @@ export function generateCityLayout(seed: number): CityLayout {
   for (const ax of AVENUE_X) {
     for (let z = -120; z <= 120; z += 24) {
       if (AVENUE_Z.some((az) => Math.abs(z - az) < 8.5)) continue;
-      if (Math.abs(ax) < 2 && z > -18 && z < 16) continue;
+      if (ax === 0 && z > -22) continue;
       if (Math.abs(ax) === 21 && z === 0) {
         if (ax === -21) pushLamp(ax - 7.6, z, Math.PI / 2);
         if (ax === 21) pushLamp(ax + 7.6, z, -Math.PI / 2);
@@ -590,6 +605,20 @@ export function generateCityLayout(seed: number): CityLayout {
       pushLamp(x, az - 7.6, 0);
       pushLamp(x, az + 7.6, Math.PI);
     }
+  }
+
+  // Safehouse Front Rolling Hill Park Trees (visible right outside the gate)
+  for (const [tx, tz, sc] of [
+    [-9.5, 39, 1.15],
+    [10.2, 42, 1.25],
+    [-6.0, 50, 1.05],
+    [8.0, 52, 1.2],
+    [-10.5, 80, 1.3],
+    [9.5, 84, 1.15],
+    [-7.5, 126, 1.25],
+    [8.5, 130, 1.2],
+  ] as const) {
+    treeSpots.push({ x: tx, z: tz, scale: sc, variant: Math.abs(Math.round(tx)) % 2 });
   }
 
   // Dino Park + Rural Village + Outer Perimeter Trees
