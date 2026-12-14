@@ -96,18 +96,8 @@ export function createBaperSceneRuntime(
   road.rotation.x = -Math.PI / 2;
   scene.add(road);
 
-  const footpathGeo = new THREE.BoxGeometry(4.4, 0.18, 420);
-  const curbStripeGeo = new THREE.BoxGeometry(0.45, 0.22, 420);
-  for (const sx of [-17.8, 17.8]) {
-    const fp = new THREE.Mesh(footpathGeo, pool.footpathMat);
-    fp.position.set(sx, 0.09, 0);
-    scene.add(fp);
-  }
-  for (const cx of [-15.65, 15.65]) {
-    const cs = new THREE.Mesh(curbStripeGeo, pool.curbStripeMat);
-    cs.position.set(cx, 0.11, 0);
-    scene.add(cs);
-  }
+  const footpathGeo = new THREE.BoxGeometry(4.4, 0.18, 30);
+  const curbStripeGeo = new THREE.BoxGeometry(0.45, 0.22, 30);
   extraDisposables.push(() => {
     groundGeo.dispose(); groundMat.dispose();
     roadGeo.dispose(); roadMat.dispose();
@@ -166,6 +156,11 @@ export function createBaperSceneRuntime(
     if (isIntersection) {
       seg.add(createCrossroadBlock(pool, isFourWay, extraDisposables));
       if (isTwoRoad) {
+        const fpL = new THREE.Mesh(footpathGeo, pool.footpathMat);
+        fpL.position.set(-17.8, 0.09, 0);
+        const csL = new THREE.Mesh(curbStripeGeo, pool.curbStripeMat);
+        csL.position.set(-15.65, 0.11, 0);
+        seg.add(fpL, csL);
         for (const subZ of [-7.5, 7.5]) {
           const bL = createDhakaSideBuilding(pool, Math.floor(z / 30) + (subZ > 0 ? 1 : 2), -1, extraDisposables);
           bL.position.set(-25.2, 0, subZ);
@@ -173,6 +168,16 @@ export function createBaperSceneRuntime(
         }
       }
     } else {
+      for (const sx of [-17.8, 17.8]) {
+        const fp = new THREE.Mesh(footpathGeo, pool.footpathMat);
+        fp.position.set(sx, 0.09, 0);
+        seg.add(fp);
+      }
+      for (const cx of [-15.65, 15.65]) {
+        const cs = new THREE.Mesh(curbStripeGeo, pool.curbStripeMat);
+        cs.position.set(cx, 0.11, 0);
+        seg.add(cs);
+      }
       // Zero-gap continuous buildings (2 x 15m per 30m segment) + footpath shops, umbrellas & poles
       const treeL = createDhakaTreeAndLamp(pool, (z / 30) % 3 === 0);
       treeL.position.set(-19.0, 0.16, 11);

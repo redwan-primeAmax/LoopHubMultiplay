@@ -450,7 +450,8 @@ export function createDhakaSideBuilding(
   );
 
   // Bengali shop signboard mounted flush on the shopfront fascia
-  const [bg, border, label] = DHAKA_SHOP_SIGNS[seed % DHAKA_SHOP_SIGNS.length];
+  const sIdx = Math.abs(Math.floor(seed));
+  const [bg, border, label] = DHAKA_SHOP_SIGNS[sIdx % DHAKA_SHOP_SIGNS.length];
   const tex = makeCanvasLabelTexture(bg, border, label);
   const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
   const geo = new THREE.PlaneGeometry(11.0, 1.45);
@@ -540,24 +541,37 @@ export function createCrossroadBlock(
   const g = new THREE.Group();
   const crossRoadMat = pool.getPaintMat('#475569');
   const zebraMat = pool.getPaintMat('#f8fafc');
-  // Cross-street asphalt (4-way goes both sides, 2-road goes right side)
-  if (isFourWay) {
-    addBox(g, pool, crossRoadMat, 130, 0.24, 21, 0, 0.1, 0);
-  } else {
-    addBox(g, pool, crossRoadMat, 65, 0.24, 21, 32.5, 0.1, 0);
+  const branches = isFourWay ? [-1, 1] : [1];
+  for (const dir of branches) {
+    // Flush side-street asphalt starting right at main road edge (x = ±15.6..75)
+    addBox(g, pool, crossRoadMat, 60, 0.04, 20, dir * 45.6, -0.015, 0);
+    // Side-street footpaths & yellow-black curbs along the crossroad edges
+    for (const sz of [-12.2, 12.2]) {
+      addBox(g, pool, pool.footpathMat, 60, 0.18, 4.4, dir * 45.6, 0.09, sz);
+      addBox(g, pool, pool.curbStripeMat, 60, 0.22, 0.45, dir * 45.6, 0.11, sz > 0 ? 10.0 : -10.0);
+    }
+    // Dashed center line down the side street
+    for (let dx = 22; dx <= 64; dx += 10) {
+      addBox(g, pool, zebraMat, 5.5, 0.03, 0.22, dir * dx, 0.02, 0);
+    }
+    // Zebra crosswalk on side street entrance
+    for (let kz = -4; kz <= 4; kz++) {
+      if (kz === 0) continue;
+      addBox(g, pool, zebraMat, 3.0, 0.03, 0.85, dir * 17.6, 0.02, kz * 2.0);
+    }
   }
-  // White zebra crosswalk stripes on main road approaches
+  // White zebra crosswalk stripes on main road approaches (flush with asphalt)
   for (let zi = -6; zi <= 6; zi++) {
     if (zi === 0) continue;
-    addBox(g, pool, zebraMat, 0.9, 0.05, 3.4, zi * 2.1, 0.04, -12.2);
-    addBox(g, pool, zebraMat, 0.9, 0.05, 3.4, zi * 2.1, 0.04, 12.2);
+    addBox(g, pool, zebraMat, 0.85, 0.03, 3.2, zi * 2.1, 0.02, -12.4);
+    addBox(g, pool, zebraMat, 0.85, 0.03, 3.2, zi * 2.1, 0.02, 12.4);
   }
-  // Side-street receding buildings so cross-roads look deep & real
-  for (const sx of isFourWay ? [-36, 36] : [36]) {
-    for (const sz of [-15, 15]) {
-      const sb = createDhakaSideBuilding(pool, Math.abs(sx + sz) + 2, sz < 0 ? 1 : -1, disposables);
+  // Side-street receding buildings
+  for (const dir of branches) {
+    for (const sz of [-20.2, 20.2]) {
+      const sb = createDhakaSideBuilding(pool, Math.floor(Math.abs(dir * 35 + sz)), sz < 0 ? 1 : -1, disposables);
       sb.rotation.y = Math.PI / 2;
-      sb.position.set(sx, 0, sz);
+      sb.position.set(dir * 34, 0, sz);
       g.add(sb);
     }
   }
