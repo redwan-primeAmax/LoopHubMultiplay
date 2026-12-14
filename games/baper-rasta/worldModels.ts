@@ -377,14 +377,30 @@ export function createDhakaLandmarks(pool: BaperModelPool): DhakaLandmarkEntry[]
       addBox(g, pool, pool.getPaintMat('#0284c7'), 34, 1.8, 4.5, 0, 12.5, 0);
       addBox(g, pool, pool.chromeMat, 2.2, 13, 2.2, -16.5, 6.5, 0);
       addBox(g, pool, pool.chromeMat, 2.2, 13, 2.2, 16.5, 6.5, 0);
-    } else if (zone.id === 'jatrabari') {
-      addBox(g, pool, pool.getPaintMat('#64748b'), 36, 2.2, 6, 0, 12.2, 0);
-      addBox(g, pool, pool.getPaintMat('#475569'), 3.2, 13, 3.2, -16.5, 6.5, 0);
-      addBox(g, pool, pool.getPaintMat('#475569'), 3.2, 13, 3.2, 16.5, 6.5, 0);
-    } else {
+    } else if (zone.id === 'padma_bridge') {
+      addBox(g, pool, pool.getPaintMat('#1e3a8a'), 36, 2.4, 5.5, 0, 12.8, 0);
+      addBox(g, pool, pool.getPaintMat('#94a3b8'), 2.8, 13.5, 2.8, -16.5, 6.7, 0);
+      addBox(g, pool, pool.getPaintMat('#94a3b8'), 2.8, 13.5, 2.8, 16.5, 6.7, 0);
+    } else if (zone.id === 'chattogram') {
+      addBox(g, pool, pool.getPaintMat('#0284c7'), 34, 2.0, 4.0, 0, 11.4, 0);
+      addBox(g, pool, pool.getPaintMat('#facc15'), 2.2, 11.5, 2.2, -16.2, 5.7, 0);
+      addBox(g, pool, pool.getPaintMat('#facc15'), 2.2, 11.5, 2.2, 16.2, 5.7, 0);
+    } else if (zone.id === 'sylhet') {
+      addBox(g, pool, pool.getPaintMat('#991b1b'), 34, 2.2, 4.2, 0, 11.2, 0);
+      addBox(g, pool, pool.getPaintMat('#7f1d1d'), 2.4, 11.5, 2.4, -16.2, 5.7, 0);
+      addBox(g, pool, pool.getPaintMat('#7f1d1d'), 2.4, 11.5, 2.4, 16.2, 5.7, 0);
+    } else if (zone.id === 'khulna') {
+      addBox(g, pool, pool.getPaintMat('#14532d'), 32, 2.0, 3.8, 0, 11.0, 0);
+      addBox(g, pool, pool.getPaintMat('#78350f'), 2.0, 11.2, 2.0, -15.8, 5.6, 0);
+      addBox(g, pool, pool.getPaintMat('#78350f'), 2.0, 11.2, 2.0, 15.8, 5.6, 0);
+    } else if (zone.id === 'mymensingh') {
+      addBox(g, pool, pool.getPaintMat('#fef3c7'), 22, 9.5, 16, -30, 4.8, 0);
+      addBox(g, pool, pool.getPaintMat('#b91c1c'), 23, 1.4, 17, -30, 9.8, 0);
       addBox(g, pool, pool.getPaintMat('#7f1d1d'), 28, 1.6, 3.2, 0, 9.8, 0);
-      addBox(g, pool, pool.getPaintMat('#991b1b'), 1.6, 10, 1.6, -14.2, 5, 0);
-      addBox(g, pool, pool.getPaintMat('#991b1b'), 1.6, 10, 1.6, 14.2, 5, 0);
+    } else {
+      addBox(g, pool, pool.getPaintMat('#065f46'), 30, 1.8, 3.5, 0, 10.6, 0);
+      addBox(g, pool, pool.getPaintMat('#047857'), 1.8, 10.8, 1.8, -15.0, 5.4, 0);
+      addBox(g, pool, pool.getPaintMat('#047857'), 1.8, 10.8, 1.8, 15.0, 5.4, 0);
     }
     disposables.push(addBoard(g, '#065f46', '#f8fafc', `${zone.bn} · ${zone.name}`, zone.landmarkBn, 0, 11.8, 16, 0, 13, 3.6));
     const bb = SATIRICAL_BILLBOARDS[idx % SATIRICAL_BILLBOARDS.length];

@@ -17,7 +17,7 @@ import {
   ZONE_BY_ID,
 } from './types';
 
-export const BAPER_LOOP_LEN = 1680;
+export const BAPER_LOOP_LEN = 3360;
 export const BAPER_ROUND_SECONDS = 120;
 export const ROAD_HALF_WIDTH = 15.6;
 export const DIVIDER_HALF_WIDTH = 1.05;
@@ -73,7 +73,7 @@ function mulberry32(seed: number): () => number {
 
 export interface BaperWorldInitOptions {
   mode?: BaperGameMode;
-  startZone?: BaperZoneId;
+  startZone?: BaperZoneId | 'random';
   timeOfDay?: DhakaTimeOfDay;
   weatherKind?: DhakaWeatherKind;
 }
@@ -86,7 +86,8 @@ export function createInitialBaperWorld(
   const rand = mulberry32(seed + 771);
   const mode: BaperGameMode = options.mode || 'free_roam';
   const challenge = SHOWCASE_CHALLENGES.find((c) => c.id === mode);
-  const startZone: BaperZoneId = challenge?.startZone || options.startZone || 'shahbagh';
+  const pickedRandom = DHAKA_ZONES[Math.floor(rand() * DHAKA_ZONES.length)].id;
+  const startZone: BaperZoneId = challenge?.startZone || (options.startZone === 'random' || !options.startZone ? pickedRandom : options.startZone);
   const baseSpawnZ = ZONE_BY_ID[startZone]?.spawnZ ?? 1640;
   const timeOfDay: DhakaTimeOfDay = options.timeOfDay || 'noon';
   const weatherKind: DhakaWeatherKind = options.weatherKind || 'clear';
@@ -167,7 +168,7 @@ export function createInitialBaperWorld(
   const busColors = ['#e11d48', '#ec4899', '#16a34a', '#2563eb', '#ea580c'];
   const carColors = ['#e2e8f0', '#38bdf8', '#facc15', '#c084fc', '#fb7185'];
 
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < 42; i++) {
     const roll = rand();
     let kind: TrafficKind =
       roll < 0.2 ? 'bus' : roll < 0.34 ? 'truck' : roll < 0.56 ? 'rickshaw' : roll < 0.78 ? 'car' : 'bike';
@@ -175,7 +176,7 @@ export function createInitialBaperWorld(
     const onWrongLane = rand() < 0.45;
     const laneX = onWrongLane ? -(3.4 + rand() * 9.5) : 3.4 + rand() * 9.5;
     const dir: 1 | -1 = onWrongLane ? 1 : -1;
-    const z = wrapZ(i * (BAPER_LOOP_LEN / 28) + rand() * 24);
+    const z = wrapZ(i * (BAPER_LOOP_LEN / 42) + rand() * 24);
     traffic.push({
       id: `tf_${i}`,
       kind,
@@ -230,33 +231,33 @@ export function createInitialBaperWorld(
     props.push({ id: `bribe_${i}`, kind: 'bribe_bay', x: 13.1, z: wrapZ(1500 - i * 270), smashed: false, respawnTimer: 0 });
   }
   const pedShirts = ['#38bdf8', '#f43f5e', '#facc15', '#4ade80', '#c084fc', '#fb923c', '#f8fafc'];
-  // 24 footpath walkers in natural clusters
-  for (let i = 0; i < 24; i++) {
+  // 32 footpath walkers in natural clusters across all 12 Bangladesh regions
+  for (let i = 0; i < 32; i++) {
     const onLeft = i % 2 === 0;
-    const clusterZ = wrapZ(1640 - Math.floor(i / 2) * 135 - (i % 2) * 9);
+    const clusterZ = wrapZ(3300 - Math.floor(i / 2) * 205 - (i % 2) * 11);
     props.push({
       id: `ped_walk_${i}`,
       kind: 'pedestrian',
-      x: onLeft ? -(16.3 + rand() * 1.9) : 16.3 + rand() * 1.9,
+      x: onLeft ? -(16.2 + rand() * 2.0) : 16.2 + rand() * 2.0,
       z: clusterZ,
       smashed: false,
       respawnTimer: 0,
       color: pedShirts[i % pedShirts.length],
-      speed: (i % 3 === 0 ? -1 : 1) * (1.4 + rand() * 0.8),
+      speed: (i % 3 === 0 ? -1 : 1) * (1.4 + rand() * 0.9),
     });
   }
-  // 12 jaywalkers crossing unpredictably around markets/crossings (not everywhere)
-  const jayZones = [1590, 1440, 1270, 1080, 910, 740, 560, 390, 210, 90, 1510, 620];
-  for (let i = 0; i < 12; i++) {
+  // 16 rule-breaking jaywalkers crossing unpredictably around markets & junctions
+  const jayZones = [3270, 3000, 2720, 2440, 2160, 1880, 1600, 1320, 1040, 760, 480, 200, 3150, 2580, 1740, 890];
+  for (let i = 0; i < 16; i++) {
     props.push({
       id: `ped_jay_${i}`,
       kind: 'pedestrian',
-      x: (i % 2 === 0 ? -1 : 1) * (3.5 + rand() * 10),
+      x: (i % 2 === 0 ? -1 : 1) * (3.2 + rand() * 10.5),
       z: wrapZ(jayZones[i]),
       smashed: false,
       respawnTimer: 0,
       color: pedShirts[(i + 2) % pedShirts.length],
-      speed: (i % 2 === 0 ? 1 : -1) * (2.2 + rand() * 1.1),
+      speed: (i % 2 === 0 ? 1 : -1) * (2.1 + rand() * 1.2),
     });
   }
   // Jatrabari potholes & manholes + Dhaka street events (oborodh, fota, thief)

@@ -78,9 +78,10 @@ export default function BaperRasta3D({
   const [muted, setMuted] = useState(false);
   const [beatOn, setBeatOn] = useState(false);
   const [showGarage, setShowGarage] = useState(false);
-  const [showStandMenu, setShowStandMenu] = useState(false);
+  const [showStandMenu, setShowStandMenu] = useState(true);
   const [showTouchEditor, setShowTouchEditor] = useState(false);
-  const [selectedZone, setSelectedZone] = useState<BaperZoneId>('shahbagh');
+  const [selectedZone, setSelectedZone] = useState<BaperZoneId | 'random'>('random');
+  const [returnToStartAfterGarage, setReturnToStartAfterGarage] = useState(false);
   const [timeOfDay, setTimeOfDay] = useState<DhakaTimeOfDay>('noon');
   const [weatherKind, setWeatherKind] = useState<DhakaWeatherKind>('clear');
   const [crashSnapshotUrl, setCrashSnapshotUrl] = useState<string | null>(null);
@@ -301,7 +302,7 @@ export default function BaperRasta3D({
   const localPlayer = snap.players.find((pl) => pl.id === localPlayerId) || snap.players[0];
   const zoneInfo = getDhakaZoneForZ(localPlayer?.z ?? 1640);
 
-  const handleStartMode = (mode: BaperGameMode, zone: BaperZoneId) => {
+  const handleStartMode = (mode: BaperGameMode, zone: BaperZoneId | 'random') => {
     coinsCommittedRef.current = false;
     setCrashSnapshotUrl(null);
     setSelectedZone(zone);
@@ -395,7 +396,7 @@ export default function BaperRasta3D({
             accentHex={localPlayer?.color || '#22c55e'}
             lang={lang}
             onUpdateProfile={setProfile}
-            onClose={() => setShowGarage(false)}
+            onClose={() => { setShowGarage(false); if (returnToStartAfterGarage) { setReturnToStartAfterGarage(false); setShowStandMenu(true); } }}
           />
         )}
 
@@ -405,6 +406,7 @@ export default function BaperRasta3D({
             timeOfDay={timeOfDay}
             weatherKind={weatherKind}
             dailyTasks={dailyTasks}
+            profile={profile}
             lang={lang}
             isHost={isHost}
             onSelectZone={setSelectedZone}
@@ -422,7 +424,7 @@ export default function BaperRasta3D({
               setDailyTasks(nd);
             }}
             onStartMode={handleStartMode}
-            onOpenGarage={() => { setShowStandMenu(false); setShowGarage(true); }}
+            onOpenGarage={() => { setShowStandMenu(false); setReturnToStartAfterGarage(true); setShowGarage(true); }}
             onClose={() => setShowStandMenu(false)}
           />
         )}

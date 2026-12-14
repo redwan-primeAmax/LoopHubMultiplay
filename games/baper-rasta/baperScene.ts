@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { createStudioRenderer } from '@/lib/three/sceneKit';
 import { BaperGarageLoadout } from './garageProfile';
-import { BAPER_LOOP_LEN, isDividerBreak, wrappedDeltaZ } from './engineInit';
+import { BAPER_LOOP_LEN, wrapZ, wrappedDeltaZ } from './engineInit';
+import { buildProceduralChunk, StreamedChunk } from './bangladeshBiomes';
 import { createBaperModelPool } from './modelPool';
 import { createTrafficMesh } from './trafficModels';
 import {
@@ -14,11 +15,6 @@ import { createPlayerAutoMesh, PlayerAutoHandle } from './vehicleModels';
 import {
   createAngryMobGroup,
   createDhakaLandmarks,
-  createDhakaSideBuilding,
-  createDhakaTreeAndLamp,
-  createCrossroadBlock,
-  createFootpathCluster,
-  createStreetBunting,
   createElectricPoleMesh,
   createMetroTrainMesh,
   createPedestrianMesh,
@@ -87,7 +83,7 @@ export function createBaperSceneRuntime(
   const groundGeo = new THREE.PlaneGeometry(320, 440);
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.05;
+  ground.position.y = -0.45;
   scene.add(ground);
 
   const roadMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.88 });
@@ -105,109 +101,11 @@ export function createBaperSceneRuntime(
     sunDiscGeo.dispose(); sunDiscMat.dispose();
   });
 
-  // Moving loop road strips (divider, dashed lines, Ekushey metro viaduct, footpath trees & Dhaka buildings)
-  const loopSegs: Array<{ worldZ: number; group: THREE.Group }> = [];
-  const divMat = pool.getPaintMat('#facc15');
-  const dashMat = pool.getPaintMat('#f8fafc');
-  const pierMat = pool.getPaintMat('#d6d3d1');
-  const ekusheyRed = pool.getPaintMat('#dc2626');
-  const ekusheyGreen = pool.getPaintMat('#059669');
-  for (let z = 0; z < BAPER_LOOP_LEN; z += 30) {
-    const seg = new THREE.Group();
-    const isFourWay = z % 180 === 0;
-    const isTwoRoad = z % 180 === 90;
-    const isIntersection = isFourWay || isTwoRoad;
-
-    if (!isDividerBreak(z) && !isIntersection) {
-      const div = new THREE.Mesh(pool.unitBox, pool.curbStripeMat);
-      div.scale.set(1.2, 0.48, 22);
-      div.position.set(0, 0.24, 0);
-      seg.add(div);
-      for (const bz of [-7, 7]) {
-        const bush = new THREE.Mesh(pool.unitSphere, pool.treeLeafMat);
-        bush.scale.set(0.95, 0.72, 1.4);
-        bush.position.set(0, 0.68, bz);
-        seg.add(bush);
-      }
-    }
-    for (const lx of [-8.2, -4.1, 4.1, 8.2]) {
-      const dash = new THREE.Mesh(pool.unitBox, dashMat);
-      dash.scale.set(0.18, 0.03, 9);
-      dash.position.set(lx, 0.02, 0);
-      seg.add(dash);
-    }
-    const pier = new THREE.Mesh(pool.unitBox, pierMat);
-    pier.scale.set(1.45, 9.6, 1.45);
-    pier.position.set(0, 4.8, 0);
-    seg.add(pier);
-    const mural = new THREE.Mesh(pool.unitBox, pool.metroMuralMat);
-    mural.scale.set(1.52, 3.6, 1.52);
-    mural.position.set(0, 3.2, 0);
-    seg.add(mural);
-    const band = new THREE.Mesh(pool.unitBox, (z / 30) % 2 === 0 ? ekusheyGreen : ekusheyRed);
-    band.scale.set(1.54, 0.6, 1.54);
-    band.position.set(0, 1.15, 0);
-    seg.add(band);
-    const deck = new THREE.Mesh(pool.unitBox, pierMat);
-    deck.scale.set(4.8, 0.85, 30);
-    deck.position.set(0, 9.9, 0);
-    seg.add(deck);
-
-    if (isIntersection) {
-      seg.add(createCrossroadBlock(pool, isFourWay, extraDisposables));
-      if (isTwoRoad) {
-        const fpL = new THREE.Mesh(footpathGeo, pool.footpathMat);
-        fpL.position.set(-17.8, 0.09, 0);
-        const csL = new THREE.Mesh(curbStripeGeo, pool.curbStripeMat);
-        csL.position.set(-15.65, 0.11, 0);
-        seg.add(fpL, csL);
-        for (const subZ of [-7.5, 7.5]) {
-          const bL = createDhakaSideBuilding(pool, Math.floor(z / 30) + (subZ > 0 ? 1 : 2), -1, extraDisposables);
-          bL.position.set(-25.2, 0, subZ);
-          seg.add(bL);
-        }
-      }
-    } else {
-      for (const sx of [-17.8, 17.8]) {
-        const fp = new THREE.Mesh(footpathGeo, pool.footpathMat);
-        fp.position.set(sx, 0.09, 0);
-        seg.add(fp);
-      }
-      for (const cx of [-15.65, 15.65]) {
-        const cs = new THREE.Mesh(curbStripeGeo, pool.curbStripeMat);
-        cs.position.set(cx, 0.11, 0);
-        seg.add(cs);
-      }
-      // Zero-gap continuous buildings (2 x 15m per 30m segment) + footpath shops, umbrellas & poles
-      const treeL = createDhakaTreeAndLamp(pool, (z / 30) % 3 === 0);
-      treeL.position.set(-19.0, 0.16, 11);
-      const treeR = createDhakaTreeAndLamp(pool, (z / 30) % 4 === 1);
-      treeR.position.set(19.0, 0.16, -11);
-      seg.add(treeL, treeR);
-
-      const fpL = createFootpathCluster(pool, Math.floor(z / 30) + 1, -1);
-      fpL.position.set(-17.4, 0.18, -3);
-      const fpR = createFootpathCluster(pool, Math.floor(z / 30) + 2, 1);
-      fpR.position.set(17.4, 0.18, 3);
-      seg.add(fpL, fpR);
-
-      for (const subZ of [-7.5, 7.5]) {
-        const bL = createDhakaSideBuilding(pool, Math.floor(z / 15) + (subZ > 0 ? 3 : 5), -1, extraDisposables);
-        bL.position.set(-25.2, 0, subZ);
-        seg.add(bL);
-        const bR = createDhakaSideBuilding(pool, Math.floor(z / 15) + (subZ > 0 ? 7 : 9), 1, extraDisposables);
-        bR.position.set(25.2, 0, subZ);
-        seg.add(bR);
-      }
-      if (z % 60 === 30) {
-        const bunting = createStreetBunting(pool);
-        bunting.position.set(0, 0, 0);
-        seg.add(bunting);
-      }
-    }
-    scene.add(seg);
-    loopSegs.push({ worldZ: z, group: seg });
-  }
+  // On-demand seeded procedural Bangladesh chunk streaming (12 active 30m chunks around player)
+  const CHUNK_LEN = 30;
+  const TOTAL_CHUNKS = Math.round(BAPER_LOOP_LEN / CHUNK_LEN);
+  const activeChunks = new Map<number, StreamedChunk>();
+  const worldSeed = 202607;
 
   // Landmarks + Metro Train + Planes
   const landmarks = createDhakaLandmarks(pool);
@@ -326,11 +224,35 @@ export function createBaperSceneRuntime(
       const localP = snap.players.find((pl) => pl.id === localPlayerId) || snap.players[0];
       const refZ = localP.z;
 
-      loopSegs.forEach((seg) => {
-        const rz = wrappedDeltaZ(seg.worldZ, refZ);
-        seg.group.visible = Math.abs(rz) < 175;
-        seg.group.position.z = rz;
-      });
+      const centerChunk = Math.floor(wrapZ(refZ) / CHUNK_LEN);
+      const neededChunks = new Set<number>();
+      for (let off = -5; off <= 6; off++) {
+        neededChunks.add(((centerChunk + off) % TOTAL_CHUNKS + TOTAL_CHUNKS) % TOTAL_CHUNKS);
+      }
+      for (const [cIdx, chunk] of activeChunks.entries()) {
+        if (!neededChunks.has(cIdx)) {
+          scene.remove(chunk.group);
+          chunk.dispose();
+          activeChunks.delete(cIdx);
+        }
+      }
+      for (const cIdx of neededChunks) {
+        let chunk = activeChunks.get(cIdx);
+        if (!chunk) {
+          chunk = buildProceduralChunk(pool, cIdx, worldSeed, footpathGeo, curbStripeGeo);
+          scene.add(chunk.group);
+          activeChunks.set(cIdx, chunk);
+        }
+        const rz = wrappedDeltaZ(chunk.worldZ, refZ);
+        chunk.group.visible = Math.abs(rz) < 185;
+        chunk.group.position.z = rz;
+        for (const w of chunk.walkers) {
+          const zOff = (((elapsedMs * 0.001 * w.speed * w.dir + w.phase) % 24) + 24) % 24 - 12;
+          const bobY = 0.18 + Math.abs(Math.sin(elapsedMs * 0.009 + w.phase)) * 0.12;
+          w.mesh.position.set(w.baseX, bobY, zOff);
+          w.mesh.rotation.y = w.dir > 0 ? 0 : Math.PI;
+        }
+      }
       landmarks.forEach((lm) => {
         const rz = wrappedDeltaZ(lm.worldZ, refZ);
         lm.group.visible = Math.abs(rz) < 210;
@@ -464,6 +386,8 @@ export function createBaperSceneRuntime(
       playerMeshes.forEach((e) => e.dispose());
       trafficMeshes.forEach((e) => e.dispose());
       propMeshes.forEach((e) => e.dispose());
+      activeChunks.forEach((c) => c.dispose());
+      activeChunks.clear();
       landmarks.forEach((e) => e.dispose());
       metro.dispose();
       mob.dispose();

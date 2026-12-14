@@ -29,8 +29,14 @@ export type BaperZoneId =
   | 'gulistan'
   | 'mirpur10'
   | 'uttara'
-  | 'jatrabari'
-  | 'mohammadpur';
+  | 'padma_bridge'
+  | 'chattogram'
+  | 'sylhet'
+  | 'rajshahi'
+  | 'khulna'
+  | 'barishal'
+  | 'rangpur'
+  | 'mymensingh';
 
 export type BaperGameMode =
   | 'free_roam'
@@ -227,7 +233,7 @@ export interface BaperInput {
   setWeatherKind?: DhakaWeatherKind;
   startMode?: {
     mode: BaperGameMode;
-    zone: BaperZoneId;
+    zone: BaperZoneId | 'random';
     seq: number;
   };
   haggleChoice?: { action: 'accept' | 'haggle' | 'decline'; seq: number };
