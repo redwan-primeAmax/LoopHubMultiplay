@@ -201,58 +201,80 @@ export function createProceduralHeroCharacter(
   headGroup.add(shades, cyberVisor, bikerMask);
   bodyRoot.add(headGroup);
 
-  // Articulated Left & Right Legs
-  const legGeo = new THREE.BoxGeometry(0.17, 0.72, 0.19);
-  const shoeGeo = new THREE.BoxGeometry(0.18, 0.14, 0.26);
+  // Articulated Left & Right Legs (Thigh + Knee/Shin + Shoe)
+  const thighGeo = new THREE.BoxGeometry(0.17, 0.38, 0.19);
+  const shinGeo = new THREE.BoxGeometry(0.155, 0.36, 0.175);
+  const shoeGeo = new THREE.BoxGeometry(0.18, 0.13, 0.26);
 
   const legL = new THREE.Group();
   legL.position.set(-0.12, 0.82, 0);
-  const legMeshL = new THREE.Mesh(legGeo, pantsMat);
-  legMeshL.position.y = -0.36;
+  const thighMeshL = new THREE.Mesh(thighGeo, pantsMat);
+  thighMeshL.position.y = -0.19;
+  const shinL = new THREE.Group();
+  shinL.position.set(0, -0.36, 0);
+  const shinMeshL = new THREE.Mesh(shinGeo, pantsMat);
+  shinMeshL.position.y = -0.18;
   const shoeL = new THREE.Mesh(shoeGeo, shoeMat);
-  shoeL.position.set(0, -0.74, -0.04);
-  legL.add(legMeshL, shoeL);
+  shoeL.position.set(0, -0.38, -0.04);
+  shinL.add(shinMeshL, shoeL);
+  legL.add(thighMeshL, shinL);
 
   const legR = new THREE.Group();
   legR.position.set(0.12, 0.82, 0);
-  const legMeshR = new THREE.Mesh(legGeo, pantsMat);
-  legMeshR.position.y = -0.36;
+  const thighMeshR = new THREE.Mesh(thighGeo, pantsMat);
+  thighMeshR.position.y = -0.19;
+  const shinR = new THREE.Group();
+  shinR.position.set(0, -0.36, 0);
+  const shinMeshR = new THREE.Mesh(shinGeo, pantsMat);
+  shinMeshR.position.y = -0.18;
   const shoeR = new THREE.Mesh(shoeGeo, shoeMat);
-  shoeR.position.set(0, -0.74, -0.04);
-  legR.add(legMeshR, shoeR);
+  shoeR.position.set(0, -0.38, -0.04);
+  shinR.add(shinMeshR, shoeR);
+  legR.add(thighMeshR, shinR);
 
   bodyRoot.add(legL, legR);
 
-  // Articulated Left & Right Arms + Weapon Attachments
-  const armGeo = new THREE.BoxGeometry(0.14, 0.56, 0.16);
-  const handGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
+  // Articulated Left & Right Arms (UpperArm + Elbow/Forearm + Hand + Weapon)
+  const upperArmGeo = new THREE.BoxGeometry(0.14, 0.29, 0.16);
+  const forearmGeo = new THREE.BoxGeometry(0.125, 0.27, 0.145);
+  const handGeo = new THREE.BoxGeometry(0.115, 0.115, 0.115);
 
   const armL = new THREE.Group();
   armL.position.set(-0.32, 1.42, 0);
-  const armMeshL = new THREE.Mesh(armGeo, jacketMat);
-  armMeshL.position.y = -0.26;
+  const upperArmL = new THREE.Mesh(upperArmGeo, jacketMat);
+  upperArmL.position.y = -0.145;
+  const forearmL = new THREE.Group();
+  forearmL.position.set(0, -0.28, 0);
+  const forearmMeshL = new THREE.Mesh(forearmGeo, jacketMat);
+  forearmMeshL.position.y = -0.135;
   const handL = new THREE.Mesh(handGeo, skinMat);
-  handL.position.y = -0.56;
+  handL.position.y = -0.28;
   const armTatL = new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.22, 0.168), tattooMat);
-  armTatL.position.y = -0.24;
+  armTatL.position.y = -0.14;
   armTatL.visible = false;
-  armL.add(armMeshL, handL, armTatL);
+  forearmL.add(forearmMeshL, handL);
+  armL.add(upperArmL, forearmL, armTatL);
 
   const armR = new THREE.Group();
   armR.position.set(0.32, 1.42, 0);
-  const armMeshR = new THREE.Mesh(armGeo, jacketMat);
-  armMeshR.position.y = -0.26;
+  const upperArmR = new THREE.Mesh(upperArmGeo, jacketMat);
+  upperArmR.position.y = -0.145;
+  const forearmR = new THREE.Group();
+  forearmR.position.set(0, -0.28, 0);
+  const forearmMeshR = new THREE.Mesh(forearmGeo, jacketMat);
+  forearmMeshR.position.y = -0.135;
   const handR = new THREE.Mesh(handGeo, skinMat);
-  handR.position.y = -0.56;
+  handR.position.y = -0.28;
   const armTatR = new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.22, 0.168), tattooMat);
-  armTatR.position.y = -0.24;
+  armTatR.position.y = -0.14;
   armTatR.visible = false;
-  armR.add(armMeshR, handR, armTatR);
+  forearmR.add(forearmMeshR, handR);
+  armR.add(upperArmR, forearmR, armTatR);
 
-  // 3D Weapon Meshes attached to Right Hand
+  // 3D Weapon Meshes attached to Right Forearm/Hand
   const weaponGroup = new THREE.Group();
-  weaponGroup.position.set(0, -0.58, -0.14);
-  armR.add(weaponGroup);
+  weaponGroup.position.set(0, -0.30, -0.14);
+  forearmR.add(weaponGroup);
 
   const woodGunMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
   const darkGunSteelMat = new THREE.MeshStandardMaterial({
@@ -538,42 +560,58 @@ export function createProceduralHeroCharacter(
       bodyRoot.rotation.set(Math.PI / 2, 0, Math.sin(t * 14) * 0.35);
       legL.rotation.set(0.4, 0, -0.35);
       legR.rotation.set(-0.35, 0, 0.35);
+      shinL.rotation.x = -0.5;
+      shinR.rotation.x = -0.3;
       armL.rotation.set(-0.8, 0, -0.6);
       armR.rotation.set(0.6, 0, 0.6);
+      forearmL.rotation.x = 0.4;
+      forearmR.rotation.x = 0.4;
       return;
     }
     bodyRoot.rotation.z = 0;
 
     if (opts?.ridingBike) {
-      bodyRoot.position.y = -0.56;
-      bodyRoot.rotation.x = opts.seatIsDriver === false ? -0.14 : -0.24;
+      bodyRoot.position.y = -0.54;
+      bodyRoot.rotation.x = opts.seatIsDriver === false ? -0.14 : -0.22;
       bodyRoot.rotation.y = 0;
-      legL.rotation.set(0.95, 0, -0.2);
-      legR.rotation.set(0.95, 0, 0.2);
-      armL.rotation.x = opts.seatIsDriver === false ? 0.72 : 1.05;
-      armR.rotation.x = opts.seatIsDriver === false ? 0.72 : 1.05;
+      legL.rotation.set(0.88, 0, -0.24);
+      legR.rotation.set(0.88, 0, 0.24);
+      shinL.rotation.x = -1.12;
+      shinR.rotation.x = -1.12;
+      armL.rotation.set(opts.seatIsDriver === false ? 0.55 : 0.82, 0, -0.08);
+      armR.rotation.set(opts.seatIsDriver === false ? 0.55 : 0.82, 0, 0.08);
+      forearmL.rotation.x = 0.36;
+      forearmR.rotation.x = 0.36;
       return;
     }
 
     if (opts?.ridingCreature) {
-      bodyRoot.position.y = -0.54;
+      bodyRoot.position.y = -0.52;
       bodyRoot.rotation.x = -0.12;
       bodyRoot.rotation.y = 0;
-      legL.rotation.set(0.75, 0, -0.45);
-      legR.rotation.set(0.75, 0, 0.45);
-      armL.rotation.x = 0.92;
-      armR.rotation.x = 0.92;
+      legL.rotation.set(0.72, 0, -0.45);
+      legR.rotation.set(0.72, 0, 0.45);
+      shinL.rotation.x = -0.85;
+      shinR.rotation.x = -0.85;
+      armL.rotation.set(0.75, 0, -0.1);
+      armR.rotation.set(0.75, 0, 0.1);
+      forearmL.rotation.x = 0.38;
+      forearmR.rotation.x = 0.38;
       return;
     }
 
     if (opts?.seatedCar) {
-      bodyRoot.position.y = -0.68;
+      bodyRoot.position.y = -0.66;
       bodyRoot.rotation.x = 0.04;
       bodyRoot.rotation.y = 0;
-      legL.rotation.set(1.42, 0, 0);
-      legR.rotation.set(1.42, 0, 0);
-      armL.rotation.x = opts.seatIsDriver ? 1.15 : 0.48;
-      armR.rotation.x = opts.seatIsDriver ? 1.15 : 0.48;
+      legL.rotation.set(1.38, 0, -0.06);
+      legR.rotation.set(1.38, 0, 0.06);
+      shinL.rotation.x = -1.35;
+      shinR.rotation.x = -1.35;
+      armL.rotation.set(opts.seatIsDriver ? 0.85 : 0.35, 0, -0.08);
+      armR.rotation.set(opts.seatIsDriver ? 0.85 : 0.35, 0, 0.08);
+      forearmL.rotation.x = opts.seatIsDriver ? 0.42 : 0.25;
+      forearmR.rotation.x = opts.seatIsDriver ? 0.42 : 0.25;
       return;
     }
 
@@ -584,37 +622,65 @@ export function createProceduralHeroCharacter(
       bodyRoot.rotation.y = Math.sin(beat * 0.5) * 0.45;
       legL.rotation.set(Math.sin(beat) * 0.45, 0, -0.15);
       legR.rotation.set(-Math.sin(beat) * 0.45, 0, 0.15);
+      shinL.rotation.x = -0.35 - Math.abs(Math.sin(beat)) * 0.35;
+      shinR.rotation.x = -0.35 - Math.abs(Math.cos(beat)) * 0.35;
       armL.rotation.set(-Math.PI * 0.55 + Math.sin(beat * 2) * 0.55, 0, -0.45);
       armR.rotation.set(-Math.PI * 0.55 - Math.sin(beat * 2) * 0.55, 0, 0.45);
+      forearmL.rotation.x = 0.65;
+      forearmR.rotation.x = 0.65;
       return;
     }
 
-    bodyRoot.rotation.x = 0;
-    legL.rotation.z = 0;
-    legR.rotation.z = 0;
-    armL.rotation.z = 0;
-    armR.rotation.z = 0;
     const isMoving = speedNorm > 0.06;
-    const swing = isMoving ? Math.sin(stride) * 0.72 * Math.min(1, speedNorm) : 0;
+    const clampedSpd = Math.min(1, speedNorm);
+    const swing = isMoving ? Math.sin(stride) * 0.78 * clampedSpd : 0;
+    const breath = Math.sin(t * 2.4);
     const bob = isMoving
-      ? Math.abs(Math.cos(stride)) * 0.06 * Math.min(1, speedNorm)
-      : Math.sin(stride * 0.35) * 0.015;
+      ? Math.abs(Math.cos(stride)) * 0.065 * clampedSpd
+      : breath * 0.012;
     bodyRoot.position.y = bob;
+    bodyRoot.rotation.x = isMoving ? -0.07 * clampedSpd : 0;
 
     if (opts?.airborne) {
-      legL.rotation.x = 0.35;
-      legR.rotation.x = -0.35;
-      armL.rotation.x = -0.6;
-      armR.rotation.x = -0.6;
+      legL.rotation.x = 0.42;
+      legR.rotation.x = -0.25;
+      shinL.rotation.x = -0.68;
+      shinR.rotation.x = -0.45;
+      armL.rotation.set(-0.55, 0, -0.25);
+      armR.rotation.set(-0.55, 0, 0.25);
+      forearmL.rotation.x = 0.55;
+      forearmR.rotation.x = 0.55;
       bodyRoot.rotation.y = 0;
-    } else {
-      legL.rotation.x = swing;
-      legR.rotation.x = -swing;
-      armL.rotation.x = -swing * 0.8;
+    } else if (isMoving) {
+      legL.rotation.set(swing, 0, -0.03);
+      legR.rotation.set(-swing, 0, 0.03);
+      shinL.rotation.x = -Math.max(0, -swing) * 0.85 - 0.12;
+      shinR.rotation.x = -Math.max(0, swing) * 0.85 - 0.12;
+
+      armL.rotation.set(-swing * 0.88, 0, -0.07);
+      forearmL.rotation.x = 0.42 + Math.max(0, -swing) * 0.55;
+
       smoothAim += ((opts?.aiming ? 1 : 0) - smoothAim) * Math.min(1, dt * 14);
       smoothPunch += ((opts?.punching ? 1 : 0) - smoothPunch) * Math.min(1, dt * 24);
-      const baseArmR = THREE.MathUtils.lerp(swing * 0.8, 1.48, smoothAim);
-      armR.rotation.x = THREE.MathUtils.lerp(baseArmR, 1.85, smoothPunch);
+      const baseArmR = THREE.MathUtils.lerp(swing * 0.88, 1.32, smoothAim);
+      armR.rotation.set(THREE.MathUtils.lerp(baseArmR, 1.65, smoothPunch), 0, 0.07);
+      forearmR.rotation.x = THREE.MathUtils.lerp(0.42 + Math.max(0, swing) * 0.55, 0.22, Math.max(smoothAim, smoothPunch));
+      bodyRoot.rotation.y = smoothPunch * 0.25;
+    } else {
+      // Natural athletic idle stance with bent elbows (never stiff straight arms)
+      legL.rotation.set(0.03, 0, -0.04);
+      legR.rotation.set(-0.03, 0, 0.04);
+      shinL.rotation.x = -0.06;
+      shinR.rotation.x = -0.04;
+
+      armL.rotation.set(0.08 + breath * 0.025, 0, -0.08);
+      forearmL.rotation.x = 0.32 + breath * 0.03;
+
+      smoothAim += ((opts?.aiming ? 1 : 0) - smoothAim) * Math.min(1, dt * 14);
+      smoothPunch += ((opts?.punching ? 1 : 0) - smoothPunch) * Math.min(1, dt * 24);
+      const idleArmR = THREE.MathUtils.lerp(0.08 - breath * 0.025, 1.32, smoothAim);
+      armR.rotation.set(THREE.MathUtils.lerp(idleArmR, 1.65, smoothPunch), 0, 0.08);
+      forearmR.rotation.x = THREE.MathUtils.lerp(0.32 - breath * 0.03, 0.22, Math.max(smoothAim, smoothPunch));
       bodyRoot.rotation.y = smoothPunch * 0.25;
     }
   };

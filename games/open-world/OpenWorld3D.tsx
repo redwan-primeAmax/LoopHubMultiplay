@@ -58,7 +58,6 @@ import {
   createLabelSprite,
   createStudioRenderer,
 } from '@/lib/three/sceneKit';
-import { AnimatedGlbHandle, instantiateAnimatedGlb, instantiateStaticGlb } from '@/lib/three/glbLibrary';
 import {
   createProceduralHeroCharacter,
   ProceduralCharacterHandle,
@@ -1882,45 +1881,9 @@ export default function OpenWorld3D({
           scene.add(handle.root, hbRoot);
           entry = { handle, lastColor: v.color, lastModSig: '', hbRoot, hb };
           vehicleHandles.set(v.id, entry);
-          // Attach real 3D GLB models for Motorcycles & Tanks asynchronously (cached after first load)
-          const glbVehUrl =
-            v.category === 'tank'
-              ? '/models/tank.glb'
-              : isTwoWheelerCategory(v.category) && v.category !== 'cycle' && v.category !== 'scooter'
-              ? '/models/moto.glb'
-              : null;
-          if (glbVehUrl) {
-            const targetH = v.category === 'tank' ? 2.6 : 1.15;
-            void instantiateStaticGlb(glbVehUrl, { targetHeight: targetH, yawOffset: Math.PI })
-              .then((glbMesh) => {
-                if (disposed || !vehicleHandles.has(v.id)) return;
-                for (const ch of [...handle.chassisPivot.children]) {
-                  if (ch !== handle.underglowMesh && ch !== handle.headlightCones) {
-                    ch.visible = false;
-                  }
-                }
-                for (const wg of [...handle.frontWheelGroups, ...handle.rearWheelGroups]) {
-                  wg.visible = false;
-                }
-                if (v.category !== 'tank') {
-                  const tint = new THREE.Color(v.color);
-                  glbMesh.traverse((obj) => {
-                    if ((obj as THREE.Mesh).isMesh) {
-                      const m = obj as THREE.Mesh;
-                      const mats = Array.isArray(m.material) ? m.material : [m.material];
-                      mats.forEach((mat) => {
-                        const sm = mat as THREE.MeshStandardMaterial;
-                        if (sm && sm.color && sm.color.r + sm.color.g + sm.color.b > 0.45) {
-                          sm.color.lerp(tint, 0.72);
-                        }
-                      });
-                    }
-                  });
-                }
-                handle.chassisPivot.add(glbMesh);
-              })
-              .catch(() => {});
-          }
+          handle.root.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh) obj.castShadow = true;
+          });
         }
         const modSig = v.mods
           ? `${v.color}|${v.mods.finish}|${v.mods.frontWheelScale}|${v.mods.rearWheelScale}|${v.mods.rimStyle}|${v.mods.suspensionLift}|${v.mods.underglow}|${v.mods.underglowColor}|${v.mods.headlightsOn}`
@@ -2017,14 +1980,6 @@ export default function OpenWorld3D({
     };
 
     // Procedural Player Rigs
-    const heroGlbForOutfit = (outfit: OutfitId): string => {
-      if (outfit === 'suit') return '/models/hero-suit.glb';
-      if (outfit === 'swat' || outfit === 'police') return '/models/hero-swat.glb';
-      if (outfit === 'punk' || outfit === 'cyber') return '/models/hero-punk.glb';
-      if (outfit === 'army' || outfit === 'soldier') return '/models/hero-worker.glb';
-      return '/models/hero-casual.glb';
-    };
-
     interface PlayerCharRig {
       container: THREE.Group;
       jetpack: THREE.Group;
@@ -2036,8 +1991,6 @@ export default function OpenWorld3D({
       weapon: WeaponId;
       avatarSig: string;
       char: ProceduralCharacterHandle;
-      glbChar?: AnimatedGlbHandle;
-      glbOutfit?: OutfitId;
     }
     const playerRigs = new Map<string, PlayerCharRig>();
 
@@ -2070,23 +2023,10 @@ export default function OpenWorld3D({
           avatarSig,
           char,
         };
+        char.root.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) obj.castShadow = true;
+        });
         playerRigs.set(p.id, rig);
-        const targetOutfit = p.outfitId;
-        void instantiateAnimatedGlb(heroGlbForOutfit(targetOutfit), {
-          targetHeight: 1.82,
-          yawOffset: Math.PI,
-        })
-          .then((glbHandle) => {
-            if (disposed || !playerRigs.has(p.id) || rig!.outfitId !== targetOutfit) {
-              glbHandle.dispose();
-              return;
-            }
-            rig!.glbChar = glbHandle;
-            rig!.glbOutfit = targetOutfit;
-            rig!.char.root.visible = false;
-            rig!.container.add(glbHandle.root);
-          })
-          .catch(() => {});
       } else {
         if (rig.avatarSig !== avatarSig) {
           rig.avatarSig = avatarSig;
@@ -2095,28 +2035,6 @@ export default function OpenWorld3D({
         if (rig.outfitId !== p.outfitId) {
           rig.outfitId = p.outfitId;
           rig.char.setOutfit(p.outfitId);
-          if (rig.glbChar) {
-            rig.container.remove(rig.glbChar.root);
-            rig.glbChar.dispose();
-            rig.glbChar = undefined;
-          }
-          rig.char.root.visible = true;
-          const nextOutfit = p.outfitId;
-          void instantiateAnimatedGlb(heroGlbForOutfit(nextOutfit), {
-            targetHeight: 1.82,
-            yawOffset: Math.PI,
-          })
-            .then((glbHandle) => {
-              if (disposed || !playerRigs.has(p.id) || rig!.outfitId !== nextOutfit) {
-                glbHandle.dispose();
-                return;
-              }
-              rig!.glbChar = glbHandle;
-              rig!.glbOutfit = nextOutfit;
-              rig!.char.root.visible = false;
-              rig!.container.add(glbHandle.root);
-            })
-            .catch(() => {});
         }
         if (rig.weapon !== p.weapon) {
           rig.weapon = p.weapon;
@@ -2139,7 +2057,6 @@ export default function OpenWorld3D({
         container: THREE.Group;
         kind: WorldCreature['kind'];
         creatureRig?: ProceduralCreatureRig;
-        glbCreature?: AnimatedGlbHandle;
         npcChar?: ProceduralCharacterHandle;
         bossMesh?: THREE.Group;
         hb: HealthBarRig;
@@ -2946,47 +2863,18 @@ export default function OpenWorld3D({
             const npcOutfits: OutfitId[] = ['casual', 'suit', 'swat', 'punk'];
             const npcOutfit = npcOutfits[c.variant % npcOutfits.length];
             const npcChar = createProceduralHeroCharacter(npcOutfit, true);
+            npcChar.root.traverse((obj) => {
+              if ((obj as THREE.Mesh).isMesh) obj.castShadow = true;
+            });
             grp.add(npcChar.root);
             entry = { container: grp, kind: c.kind, npcChar, hb };
-            void instantiateAnimatedGlb(heroGlbForOutfit(npcOutfit), {
-              targetHeight: 1.78,
-              yawOffset: Math.PI,
-            })
-              .then((glbNpc) => {
-                if (disposed || !creatureRigs.has(c.id)) {
-                  glbNpc.dispose();
-                  return;
-                }
-                npcChar.root.visible = false;
-                grp.add(glbNpc.root);
-                entry!.glbCreature = glbNpc;
-              })
-              .catch(() => {});
           } else {
             const creatureRig = createProceduralCreatureRig(c.kind, c.variant);
+            creatureRig.root.traverse((obj) => {
+              if ((obj as THREE.Mesh).isMesh) obj.castShadow = true;
+            });
             grp.add(creatureRig.root);
             entry = { container: grp, kind: c.kind, creatureRig, hb };
-            const crGlbMap: Partial<Record<WorldCreature['kind'], { url: string; h: number }>> = {
-              dog: { url: '/models/dog.glb', h: 0.72 },
-              horse: { url: '/models/horse.glb', h: 1.65 },
-              raptor: { url: '/models/raptor.glb', h: 1.75 },
-              trex: { url: '/models/trex.glb', h: 4.5 },
-              spinosaurus: { url: '/models/trex.glb', h: 4.8 },
-            };
-            const crSpec = crGlbMap[c.kind];
-            if (crSpec) {
-              void instantiateAnimatedGlb(crSpec.url, { targetHeight: crSpec.h, yawOffset: Math.PI })
-                .then((glbCr) => {
-                  if (disposed || !creatureRigs.has(c.id)) {
-                    glbCr.dispose();
-                    return;
-                  }
-                  creatureRig.root.visible = false;
-                  grp.add(glbCr.root);
-                  entry!.glbCreature = glbCr;
-                })
-                .catch(() => {});
-            }
           }
           creatureRigs.set(c.id, entry);
         }
@@ -3003,17 +2891,10 @@ export default function OpenWorld3D({
           entry.bossMesh.position.y = Math.sin(elapsedSec * 2.2) * 0.25;
         } else if (entry.npcChar) {
           const spdNorm = c.state === 'idle' || c.state === 'dance' ? 0 : c.state === 'run' || c.state === 'flee' ? 0.95 : 0.45;
-          if (entry.glbCreature) {
-            entry.glbCreature.update(dt, spdNorm, phaseBase + c.variant, { elapsedSec });
-          } else {
-            entry.npcChar.update(dt, spdNorm, phaseBase + c.variant, {
-              dancing: c.state === 'dance',
-              elapsedSec,
-            });
-          }
-        } else if (entry.glbCreature) {
-          const crSpd = c.state === 'idle' ? 0 : c.state === 'run' || c.state === 'flee' || c.state === 'attack' ? 0.95 : 0.45;
-          entry.glbCreature.update(dt, crSpd, phaseBase + c.variant, { elapsedSec });
+          entry.npcChar.update(dt, spdNorm, phaseBase + c.variant, {
+            dancing: c.state === 'dance',
+            elapsedSec,
+          });
         } else if (entry.creatureRig) {
           entry.creatureRig.update(dt, c.state, phaseBase + c.variant);
           if (c.kind === 'dragon' && Math.random() < dt * 10) {
@@ -3026,7 +2907,6 @@ export default function OpenWorld3D({
           scene.remove(entry.container);
           entry.hb.mat.dispose();
           entry.creatureRig?.dispose();
-          entry.glbCreature?.dispose();
           entry.npcChar?.dispose();
           creatureRigs.delete(cid);
         }
@@ -3176,7 +3056,6 @@ export default function OpenWorld3D({
         if (!activePlayerIds.has(pid)) {
           scene.remove(rig.container);
           rig.char.dispose();
-          rig.glbChar?.dispose();
           playerRigs.delete(pid);
         }
       }
@@ -3202,16 +3081,11 @@ export default function OpenWorld3D({
           _seatWorld.copy(mountRig.seatAnchor).applyAxisAngle(new THREE.Vector3(0, 1, 0), mountCr.rotY);
           rig.container.position.set(mountCr.x + _seatWorld.x, mountCr.y + _seatWorld.y, mountCr.z + _seatWorld.z);
           rig.container.rotation.set(0, mountCr.rotY, 0);
-          if (rig.glbChar) {
-            rig.glbChar.root.position.y = -0.35;
-            rig.glbChar.update(dt, 0, stride, { ridingBike: true, rgbMode: p.outfitId === 'rgb', elapsedSec });
-          } else {
-            rig.char.update(dt, 0, stride, {
-              ridingCreature: true,
-              rgbMode: p.outfitId === 'rgb',
-              elapsedSec,
-            });
-          }
+          rig.char.update(dt, 0, stride, {
+            ridingCreature: true,
+            rgbMode: p.outfitId === 'rgb',
+            elapsedSec,
+          });
         } else if (veh && vehEntry) {
           const isBike = isTwoWheelerCategory(veh.category);
           const isOpaqueHeavy = veh.category === 'tank' || veh.category === 'truck' || veh.category === 'heavy_machinery';
@@ -3231,18 +3105,13 @@ export default function OpenWorld3D({
           rig.container.position.set(veh.x + _seatWorld.x, veh.y + _seatWorld.y, veh.z + _seatWorld.z);
           rig.container.rotation.set(veh.pitch * 0.8, veh.rotY, veh.roll * 0.8, 'YXZ');
 
-          if (rig.glbChar) {
-            rig.glbChar.root.position.y = -0.35;
-            rig.glbChar.update(dt, 0, stride, { ridingBike: true, rgbMode: p.outfitId === 'rgb', elapsedSec });
-          } else {
-            rig.char.update(dt, 0, stride, {
-              ridingBike: isBike,
-              seatedCar: !isBike,
-              seatIsDriver: seatIdx === 0,
-              rgbMode: p.outfitId === 'rgb',
-              elapsedSec,
-            });
-          }
+          rig.char.update(dt, 0, stride, {
+            ridingBike: isBike,
+            seatedCar: !isBike,
+            seatIsDriver: seatIdx === 0,
+            rgbMode: p.outfitId === 'rgb',
+            elapsedSec,
+          });
         } else {
           rig.container.visible = !hideForOwnFpp;
           rig.shadow.visible = p.y < 10 && !hideForOwnFpp;
@@ -3257,25 +3126,15 @@ export default function OpenWorld3D({
             p.id === localPlayerId
               ? aimActiveRef.current || localInputRef.current.fire || p.fireCooldown > 0
               : p.weapon !== 'fists' && p.fireCooldown > 0;
-          if (rig.glbChar) {
-            rig.glbChar.root.position.y = 0;
-            rig.glbChar.update(dt, spdNorm, stride + p.slot, {
-              airborne: p.y > 0.35,
-              aiming: p.weapon !== 'fists' && isAimingNow,
-              rgbMode: p.outfitId === 'rgb',
-              elapsedSec,
-            });
-          } else {
-            rig.char.update(dt, spdNorm, stride + p.slot, {
-              airborne: p.y > 0.35,
-              aiming: p.weapon !== 'fists' && isAimingNow,
-              punching: (p.punchTimer ?? 0) > 0,
-              dancing: (p.danceTimer ?? 0) > 0,
-              ragdoll: (p.ragdollTimer ?? 0) > 0,
-              rgbMode: p.outfitId === 'rgb',
-              elapsedSec,
-            });
-          }
+          rig.char.update(dt, spdNorm, stride + p.slot, {
+            airborne: p.y > 0.35,
+            aiming: p.weapon !== 'fists' && isAimingNow,
+            punching: (p.punchTimer ?? 0) > 0,
+            dancing: (p.danceTimer ?? 0) > 0,
+            ragdoll: (p.ragdollTimer ?? 0) > 0,
+            rgbMode: p.outfitId === 'rgb',
+            elapsedSec,
+          });
           if (p.isSwimming && Math.abs(p.speed) > 1.2 && Math.random() < dt * 12) {
             fx.spawnSplashBurst(p.x, isInHouse1Pool(p.x, p.y, p.z) ? 0.35 : 0.2, p.z, 3);
           }

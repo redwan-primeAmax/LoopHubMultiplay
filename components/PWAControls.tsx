@@ -9,13 +9,7 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
-const KEY_MODELS_TO_WARM = [
-  withBasePath('/models/trex.glb'),
-  withBasePath('/models/raptor.glb'),
-  withBasePath('/models/horse.glb'),
-  withBasePath('/models/dog.glb'),
-  withBasePath('/models/house-1.glb'),
-  withBasePath('/models/tree-1.glb'),
+const KEY_MODELS_TO_WARM: string[] = [
 ];
 
 export function usePWAInstall() {
