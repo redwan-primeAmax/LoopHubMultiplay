@@ -180,12 +180,12 @@ const _seatQuat = new THREE.Quaternion();
 const _seatEuler = new THREE.Euler();
 const _camPos = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
-const _daySky = new THREE.Color(0x93c5fd);
+const _daySky = new THREE.Color(0xbae6fd);
 const _nightSky = new THREE.Color(0x090f1f);
-const _currentSky = new THREE.Color(0x93c5fd);
-const _dayHemiSky = new THREE.Color(0xe0f2fe);
+const _currentSky = new THREE.Color(0xbae6fd);
+const _dayHemiSky = new THREE.Color(0xf0f9ff);
 const _nightHemiSky = new THREE.Color(0x1e293b);
-const _daySunColor = new THREE.Color(0xfffbeb);
+const _daySunColor = new THREE.Color(0xfffdf2);
 const _nightSunColor = new THREE.Color(0x60a5fa);
 const _horrorSky = new THREE.Color(0x3b0712);
 
@@ -1034,7 +1034,7 @@ export default function OpenWorld3D({
     let disposed = false;
     const scene = new THREE.Scene();
     scene.background = _daySky.clone();
-    const fog = new THREE.Fog(0x93c5fd, 120, 380);
+    const fog = new THREE.Fog(0xdbeafe, 130, 420);
     scene.fog = fog;
 
     const camera = new THREE.PerspectiveCamera(
@@ -1061,24 +1061,39 @@ export default function OpenWorld3D({
       });
       return;
     }
+    studio.renderer.toneMappingExposure = 1.18;
+    studio.renderer.shadowMap.enabled = !studio.isSoftwareGl && graphicsQualityRef.current !== 'low';
+    studio.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const hemi = new THREE.HemisphereLight(0xf0f9ff, 0x65a30d, 1.35);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfffdf2, 1.85);
+    sun.position.set(75, 115, 60);
+    sun.castShadow = !studio.isSoftwareGl && graphicsQualityRef.current !== 'low';
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 10;
+    sun.shadow.camera.far = 260;
+    sun.shadow.camera.left = -58;
+    sun.shadow.camera.right = 58;
+    sun.shadow.camera.top = 58;
+    sun.shadow.camera.bottom = -58;
+    sun.shadow.bias = -0.0006;
+    scene.add(sun, sun.target);
+
     const applyGraphicsQuality = (q: GraphicsQuality) => {
       const baseDpr = window.devicePixelRatio || 1;
       if (!studio.isSoftwareGl) {
         const cap = q === 'low' ? 0.85 : q === 'high' ? 1.85 : 1.35;
         studio.renderer.setPixelRatio(Math.min(baseDpr, cap));
       }
-      fog.near = q === 'low' ? 75 : q === 'high' ? 150 : 120;
-      fog.far = q === 'low' ? 230 : q === 'high' ? 450 : 380;
+      const useShadows = !studio.isSoftwareGl && q !== 'low';
+      studio.renderer.shadowMap.enabled = useShadows;
+      sun.castShadow = useShadows;
+      fog.near = q === 'low' ? 85 : q === 'high' ? 160 : 130;
+      fog.far = q === 'low' ? 250 : q === 'high' ? 460 : 420;
     };
     applyGraphicsQuality(graphicsQualityRef.current);
-
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 1.15);
-    scene.add(hemi);
-
-    const sun = new THREE.DirectionalLight(0xfffbeb, 1.48);
-    sun.position.set(70, 105, 55);
-    sun.castShadow = false;
-    scene.add(sun, sun.target);
 
     const ownedGeos: THREE.BufferGeometry[] = [];
     const ownedMats: THREE.Material[] = [];
@@ -1094,8 +1109,8 @@ export default function OpenWorld3D({
 
     // 0. Atmospheric Gradient SkyDome, Sun/Moon & Drifting Clouds
     const skyUniforms = {
-      uTopColor: { value: new THREE.Color(0x1d4ed8) },
-      uHorizonColor: { value: new THREE.Color(0xbae6fd) },
+      uTopColor: { value: new THREE.Color(0x0ea5e9) },
+      uHorizonColor: { value: new THREE.Color(0xe0f2fe) },
     };
     const skyDome = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(430, 24, 16)),
@@ -1120,6 +1135,8 @@ export default function OpenWorld3D({
               float h = normalize(vWorldPos).y;
               float t = pow(max(0.0, h), 0.55);
               gl_FragColor = vec4(mix(uHorizonColor, uTopColor, t), 1.0);
+              #include <tonemapping_fragment>
+              #include <colorspace_fragment>
             }
           `,
         })
@@ -1170,15 +1187,15 @@ export default function OpenWorld3D({
     grassCanvas.height = 512;
     const gctx = grassCanvas.getContext('2d');
     if (gctx) {
-      gctx.fillStyle = '#3d6e40';
+      gctx.fillStyle = '#4f9448';
       gctx.fillRect(0, 0, 512, 512);
       for (let i = 0; i < 140; i++) {
         const x = (i * 197) % 512;
         const y = (i * 313) % 512;
         const r = 18 + (i % 24);
         const grad = gctx.createRadialGradient(x, y, 2, x, y, r);
-        grad.addColorStop(0, i % 2 === 0 ? 'rgba(84,142,80,0.24)' : 'rgba(42,82,45,0.22)');
-        grad.addColorStop(1, 'rgba(61,110,64,0)');
+        grad.addColorStop(0, i % 2 === 0 ? 'rgba(116,184,96,0.28)' : 'rgba(61,122,58,0.24)');
+        grad.addColorStop(1, 'rgba(79,148,72,0)');
         gctx.fillStyle = grad;
         gctx.beginPath();
         gctx.arc(x, y, r, 0, Math.PI * 2);
@@ -1187,7 +1204,7 @@ export default function OpenWorld3D({
       for (let i = 0; i < 3200; i++) {
         const x = (i * 137) % 512;
         const y = (i * 263) % 512;
-        gctx.fillStyle = i % 2 === 0 ? 'rgba(110,170,98,0.14)' : 'rgba(34,70,38,0.14)';
+        gctx.fillStyle = i % 2 === 0 ? 'rgba(138,205,112,0.16)' : 'rgba(50,98,46,0.14)';
         gctx.fillRect(x, y, 1, 2);
       }
     }
@@ -1204,6 +1221,7 @@ export default function OpenWorld3D({
       trackMat(new THREE.MeshLambertMaterial({ map: grassTex }))
     );
     grass.rotation.x = -Math.PI / 2;
+    grass.receiveShadow = true;
     scene.add(grass);
 
     // 2. South Waterfront River & Sandy Beach (WATER_ZONE)
@@ -1248,12 +1266,12 @@ export default function OpenWorld3D({
     asphaltCanvas.height = 512;
     const actx = asphaltCanvas.getContext('2d');
     if (actx) {
-      actx.fillStyle = '#202836';
+      actx.fillStyle = '#333d4b';
       actx.fillRect(0, 0, 512, 512);
       // Concrete curbs & crisp white shoulder stripes
-      actx.fillStyle = '#64748b';
-      actx.fillRect(0, 0, 14, 512);
-      actx.fillRect(498, 0, 14, 512);
+      actx.fillStyle = '#94a3b8';
+      actx.fillRect(0, 0, 16, 512);
+      actx.fillRect(496, 0, 16, 512);
       actx.fillStyle = '#e2e8f0';
       actx.fillRect(20, 0, 8, 512);
       actx.fillRect(484, 0, 8, 512);
@@ -1275,13 +1293,32 @@ export default function OpenWorld3D({
     const stuntPadMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 }));
 
     for (const rx of AVENUE_X) {
-      const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.06, 300)), roadMat);
-      road.position.set(rx, 0.03, 0);
-      scene.add(road);
+      if (rx === 0) {
+        // Leave Safehouse compound (-21..21) clear of asphalt road; add north/south segments + clean driveway
+        const roadN = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.06, 129)), roadMat);
+        roadN.position.set(0, 0.03, -85.5);
+        roadN.receiveShadow = true;
+        const roadS = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.06, 129)), roadMat);
+        roadS.position.set(0, 0.03, 85.5);
+        roadS.receiveShadow = true;
+        const driveway = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(14, 0.05, 19)),
+          trackMat(new THREE.MeshLambertMaterial({ color: 0xcbd5e1 }))
+        );
+        driveway.position.set(0, 0.025, 10.5);
+        driveway.receiveShadow = true;
+        scene.add(roadN, roadS, driveway);
+      } else {
+        const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.06, 300)), roadMat);
+        road.position.set(rx, 0.03, 0);
+        road.receiveShadow = true;
+        scene.add(road);
+      }
     }
     for (const rz of AVENUE_Z) {
       const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(310, 0.06, 12.5)), roadMat);
       road.position.set(0, 0.035, rz);
+      road.receiveShadow = true;
       scene.add(road);
     }
     // Connector avenues to Airport/Military East, Mega Ramp West & Railway Station North
@@ -1315,6 +1352,7 @@ export default function OpenWorld3D({
     let dIdx = 0;
     for (const rx of AVENUE_X) {
       for (let z = -140; z <= 140; z += 10) {
+        if (rx === 0 && z > -22 && z < 22) continue;
         dummy.position.set(rx, 0.072, z);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(1, 1, 1);
@@ -1417,6 +1455,12 @@ export default function OpenWorld3D({
     const tvRig = createAnimatedTvRig();
     const safehouseCtrl = createIndianSafehouse(lastHouseColor);
     safehouseCtrl.group.position.set(0, 0, -2);
+    safehouseCtrl.group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
     const house1Tv = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.35, 1.28)), tvRig.material);
     house1Tv.position.set(1.2, 1.9, -8.78);
     safehouseCtrl.group.add(house1Tv);
@@ -1533,8 +1577,13 @@ export default function OpenWorld3D({
 
     const bldgGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
     const bldgMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff, map: facadeTex }));
+    const bldgRoofMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
     const bldgInst = new THREE.InstancedMesh(bldgGeo, bldgMat, Math.max(1, cityBuildings.length));
-    const bldgRoofInst = new THREE.InstancedMesh(bldgGeo, bldgMat, Math.max(1, cityBuildings.length));
+    bldgInst.castShadow = true;
+    bldgInst.receiveShadow = true;
+    const bldgRoofInst = new THREE.InstancedMesh(bldgGeo, bldgRoofMat, Math.max(1, cityBuildings.length));
+    bldgRoofInst.castShadow = true;
+    bldgRoofInst.receiveShadow = true;
     const bldgIndexById = new Map<number, number>();
     const cityBuildingById = new Map<number, (typeof cityBuildings)[number]>();
     const destroyedRubbleMeshes = new Map<number, THREE.Group>();
@@ -2409,18 +2458,23 @@ export default function OpenWorld3D({
         }
         (scene.background as THREE.Color).copy(_currentSky);
         fog.color.copy(_currentSky);
-        skyUniforms.uTopColor.value.setHex(0x1d4ed8).lerp(new THREE.Color(0x020617), nightBlend);
-        skyUniforms.uHorizonColor.value.copy(_currentSky);
+        skyUniforms.uTopColor.value.setHex(0x0ea5e9).lerp(new THREE.Color(0x020617), nightBlend);
+        skyUniforms.uHorizonColor.value.setHex(0xe0f2fe).lerp(_nightSky, nightBlend);
         celestialMat.color.setHex(0xfef08a).lerp(new THREE.Color(0xe2e8f0), nightBlend);
-        cloudMat.opacity = THREE.MathUtils.lerp(0.78, 0.16, nightBlend);
+        cloudMat.opacity = THREE.MathUtils.lerp(0.84, 0.16, nightBlend);
         hemi.color.copy(_dayHemiSky).lerp(_nightHemiSky, nightBlend);
-        hemi.intensity = THREE.MathUtils.lerp(1.1, 0.42, nightBlend);
+        hemi.intensity = THREE.MathUtils.lerp(1.35, 0.42, nightBlend);
         sun.color.copy(_daySunColor).lerp(_nightSunColor, nightBlend);
-        sun.intensity = THREE.MathUtils.lerp(1.55, 0.45, nightBlend);
+        sun.intensity = THREE.MathUtils.lerp(1.85, 0.45, nightBlend);
         bulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.25, 2.8, nightBlend);
       }
       cloudGroup.rotation.y = elapsedSec * 0.008;
       skyDome.position.set(camera.position.x, 0, camera.position.z);
+      const focusPl = world.players.find((p) => p.id === localPlayerId) ?? world.players[0];
+      if (focusPl) {
+        sun.target.position.set(focusPl.x, 0, focusPl.z);
+        sun.position.set(focusPl.x + 65, 110, focusPl.z + 50);
+      }
 
       // Water wave shimmer
       riverWaterMat.emissiveIntensity = 0.16 + Math.sin(elapsedSec * 2.2) * 0.06;

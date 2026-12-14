@@ -484,6 +484,8 @@ export interface OpenWorldVehicle {
   trafficDir?: 1 | -1;
   trafficLaneCoord?: number;
   trafficSpeed?: number;
+  trafficStuckSec?: number;
+  trafficTurnCooldown?: number;
 }
 
 export interface OpenWorldPlayer {

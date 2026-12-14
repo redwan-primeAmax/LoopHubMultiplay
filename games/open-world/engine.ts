@@ -108,6 +108,11 @@ const CHEST_SPAWN_INTERVAL_MS = 20000;
 
 export const AVENUE_X = [-63, -21, 0, 21, 63];
 export const AVENUE_Z = [-105, -63, -21, 21, 63, 105];
+export const TRAFFIC_AVENUE_X = [-63, -21, 21, 63];
+
+function isInsideSafehouseZone(x: number, z: number): boolean {
+  return Math.abs(x) < 22 && z > -22 && z < 20;
+}
 export const RACE_START_POS = { x: 0, z: 63 };
 export const STREET_RACE_CHECKPOINTS: Array<{ x: number; z: number }> = [
   { x: 63, z: 63 },
@@ -641,37 +646,73 @@ const TRAFFIC_CHEAT_CODES = [
   '5599',
 ];
 
-function makeTrafficNpcVehicle(index: number, uniqueTag: number | string): OpenWorldVehicle {
-  const code = TRAFFIC_CHEAT_CODES[index % TRAFFIC_CHEAT_CODES.length];
-  const spec = VEHICLE_CHEATS[code] || VEHICLE_CHEATS['333'];
-  const useXAxis = index % 2 === 1;
-  const dir: 1 | -1 = index % 4 < 2 ? 1 : -1;
-  let x = 0;
-  let z = 0;
-  let rotY = 0;
-  let laneCoord = 0;
+function pickTrafficSpawnSlot(
+  seedIdx: number,
+  avoidPlayers?: OpenWorldPlayer[],
+  existingVehicles?: OpenWorldVehicle[]
+): { x: number; z: number; rotY: number; axis: 'x' | 'z'; dir: 1 | -1; laneCoord: number } {
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const idx = seedIdx + attempt * 7;
+    const useXAxis = idx % 2 === 1;
+    const dir: 1 | -1 = idx % 4 < 2 ? 1 : -1;
+    let x = 0;
+    let z = 0;
+    let rotY = 0;
+    let laneCoord = 0;
 
-  if (!useXAxis) {
-    laneCoord = AVENUE_X[index % AVENUE_X.length];
-    const progress = -110 + ((index * 37) % 210);
-    rotY = dir === 1 ? 0 : Math.PI;
-    x = laneCoord + (dir === 1 ? 3.1 : -3.1);
-    z = progress;
-  } else {
-    laneCoord = AVENUE_Z[index % AVENUE_Z.length];
-    const progress = -100 + ((index * 43) % 200);
-    rotY = dir === 1 ? -Math.PI / 2 : Math.PI / 2;
-    x = progress;
-    z = laneCoord + (dir === 1 ? 3.1 : -3.1);
+    if (!useXAxis) {
+      laneCoord = TRAFFIC_AVENUE_X[idx % TRAFFIC_AVENUE_X.length];
+      const progress = -112 + ((idx * 37) % 224);
+      rotY = dir === 1 ? 0 : Math.PI;
+      x = laneCoord + (dir === 1 ? 3.1 : -3.1);
+      z = progress;
+    } else {
+      laneCoord = AVENUE_Z[idx % AVENUE_Z.length];
+      let progress = -108 + ((idx * 43) % 216);
+      if (Math.abs(laneCoord) <= 21 && Math.abs(progress) < 26) {
+        progress = progress >= 0 ? 34 + (idx % 40) : -34 - (idx % 40);
+      }
+      rotY = dir === 1 ? -Math.PI / 2 : Math.PI / 2;
+      x = progress;
+      z = laneCoord + (dir === 1 ? 3.1 : -3.1);
+    }
+
+    if (isInsideSafehouseZone(x, z)) continue;
+    if (avoidPlayers && avoidPlayers.some((pl) => Math.hypot(pl.x - x, pl.z - z) < 34)) continue;
+    if (existingVehicles && existingVehicles.some((ov) => Math.hypot(ov.x - x, ov.z - z) < 14)) continue;
+    return { x, z, rotY, axis: useXAxis ? 'x' : 'z', dir, laneCoord };
   }
 
-  const veh = makeVehicleFromSpec(`traffic_${uniqueTag}_${index}`, spec, x, z, rotY, false);
+  const fallbackX = TRAFFIC_AVENUE_X[seedIdx % TRAFFIC_AVENUE_X.length];
+  const fallbackDir: 1 | -1 = seedIdx % 2 === 0 ? 1 : -1;
+  return {
+    x: fallbackX + (fallbackDir === 1 ? 3.1 : -3.1),
+    z: fallbackDir === 1 ? 84 : -84,
+    rotY: fallbackDir === 1 ? 0 : Math.PI,
+    axis: 'z',
+    dir: fallbackDir,
+    laneCoord: fallbackX,
+  };
+}
+
+function makeTrafficNpcVehicle(
+  index: number,
+  uniqueTag: number | string,
+  avoidPlayers?: OpenWorldPlayer[],
+  existingVehicles?: OpenWorldVehicle[]
+): OpenWorldVehicle {
+  const code = TRAFFIC_CHEAT_CODES[index % TRAFFIC_CHEAT_CODES.length];
+  const spec = VEHICLE_CHEATS[code] || VEHICLE_CHEATS['333'];
+  const slot = pickTrafficSpawnSlot(index, avoidPlayers, existingVehicles);
+  const veh = makeVehicleFromSpec(`traffic_${uniqueTag}_${index}`, spec, slot.x, slot.z, slot.rotY, false);
   veh.isTrafficNpc = true;
-  veh.trafficAxis = useXAxis ? 'x' : 'z';
-  veh.trafficDir = dir;
-  veh.trafficLaneCoord = laneCoord;
-  veh.trafficSpeed = 11 + (index % 5) * 1.1;
+  veh.trafficAxis = slot.axis;
+  veh.trafficDir = slot.dir;
+  veh.trafficLaneCoord = slot.laneCoord;
+  veh.trafficSpeed = 11.5 + (index % 5) * 1.1;
   veh.speed = veh.trafficSpeed;
+  veh.trafficStuckSec = 0;
+  veh.trafficTurnCooldown = 1.5;
   return veh;
 }
 
@@ -3860,9 +3901,79 @@ export function stepOpenWorld(
 
   // 9. Autonomous AI City Traffic (14 normal, 24 with cheat 54321)
   const targetTrafficCount = modifiers.extraTraffic ? 24 : 14;
+  let trafficRelocSeed = Math.floor(nextElapsedMs / 100);
   for (const veh of vehicles) {
     if (!veh.driverId) {
       if (veh.isTrafficNpc) {
+        const relocateTraffic = () => {
+          trafficRelocSeed += 13;
+          const slot = pickTrafficSpawnSlot(trafficRelocSeed, players, vehicles);
+          veh.x = slot.x;
+          veh.z = slot.z;
+          veh.rotY = slot.rotY;
+          veh.trafficAxis = slot.axis;
+          veh.trafficDir = slot.dir;
+          veh.trafficLaneCoord = slot.laneCoord;
+          veh.speed = veh.trafficSpeed ?? 12.0;
+          veh.trafficStuckSec = 0;
+          veh.trafficTurnCooldown = 2.0;
+        };
+
+        // Never allow AI traffic onto x=0 (Safehouse avenue) or inside Safehouse compound
+        if (
+          (veh.trafficAxis === 'z' && Math.abs(veh.trafficLaneCoord ?? 0) < 5) ||
+          isInsideSafehouseZone(veh.x, veh.z)
+        ) {
+          relocateTraffic();
+          continue;
+        }
+
+        const offLaneDist =
+          veh.trafficAxis === 'x'
+            ? Math.abs(veh.z - ((veh.trafficLaneCoord ?? 21) + (veh.trafficDir === 1 ? 3.1 : -3.1)))
+            : Math.abs(veh.x - ((veh.trafficLaneCoord ?? 21) + (veh.trafficDir === 1 ? 3.1 : -3.1)));
+        if (offLaneDist > 7.5) {
+          relocateTraffic();
+          continue;
+        }
+
+        veh.trafficTurnCooldown = Math.max(0, (veh.trafficTurnCooldown ?? 0) - dt);
+
+        // Smooth intersection turning onto perpendicular avenues (never x=0)
+        if ((veh.trafficTurnCooldown ?? 0) <= 0 && veh.speed > 5.0) {
+          if (veh.trafficAxis === 'x') {
+            const nearCrossX = TRAFFIC_AVENUE_X.find((ax) => Math.abs(veh.x - ax) < 1.2);
+            if (nearCrossX !== undefined && ((Math.floor(nextElapsedMs * 0.01 + Math.abs(veh.z)) + nearCrossX) & 3) === 0) {
+              const turnDir: 1 | -1 = ((nearCrossX + Math.floor(veh.z)) & 1) === 0 ? 1 : -1;
+              const targetX = nearCrossX + (turnDir === 1 ? 3.1 : -3.1);
+              const clearTurn = !vehicles.some((ov) => ov.id !== veh.id && Math.hypot(ov.x - targetX, ov.z - veh.z) < 12);
+              if (clearTurn) {
+                veh.trafficAxis = 'z';
+                veh.trafficLaneCoord = nearCrossX;
+                veh.trafficDir = turnDir;
+                veh.x = targetX;
+                veh.rotY = turnDir === 1 ? 0 : Math.PI;
+                veh.trafficTurnCooldown = 3.2;
+              }
+            }
+          } else {
+            const nearCrossZ = AVENUE_Z.find((az) => Math.abs(veh.z - az) < 1.2);
+            if (nearCrossZ !== undefined && ((Math.floor(nextElapsedMs * 0.01 + Math.abs(veh.x)) + nearCrossZ) & 3) === 0) {
+              const turnDir: 1 | -1 = ((nearCrossZ + Math.floor(veh.x)) & 1) === 0 ? 1 : -1;
+              const targetZ = nearCrossZ + (turnDir === 1 ? 3.1 : -3.1);
+              const clearTurn = !vehicles.some((ov) => ov.id !== veh.id && Math.hypot(ov.x - veh.x, ov.z - targetZ) < 12);
+              if (clearTurn) {
+                veh.trafficAxis = 'x';
+                veh.trafficLaneCoord = nearCrossZ;
+                veh.trafficDir = turnDir;
+                veh.z = targetZ;
+                veh.rotY = turnDir === 1 ? -Math.PI / 2 : Math.PI / 2;
+                veh.trafficTurnCooldown = 3.2;
+              }
+            }
+          }
+        }
+
         const fwdX = -Math.sin(veh.rotY);
         const fwdZ = -Math.cos(veh.rotY);
         let blocked = false;
@@ -3871,7 +3982,7 @@ export function stepOpenWorld(
           const dx = other.x - veh.x;
           const dz = other.z - veh.z;
           const along = dx * fwdX + dz * fwdZ;
-          if (along > 0 && along < 11.5 && Math.abs(-dx * fwdZ + dz * fwdX) < 3.4) {
+          if (along > 0 && along < 12.5 && Math.abs(-dx * fwdZ + dz * fwdX) < 3.0) {
             blocked = true;
             break;
           }
@@ -3882,34 +3993,42 @@ export function stepOpenWorld(
             const dx = pl.x - veh.x;
             const dz = pl.z - veh.z;
             const along = dx * fwdX + dz * fwdZ;
-            if (along > 0 && along < 9.5 && Math.abs(-dx * fwdZ + dz * fwdX) < 3.0) {
+            if (along > 0 && along < 9.5 && Math.abs(-dx * fwdZ + dz * fwdX) < 2.8) {
               blocked = true;
               break;
             }
           }
         }
+
         const cruise = veh.trafficSpeed ?? 12.5;
-        veh.speed += ((blocked ? 0 : cruise) - veh.speed) * Math.min(1, dt * (blocked ? 7.0 : 3.0));
+        veh.speed += ((blocked ? 0 : cruise) - veh.speed) * Math.min(1, dt * (blocked ? 7.5 : 3.2));
         const col = resolveBuildingCollision(veh.x + fwdX * veh.speed * dt, veh.y, veh.z + fwdZ * veh.speed * dt, 1.5, rgsBuildings, glooWalls);
         veh.x = col.x;
         veh.z = col.z;
-        if (col.hit) {
-          veh.trafficDir = veh.trafficDir === -1 ? 1 : -1;
-          veh.rotY = veh.trafficAxis === 'z' ? (veh.trafficDir === 1 ? 0 : Math.PI) : (veh.trafficDir === 1 ? -Math.PI / 2 : Math.PI / 2);
-          veh.speed = 3;
+
+        if (veh.speed < 1.5) {
+          veh.trafficStuckSec = (veh.trafficStuckSec ?? 0) + dt;
+        } else {
+          veh.trafficStuckSec = 0;
         }
+
+        if (col.hit || (veh.trafficStuckSec ?? 0) > 3.2) {
+          relocateTraffic();
+          continue;
+        }
+
         if (veh.trafficAxis === 'x') {
           if (veh.x > 128) veh.x = -124;
           else if (veh.x < -128) veh.x = 124;
           const laneTargetZ = (veh.trafficLaneCoord ?? 21) + (veh.trafficDir === 1 ? 3.1 : -3.1);
-          veh.z += (laneTargetZ - veh.z) * Math.min(1, dt * 4.5);
-          veh.rotY = lerpAngleShortest(veh.rotY, veh.trafficDir === 1 ? -Math.PI / 2 : Math.PI / 2, 6 * dt);
+          veh.z += (laneTargetZ - veh.z) * Math.min(1, dt * 5.5);
+          veh.rotY = lerpAngleShortest(veh.rotY, veh.trafficDir === 1 ? -Math.PI / 2 : Math.PI / 2, 7 * dt);
         } else {
           if (veh.z > 136) veh.z = -132;
           else if (veh.z < -136) veh.z = 132;
           const laneTargetX = (veh.trafficLaneCoord ?? 21) + (veh.trafficDir === 1 ? 3.1 : -3.1);
-          veh.x += (laneTargetX - veh.x) * Math.min(1, dt * 4.5);
-          veh.rotY = lerpAngleShortest(veh.rotY, veh.trafficDir === 1 ? 0 : Math.PI, 6 * dt);
+          veh.x += (laneTargetX - veh.x) * Math.min(1, dt * 5.5);
+          veh.rotY = lerpAngleShortest(veh.rotY, veh.trafficDir === 1 ? 0 : Math.PI, 7 * dt);
         }
         veh.steerAngle = 0;
         veh.pitch *= Math.max(0, 1 - dt * 5);
@@ -3940,7 +4059,7 @@ export function stepOpenWorld(
   const currentTrafficCount = vehicles.filter((v) => v.isTrafficNpc && !v.driverId).length;
   if (currentTrafficCount < targetTrafficCount && vehicles.length < MAX_WORLD_VEHICLES) {
     const slotIdx = Math.floor(nextElapsedMs / 350) + currentTrafficCount;
-    const spawnedTraffic = makeTrafficNpcVehicle(slotIdx, Math.floor(nextElapsedMs));
+    const spawnedTraffic = makeTrafficNpcVehicle(slotIdx, Math.floor(nextElapsedMs), players, vehicles);
     if (!vehicles.some((v) => Math.hypot(v.x - spawnedTraffic.x, v.z - spawnedTraffic.z) < 10)) {
       vehicles.push(spawnedTraffic);
     }
