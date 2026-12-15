@@ -42,7 +42,7 @@ export interface WatchCarProfile {
   accentHex: string;
   maxHp: number;
   speedBonus: number;
-  armorFactor: number; // <1 means takes less damage
+  armorFactor: number;
   skills: Record<SkillId, { nameBn: string; banner: string; colorHex: string; colorNum: number }>;
 }
 
@@ -52,9 +52,9 @@ export const WATCH_CAR_LIST: WatchCarProfile[] = [
     nameBn: 'ব্লুউইল',
     elementBn: 'ইলেকট্রিক ও উইন্ড',
     element: 'electric',
-    bodyColor: 0x1d63ff,
+    bodyColor: 0x1ea7ff,
     secondaryColor: 0xf8fafc,
-    trimColor: 0x0f172a,
+    trimColor: 0x0b1f3a,
     glowColor: 0x38bdf8,
     accentHex: '#38BDF8',
     maxHp: 250,
@@ -75,7 +75,7 @@ export const WATCH_CAR_LIST: WatchCarProfile[] = [
     elementBn: 'ফায়ার স্ট্রাইকার',
     element: 'fire',
     bodyColor: 0xdc2626,
-    secondaryColor: 0xf97316,
+    secondaryColor: 0xf8fafc,
     trimColor: 0x18181b,
     glowColor: 0xfb923c,
     accentHex: '#FB923C',
@@ -92,25 +92,25 @@ export const WATCH_CAR_LIST: WatchCarProfile[] = [
     },
   },
   {
-    id: 'rocky',
-    nameBn: 'রকি',
-    elementBn: 'আর্মার ও কাইনেটিক',
+    id: 'blood',
+    nameBn: 'ব্লাড',
+    elementBn: 'ডার্ক ফ্যান্টম',
     element: 'kinetic',
-    bodyColor: 0xeab308,
-    secondaryColor: 0x1e293b,
-    trimColor: 0x0f172a,
-    glowColor: 0xfacc15,
-    accentHex: '#FACC15',
-    maxHp: 280,
-    speedBonus: 0.94,
-    armorFactor: 0.88,
+    bodyColor: 0x18181b,
+    secondaryColor: 0x94a3b8,
+    trimColor: 0x090d16,
+    glowColor: 0xef4444,
+    accentHex: '#EF4444',
+    maxHp: 265,
+    speedBonus: 1.04,
+    armorFactor: 0.94,
     skills: {
-      laser: { nameBn: 'স্টর্ম গান', banner: 'স্টর্ম গান!', colorHex: '#FACC15', colorNum: 0xfacc15 },
-      pulse: { nameBn: 'ক্রেজি মিসাইল', banner: 'ক্রেজি মিসাইল!', colorHex: '#F59E0B', colorNum: 0xf59e0b },
-      booster: { nameBn: 'টার্বো চার্জ', banner: 'টার্বো চার্জ!', colorHex: '#FDE047', colorNum: 0xfde047 },
-      shield: { nameBn: 'ব্লকিং শিল্ড', banner: 'ব্লকিং শিল্ড!', colorHex: '#34D399', colorNum: 0x34d399 },
-      railgun: { nameBn: 'রকেট পাঞ্চ', banner: 'রকেট পাঞ্চ!', colorHex: '#FB923C', colorNum: 0xfb923c },
-      dragon: { nameBn: 'জায়ান্ট ফিস্ট', banner: 'পাওয়ার কয়েন: জায়ান্ট ফিস্ট!', colorHex: '#FBBF24', colorNum: 0xfbbf24 },
+      laser: { nameBn: 'ফ্যান্টম লেজার', banner: 'ফ্যান্টম লেজার!', colorHex: '#EF4444', colorNum: 0xef4444 },
+      pulse: { nameBn: 'ফ্যান্টম ডিস্ক', banner: 'ফ্যান্টম ডিস্ক!', colorHex: '#F87171', colorNum: 0xf87171 },
+      booster: { nameBn: 'ফ্যান্টম বুস্টার', banner: 'ফ্যান্টম বুস্টার!', colorHex: '#DC2626', colorNum: 0xdc2626 },
+      shield: { nameBn: 'ডার্ক শিল্ড', banner: 'ডার্ক শিল্ড!', colorHex: '#F43F5E', colorNum: 0xf43f5e },
+      railgun: { nameBn: 'ডার্ক স্পার্ক', banner: 'ডার্ক স্পার্ক!', colorHex: '#EF4444', colorNum: 0xef4444 },
+      dragon: { nameBn: 'ফ্যান্টম ব্লাড', banner: 'পাওয়ার কয়েন: ফ্যান্টম ব্লাড!', colorHex: '#F87171', colorNum: 0xf87171 },
     },
   },
 ];
@@ -118,7 +118,7 @@ export const WATCH_CAR_LIST: WatchCarProfile[] = [
 export const WATCH_CARS: Record<WatchCarId, WatchCarProfile> = {
   bluewill: WATCH_CAR_LIST[0],
   avan: WATCH_CAR_LIST[1],
-  rocky: WATCH_CAR_LIST[2],
+  blood: WATCH_CAR_LIST[2],
 };
 
 export const WATCH_SKILLS: SkillMeta[] = [

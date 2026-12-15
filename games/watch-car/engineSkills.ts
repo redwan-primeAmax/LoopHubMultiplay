@@ -58,7 +58,7 @@ export function applyDamage(
   }
 
   let finalDmg = amount * WATCH_CARS[target.carId].armorFactor;
-  if (element === 'electric' && target.carId === 'rocky') finalDmg *= 1.22;
+  if (element === 'electric' && target.carId === 'blood') finalDmg *= 1.22;
   else if (element === 'fire' && target.carId === 'bluewill') finalDmg *= 1.15;
 
   if (target.shieldTimer > 0) {
@@ -185,7 +185,7 @@ export function triggerSkillForCar(
       for (const offset of [-0.18, 0, 0.18]) {
         spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.0, car.z + fz * 2.0, car.heading + offset, 31, 11, 0.75, 1.35, 2);
       }
-    } else if (car.carId === 'rocky') {
+    } else if (car.carId === 'blood') {
       // Rocky's Crazy Missiles: Twin heavy missiles!
       spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.0 + rx * 0.55, car.z + fz * 2.0 + rz * 0.55, car.heading, 28, 13, 0.85, 1.5, 2);
       spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.0 - rx * 0.55, car.z + fz * 2.0 - rz * 0.55, car.heading, 28, 13, 0.85, 1.5, 2);

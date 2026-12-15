@@ -4,13 +4,13 @@ import { EyeExpression, WatchCarId } from './types';
 const CAR_EYE_HEX: Record<WatchCarId, string> = {
   bluewill: '#38bdf8',
   avan: '#fb923c',
-  rocky: '#facc15',
+  blood: '#ef4444',
 };
 
 const CAR_MASK_BG: Record<WatchCarId, string> = {
   bluewill: '#f8fafc',
   avan: '#18181b',
-  rocky: '#1e293b',
+  blood: '#18181b',
 };
 
 function drawFrontMaskExpression(

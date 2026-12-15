@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createEyeTextureSet } from './carEyeTextures';
+import { attachGlbCarModel } from './carGlbLoader';
 import { attachCarLiveryAndAero } from './carLivery';
 import { attachCarWeapons } from './carWeapons';
 import { WATCH_CARS } from './constants';
@@ -55,8 +56,11 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   const profile = WATCH_CARS[carId];
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
+  const proceduralShell = new THREE.Group();
+  bodyGroup.add(proceduralShell);
   root.add(bodyGroup);
   const disposables: Array<{ dispose: () => void }> = [];
+  let isDisposed = false;
 
   const shadowGeo = new THREE.CircleGeometry(1.98, 24);
   shadowGeo.rotateX(-Math.PI / 2);
@@ -95,38 +99,28 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   disposables.push(paintMat, glassMat, secondaryMat, darkTrimMat, glowMat);
 
   const hullShape = new THREE.Shape();
-  if (carId === 'rocky') {
-    hullShape.moveTo(-1.72, 0.24);
-    hullShape.lineTo(1.74, 0.24);
-    hullShape.quadraticCurveTo(1.88, 0.48, 1.62, 0.72);
-    hullShape.lineTo(0.82, 0.84);
-    hullShape.quadraticCurveTo(0.42, 1.24, -0.35, 1.26);
-    hullShape.lineTo(-1.58, 1.06);
-    hullShape.quadraticCurveTo(-1.82, 0.85, -1.72, 0.24);
-  } else {
-    hullShape.moveTo(-1.84, 0.2);
-    hullShape.lineTo(1.82, 0.18);
-    hullShape.quadraticCurveTo(2.02, 0.36, 1.72, 0.52);
-    hullShape.quadraticCurveTo(1.05, 0.66, 0.56, 0.84);
-    hullShape.quadraticCurveTo(0.06, 1.12, -0.62, 1.04);
-    hullShape.quadraticCurveTo(-1.35, 0.9, -1.84, 0.62);
-  }
+  hullShape.moveTo(-1.84, 0.2);
+  hullShape.lineTo(1.82, 0.18);
+  hullShape.quadraticCurveTo(2.02, 0.36, 1.72, 0.52);
+  hullShape.quadraticCurveTo(1.05, 0.66, 0.56, 0.84);
+  hullShape.quadraticCurveTo(0.06, 1.12, -0.62, 1.04);
+  hullShape.quadraticCurveTo(-1.35, 0.9, -1.84, 0.62);
   hullShape.closePath();
 
   const hullGeo = new THREE.ExtrudeGeometry(hullShape, {
-    depth: carId === 'rocky' ? 1.44 : 1.3,
+    depth: 1.3,
     bevelEnabled: true,
     bevelThickness: 0.16,
     bevelSize: 0.12,
     bevelSegments: 3,
     curveSegments: 12,
   });
-  hullGeo.translate(0, 0, carId === 'rocky' ? -0.72 : -0.65);
+  hullGeo.translate(0, 0, -0.65);
   hullGeo.rotateY(-Math.PI / 2);
-  bodyGroup.add(new THREE.Mesh(hullGeo, paintMat));
+  proceduralShell.add(new THREE.Mesh(hullGeo, paintMat));
   disposables.push(hullGeo);
 
-  attachCarLiveryAndAero(carId, bodyGroup, paintMat, secondaryMat, darkTrimMat, disposables);
+  attachCarLiveryAndAero(carId, proceduralShell, paintMat, secondaryMat, darkTrimMat, glowMat, disposables);
 
   const archGeo = new THREE.CylinderGeometry(0.48, 0.51, 0.34, 16);
   archGeo.rotateZ(Math.PI / 2);
@@ -140,21 +134,21 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   for (const [fx, fy, fz] of fenderCoords) {
     const arch = new THREE.Mesh(archGeo, paintMat);
     arch.position.set(fx, fy, fz);
-    bodyGroup.add(arch);
+    proceduralShell.add(arch);
   }
   const neonSkirtGeo = new THREE.BoxGeometry(0.06, 0.06, 1.55);
   const skirtL = new THREE.Mesh(neonSkirtGeo, glowMat);
   skirtL.position.set(-0.92, 0.22, 0.02);
   const skirtR = new THREE.Mesh(neonSkirtGeo, glowMat);
   skirtR.position.set(0.92, 0.22, 0.02);
-  bodyGroup.add(skirtL, skirtR);
+  proceduralShell.add(skirtL, skirtR);
   disposables.push(archGeo, neonSkirtGeo);
 
   const glassGeo = new THREE.SphereGeometry(0.75, 16, 12);
   glassGeo.scale(1.04, 0.46, 1.3);
   const glassCanopy = new THREE.Mesh(glassGeo, glassMat);
-  glassCanopy.position.set(0, carId === 'rocky' ? 0.98 : 0.83, -0.02);
-  bodyGroup.add(glassCanopy);
+  glassCanopy.position.set(0, 0.83, -0.02);
+  proceduralShell.add(glassCanopy);
   disposables.push(glassGeo);
 
   const eyeTextures = createEyeTextureSet(carId);
@@ -162,7 +156,7 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   const facePlaneGeo = new THREE.PlaneGeometry(1.42, 0.44);
   const windshieldMat = new THREE.MeshBasicMaterial({ map: eyeTextures.determined });
   const faceMesh = new THREE.Mesh(facePlaneGeo, windshieldMat);
-  faceMesh.position.set(0, carId === 'rocky' ? 0.56 : 0.41, 1.89);
+  faceMesh.position.set(0, 0.41, 1.89);
   faceMesh.rotation.x = -0.18;
   bodyGroup.add(faceMesh);
   disposables.push(facePlaneGeo, windshieldMat);
@@ -178,7 +172,7 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   exL.position.set(-0.38, 0.3, -1.88);
   const exR = new THREE.Mesh(exGeo, darkTrimMat);
   exR.position.set(0.38, 0.3, -1.88);
-  bodyGroup.add(tailL, tailR, exL, exR);
+  proceduralShell.add(tailL, tailR, exL, exR);
   disposables.push(tailGeo, exGeo);
 
   const tireGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.27, 20);
@@ -188,7 +182,7 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   const caliperMat = new THREE.MeshBasicMaterial({ color: carId === 'avan' ? 0xfb923c : 0xef4444 });
   const spokeGeo = new THREE.BoxGeometry(0.28, 0.46, 0.08);
   const rimMat = new THREE.MeshPhongMaterial({
-    color: carId === 'bluewill' ? 0xf8fafc : carId === 'rocky' ? 0xfacc15 : 0x3f3f46,
+    color: carId === 'bluewill' ? 0xf8fafc : carId === 'avan' ? 0xf8fafc : 0x3f3f46,
     specular: 0xffffff,
     shininess: 85,
   });
@@ -202,15 +196,25 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
     [-0.96, 0.4, -1.08, -1],
     [0.96, 0.4, -1.08, 1],
   ];
-  if (carId === 'rocky') {
-    wheelCoords.push([-0.98, 0.4, 0.0, -1], [0.98, 0.4, 0.0, 1]);
-  }
   for (const [wx, wy, wz, side] of wheelCoords) {
     const w = createFiveSpokeWheel(tireGeo, tireMat, caliperGeo, caliperMat, spokeGeo, rimMat, neonRingGeo, glowMat, side);
     w.position.set(wx, wy, wz);
-    bodyGroup.add(w);
+    proceduralShell.add(w);
     wheels.push(w);
   }
+
+  attachGlbCarModel(
+    carId,
+    bodyGroup,
+    profile.bodyColor,
+    disposables,
+    () => isDisposed,
+    () => {
+      proceduralShell.visible = false;
+      faceMesh.position.set(0, 0.44, 1.9);
+      faceMesh.scale.set(0.84, 0.84, 1);
+    }
+  );
 
   const weapons = attachCarWeapons(bodyGroup, profile.glowColor, glowMat, disposables);
   return {
@@ -221,6 +225,9 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
     windshieldMat,
     currentExpression: 'determined',
     eyeTextures,
-    dispose: () => disposables.forEach((d) => d.dispose()),
+    dispose: () => {
+      isDisposed = true;
+      disposables.forEach((d) => d.dispose());
+    },
   };
 }

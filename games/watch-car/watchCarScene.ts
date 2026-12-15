@@ -16,7 +16,7 @@ export class WatchCarSceneManager {
   private playerRig: WatchCarRig;
   private rivalRig: WatchCarRig;
   private playerRigCarId: WatchCarId = 'bluewill';
-  private rivalRigCarId: WatchCarId = 'avan';
+  private rivalRigCarId: WatchCarId = 'blood';
   private readonly arenaDispose: () => void;
   private readonly arenaEnergyRing: THREE.Mesh;
   private readonly fxPool: WatchSceneFxPool;

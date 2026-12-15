@@ -1,4 +1,4 @@
-export type WatchCarId = 'bluewill' | 'avan' | 'rocky';
+export type WatchCarId = 'bluewill' | 'avan' | 'blood';
 export type ElementType = 'electric' | 'fire' | 'kinetic' | 'wind';
 export type WatchControlMode = 'watch' | 'direct';
 export type QualityPreset = 'low' | 'balanced' | 'high';
