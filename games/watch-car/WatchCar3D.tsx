@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import LandscapeGameShell from '@/components/LandscapeGameShell';
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
-import { createInitialBattleSnapshot, stepBattleWorld } from './engine';
+import { createInitialBattleSnapshot, finishIntroNow, stepBattleWorld } from './engine';
 import { QualityPreset, SkillId, WatchBattleSnapshot, WatchCarId, WatchControlMode } from './types';
 import { watchCarAudio } from './watchCarAudio';
 import { WatchCarSceneManager } from './watchCarScene';
@@ -83,6 +83,11 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
     setSnapshot({ ...next });
     setGuideOpen(false);
   }, [selectedCarId]);
+
+  const handleSkipIntro = useCallback(() => {
+    finishIntroNow(worldRef.current);
+    setSnapshot({ ...worldRef.current });
+  }, []);
 
   const handlePlayAgain = useCallback(() => {
     const next = createInitialBattleSnapshot(true, selectedCarId);
@@ -249,6 +254,7 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
           onTriggerSkill={handleTriggerSkill}
           onDodge={handleDodge}
           onTouchDriveChange={handleTouchDriveChange}
+          onSkipIntro={handleSkipIntro}
           onPlayAgain={handlePlayAgain}
         />
       </div>

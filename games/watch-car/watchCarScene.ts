@@ -37,18 +37,18 @@ export class WatchCarSceneManager {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x070d1c);
-    this.scene.fog = new THREE.FogExp2(0x070d1c, 0.009);
+    this.scene.background = new THREE.Color(0x0c1930);
+    this.scene.fog = new THREE.FogExp2(0x0c1930, 0.0075);
 
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 450;
     this.camera = new THREE.PerspectiveCamera(52, w / h, 0.5, 160);
     this.camera.position.set(0, 6.2, 22);
 
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 1.35);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.55);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.65);
     keyLight.position.set(18, 30, 20);
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.75);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
     rimLight.position.set(-18, 14, -18);
     this.scene.add(hemi, keyLight, rimLight);
 
@@ -153,8 +153,8 @@ export class WatchCarSceneManager {
     if (dt > 0.042) {
       this.lowFpsAccum += dt;
       if (this.lowFpsAccum > 1.5 && this.fxPool.maxActiveFx > 16) {
-        this.fxPool.maxActiveFx = Math.max(16, Math.floor(this.fxPool.maxActiveFx * 0.7));
         this.lowFpsAccum = 0;
+        this.fxPool.maxActiveFx = Math.max(16, Math.floor(this.fxPool.maxActiveFx * 0.7));
       }
     } else {
       this.lowFpsAccum = Math.max(0, this.lowFpsAccum - dt * 0.5);
@@ -168,15 +168,39 @@ export class WatchCarSceneManager {
 
     const p = snap.player;
     const r = snap.rival;
+
+    if (snap.phase === 'intro') {
+      const t = 4.5 - snap.introTimer;
+      if (t < 1.5) {
+        _camPos.set(p.x + 3.4, 2.0, p.z - 5.2);
+        _camTarget.set(p.x, 0.7, p.z);
+      } else if (t < 3.0) {
+        _camPos.set(r.x - 3.4, 2.0, r.z + 5.2);
+        _camTarget.set(r.x, 0.7, r.z);
+      } else {
+        const k = (t - 3.0) / 1.5;
+        _camPos.set(14 - k * 4, 6.2 - k * 1.1, 2.5);
+        _camTarget.set(0, 0.85, 0);
+      }
+      this.camera.position.lerp(_camPos, Math.min(1, dt * 6.5));
+      this.camera.lookAt(_camTarget);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
     const fx = Math.sin(p.heading);
     const fz = Math.cos(p.heading);
+    const rx = Math.cos(p.heading);
+    const rz = -Math.sin(p.heading);
     const shakeX = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake : 0;
     const shakeY = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake * 0.7 : 0;
 
-    const zoom = snap.slowMoTimer > 0 ? 7.8 : 10.4;
-    const camH = snap.slowMoTimer > 0 ? 4.4 : 5.6;
-    _camPos.set(p.x - fx * zoom + shakeX, camH + shakeY, p.z - fz * zoom);
-    this.camera.position.lerp(_camPos, Math.min(1, dt * 8.2));
+    const attackCam = p.railgunCharge > 0 || p.railgunFireTimer > 0;
+    const zoom = attackCam ? 7.2 : snap.slowMoTimer > 0 ? 7.8 : 10.4;
+    const camH = attackCam ? 3.8 : snap.slowMoTimer > 0 ? 4.4 : 5.6;
+    const sideOffset = attackCam ? 2.4 : 0;
+    _camPos.set(p.x - fx * zoom + rx * sideOffset + shakeX, camH + shakeY, p.z - fz * zoom + rz * sideOffset);
+    this.camera.position.lerp(_camPos, Math.min(1, dt * 8.5));
 
     const lookX = p.x + fx * 5.2;
     const lookZ = p.z + fz * 5.2;

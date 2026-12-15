@@ -24,6 +24,12 @@ export function stepCarPhysics(
     car.expressionTimer = Math.max(0, car.expressionTimer - dt);
     if (car.expressionTimer === 0) car.expression = 'determined';
   }
+  if (car.overheatedTimer > 0) {
+    car.overheatedTimer = Math.max(0, car.overheatedTimer - dt);
+    if (car.overheatedTimer === 0) car.weaponHeat = 35;
+  } else if (car.weaponHeat > 0) {
+    car.weaponHeat = Math.max(0, car.weaponHeat - 28 * dt);
+  }
   if (car.boostTimer > 0) car.boostTimer = Math.max(0, car.boostTimer - dt);
   if (car.dragonTimer > 0) car.dragonTimer = Math.max(0, car.dragonTimer - dt);
   if (car.dodgeTimer > 0) car.dodgeTimer = Math.max(0, car.dodgeTimer - dt);
@@ -34,7 +40,8 @@ export function stepCarPhysics(
   if (car.railgunFireTimer > 0) car.railgunFireTimer = Math.max(0, car.railgunFireTimer - dt);
 
   if (car.railgunCharge > 0) {
-    car.railgunCharge += dt / 0.24;
+    const chargeDuration = car.isPlayer ? 0.24 : 0.85;
+    car.railgunCharge += dt / chargeDuration;
     car.bayOpen = Math.min(1, car.bayOpen + dt * 7);
     if (car.railgunCharge >= 1) {
       car.railgunCharge = 0;
@@ -49,7 +56,7 @@ export function stepCarPhysics(
   // Crisp side dodge with invulnerability frames (i-frames)
   if (dodgeDir !== 0 && car.dodgeTimer <= 0 && car.stunTimer <= 0) {
     car.dodgeTimer = 0.55;
-    car.invulnTimer = 0.35;
+    car.invulnTimer = 0.38;
     const rx = Math.cos(car.heading) * dodgeDir;
     const rz = -Math.sin(car.heading) * dodgeDir;
     car.vx += rx * 20;
@@ -69,13 +76,10 @@ export function stepCarPhysics(
   const stunnedFactor = car.stunTimer > 0 ? 0.42 : 1.0;
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
-  const rx = Math.cos(car.heading);
-  const rz = -Math.sin(car.heading);
 
-  // Natural reverse steering & smooth, non-twitchy arcade turn rate
   const forwardSpeed = car.vx * fx + car.vz * fz;
   const steerSign = throttle < -0.1 && forwardSpeed < -0.5 ? -1 : 1;
-  const turnRate = 2.55;
+  const turnRate = 2.65;
   car.heading = normalizeAngle(car.heading - steer * steerSign * turnRate * stunnedFactor * dt);
 
   const nfx = Math.sin(car.heading);
@@ -87,7 +91,6 @@ export function stepCarPhysics(
   car.vx += nfx * throttle * accel * dt;
   car.vz += nfz * throttle * accel * dt;
 
-  // High lateral tire grip so the car tracks cleanly where steered
   if (car.dodgeTimer <= 0) {
     const lateralSpeed = car.vx * nrx + car.vz * nrz;
     const grip = Math.min(1, dt * 11);

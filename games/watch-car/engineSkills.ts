@@ -45,6 +45,12 @@ export function applyDamage(
   element: ElementType = WATCH_CARS[attacker.carId].element
 ): void {
   if (target.invulnTimer > 0) {
+    if (target.isPlayer) {
+      target.powerCoin = Math.min(100, target.powerCoin + 20);
+      snap.slowMoTimer = 0.32;
+      snap.slowMoScale = 0.4;
+      snap.lastSkillBanner = { label: 'পারফেক্ট ডজ! +20%', color: '#38BDF8', timer: 1.1 };
+    }
     snap.pendingEffects.push({
       kind: 'wind_trail',
       x: target.x,
@@ -52,7 +58,7 @@ export function applyDamage(
       z: target.z,
       heading: target.heading,
       color: 0x38bdf8,
-      scale: 0.9,
+      scale: 1.1,
     });
     return;
   }
@@ -62,7 +68,14 @@ export function applyDamage(
   else if (element === 'fire' && target.carId === 'bluewill') finalDmg *= 1.15;
 
   if (target.shieldTimer > 0) {
-    finalDmg *= 0.25;
+    const isPerfect = target.shieldTimer > 1.0;
+    finalDmg = isPerfect ? 0 : finalDmg * 0.25;
+    if (isPerfect && target.isPlayer) {
+      target.powerCoin = Math.min(100, target.powerCoin + 25);
+      snap.slowMoTimer = 0.35;
+      snap.slowMoScale = 0.38;
+      snap.lastSkillBanner = { label: 'পারফেক্ট শিল্ড! +25%', color: '#34D399', timer: 1.2 };
+    }
     snap.pendingEffects.push({
       kind: 'electric_ring',
       x: target.x,
@@ -70,8 +83,9 @@ export function applyDamage(
       z: target.z,
       heading: 0,
       color: 0x34d399,
-      scale: 1.5,
+      scale: isPerfect ? 2.1 : 1.5,
     });
+    if (finalDmg === 0) return;
   }
 
   target.hp = Math.max(0, target.hp - finalDmg);
@@ -97,7 +111,7 @@ export function fireRailgunBeam(
   const proj = dx * fx + dz * fz;
   const perp = Math.abs(dx * -fz + dz * fx);
 
-  car.railgunFireTimer = 0.48;
+  car.railgunFireTimer = 0.52;
   car.expression = 'attack';
   car.expressionTimer = 0.9;
   snap.cameraShake = 0.72;
@@ -154,6 +168,10 @@ export function triggerSkillForCar(
   if (car.stunTimer > 0) return;
   if (skillId !== 'dragon' && car.cooldowns[skillId] > 0) return;
   if (skillId === 'dragon' && car.powerCoin < 100) return;
+  if ((skillId === 'laser' || skillId === 'pulse') && car.overheatedTimer > 0) {
+    if (car.isPlayer) snap.lastSkillBanner = { label: 'ওয়েপন ওভারহিট!', color: '#F87171', timer: 0.9 };
+    return;
+  }
 
   const meta = WATCH_SKILLS.find((s) => s.id === skillId);
   if (meta) car.cooldowns[skillId] = meta.cooldown;
@@ -166,6 +184,11 @@ export function triggerSkillForCar(
   const rz = -Math.sin(car.heading);
 
   if (skillId === 'laser') {
+    car.weaponHeat = Math.min(100, car.weaponHeat + 24);
+    if (car.weaponHeat >= 100) {
+      car.overheatedTimer = 2.0;
+      if (car.isPlayer) snap.lastSkillBanner = { label: 'ওয়েপন ওভারহিট! (২ সে.)', color: '#EF4444', timer: 1.3 };
+    }
     car.expression = 'attack';
     car.expressionTimer = 0.55;
     watchCarAudio.playLaser();
@@ -176,21 +199,19 @@ export function triggerSkillForCar(
   }
 
   if (skillId === 'pulse') {
+    car.weaponHeat = Math.min(100, car.weaponHeat + 18);
     car.expression = 'attack';
     car.expressionTimer = 0.7;
     watchCarAudio.playPulse();
     const kind: ProjectileKind = car.isPlayer ? 'pulse' : 'enemy_plasma';
     if (car.carId === 'avan') {
-      // Avan's Fire Rain: 3-way blazing spread!
       for (const offset of [-0.18, 0, 0.18]) {
         spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.0, car.z + fz * 2.0, car.heading + offset, 31, 11, 0.75, 1.35, 2);
       }
     } else if (car.carId === 'blood') {
-      // Rocky's Crazy Missiles: Twin heavy missiles!
       spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.0 + rx * 0.55, car.z + fz * 2.0 + rz * 0.55, car.heading, 28, 13, 0.85, 1.5, 2);
       spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.0 - rx * 0.55, car.z + fz * 2.0 - rz * 0.55, car.heading, 28, 13, 0.85, 1.5, 2);
     } else {
-      // Bluewill's Electric Pulse: Fast high-voltage ring!
       spawnProjectile(snap, car.id, kind, profile.element, car.x + fx * 2.1, car.z + fz * 2.1, car.heading, 33, 22, 0.95, 1.45, 2);
     }
     if (car.isPlayer) snap.lastSkillBanner = { label: skillInfo.banner, color: skillInfo.colorHex, timer: 1.2 };

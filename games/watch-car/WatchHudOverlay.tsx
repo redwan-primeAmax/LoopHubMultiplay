@@ -8,6 +8,7 @@ import {
   ArrowUp,
   ChevronLeft,
   ChevronRight,
+  Flame,
   Gamepad2,
   HelpCircle,
   Shield,
@@ -19,6 +20,7 @@ import { GameActionButton } from '@/components/VirtualGamepad';
 import { WATCH_CARS, WATCH_SKILLS } from './constants';
 import { QualityPreset, SkillId, WatchBattleSnapshot, WatchCarId, WatchControlMode } from './types';
 import { WatchGuideModal, WatchResultModal, WatchSkillIcon } from './WatchGuideModal';
+import { WatchIntroOverlay } from './WatchIntroOverlay';
 
 interface WatchHudOverlayProps {
   snapshot: WatchBattleSnapshot;
@@ -37,6 +39,7 @@ interface WatchHudOverlayProps {
   onTriggerSkill: (skill: SkillId) => void;
   onDodge: (dir: -1 | 1) => void;
   onTouchDriveChange: (key: 'gas' | 'brake' | 'left' | 'right', held: boolean) => void;
+  onSkipIntro: () => void;
   onPlayAgain: () => void;
 }
 
@@ -57,9 +60,10 @@ export default function WatchHudOverlay({
   onTriggerSkill,
   onDodge,
   onTouchDriveChange,
+  onSkipIntro,
   onPlayAgain,
 }: WatchHudOverlayProps) {
-  const { player, rival, phase, countdown, timeRemaining, lastSkillBanner, comboCount } = snapshot;
+  const { player, rival, phase, timeRemaining, lastSkillBanner, comboCount } = snapshot;
   const showGuide = phase === 'guide' || guideOpen;
   const playerProfile = WATCH_CARS[player.carId];
 
@@ -88,6 +92,20 @@ export default function WatchHudOverlay({
               />
             </div>
             <span className="text-[10px] font-bold tabular-nums text-amber-300">{Math.floor(player.powerCoin)}%</span>
+          </div>
+          <div className="mt-1 flex items-center gap-1.5">
+            <Flame className={`h-3 w-3 shrink-0 ${player.overheatedTimer > 0 ? 'animate-pulse text-rose-400' : 'text-orange-400/70'}`} />
+            <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-800">
+              <div
+                className={`h-full rounded-full transition-[width] duration-100 ${
+                  player.overheatedTimer > 0 ? 'bg-rose-500' : 'bg-orange-400'
+                }`}
+                style={{ width: `${Math.min(100, player.weaponHeat)}%` }}
+              />
+            </div>
+            <span className={`text-[9px] font-bold tabular-nums ${player.overheatedTimer > 0 ? 'text-rose-400' : 'text-orange-300/80'}`}>
+              {player.overheatedTimer > 0 ? 'ওভারহিট' : `${Math.floor(player.weaponHeat)}%`}
+            </span>
           </div>
         </div>
 
@@ -150,18 +168,10 @@ export default function WatchHudOverlay({
         </div>
       )}
 
-      {phase === 'countdown' && (
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="rounded-3xl border border-sky-400/40 bg-slate-950/80 px-8 py-4 text-center backdrop-blur-md">
-            <div className="text-xs font-bold uppercase tracking-widest text-sky-300">{player.name} বনাম {rival.name}</div>
-            <div className="mt-1 text-5xl font-black tabular-nums text-white">{Math.max(1, Math.ceil(countdown))}</div>
-          </div>
-        </div>
-      )}
+      <WatchIntroOverlay snapshot={snapshot} onSkipIntro={onSkipIntro} />
 
       {phase === 'fighting' && !showGuide && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2.5 sm:p-4">
-          {/* Left Side: Dodge Q/E + Left/Right Steering Keys */}
           <div className="pointer-events-auto flex flex-col gap-2" style={{ touchAction: 'none' }}>
             <div className="flex items-center gap-2">
               <button type="button" onPointerDown={(e) => { e.preventDefault(); onDodge(-1); }} aria-label="বামে ডজ" className="flex h-10 w-12 items-center justify-center gap-0.5 rounded-xl border border-sky-400/40 bg-slate-950/75 text-sky-200 active:scale-95">
@@ -195,13 +205,13 @@ export default function WatchHudOverlay({
             )}
           </div>
 
-          {/* Right Side: Skills Row + Accelerator & Brake Pedals */}
           <div className="pointer-events-auto flex flex-col items-end gap-2" style={{ touchAction: 'none' }}>
             <div className="flex flex-wrap justify-end gap-1.5">
               {WATCH_SKILLS.map((skill, idx) => {
                 const cd = player.cooldowns[skill.id];
                 const isDragon = skill.id === 'dragon';
-                const ready = isDragon ? player.powerCoin >= 100 : cd <= 0;
+                const overheated = (skill.id === 'laser' || skill.id === 'pulse') && player.overheatedTimer > 0;
+                const ready = (isDragon ? player.powerCoin >= 100 : cd <= 0) && !overheated;
                 const pct = isDragon ? Math.min(100, player.powerCoin) : cd <= 0 ? 100 : Math.max(0, 100 - (cd / skill.cooldown) * 100);
                 const label = playerProfile.skills[skill.id].nameBn;
 

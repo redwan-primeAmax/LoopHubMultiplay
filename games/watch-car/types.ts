@@ -30,6 +30,8 @@ export interface WatchCarState {
   hp: number;
   maxHp: number;
   powerCoin: number; // 0..100
+  weaponHeat: number; // 0..100
+  overheatedTimer: number;
   expression: EyeExpression;
   expressionTimer: number;
   bayOpen: number;
@@ -82,7 +84,8 @@ export interface VisualEffectEvent {
 }
 
 export interface WatchBattleSnapshot {
-  phase: 'guide' | 'countdown' | 'fighting' | 'victory' | 'defeat';
+  phase: 'guide' | 'intro' | 'countdown' | 'fighting' | 'victory' | 'defeat';
+  introTimer: number;
   countdown: number;
   timeRemaining: number;
   slowMoTimer: number;
