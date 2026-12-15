@@ -12,7 +12,13 @@ export interface WatchCarRig {
   wheels: THREE.Group[];
   leftBay: THREE.Group;
   rightBay: THREE.Group;
+  leftDoorPivot: THREE.Group;
+  rightDoorPivot: THREE.Group;
   roofRailgunPod: THREE.Group;
+  railgunCoils: THREE.Mesh[];
+  railgunMuzzleOrbs: THREE.Mesh[];
+  trunkHatchPivot: THREE.Group;
+  trunkPod: THREE.Group;
   leftChargeOrb: THREE.Mesh;
   rightChargeOrb: THREE.Mesh;
   boosterFlames: THREE.Mesh[];
@@ -221,7 +227,21 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
     root,
     bodyGroup,
     wheels,
-    ...weapons,
+    leftBay: weapons.leftBay,
+    rightBay: weapons.rightBay,
+    leftDoorPivot: weapons.leftDoorPivot,
+    rightDoorPivot: weapons.rightDoorPivot,
+    roofRailgunPod: weapons.roofRailgunPod,
+    railgunCoils: weapons.railgunCoils,
+    railgunMuzzleOrbs: weapons.railgunMuzzleOrbs,
+    trunkHatchPivot: weapons.trunkHatchPivot,
+    trunkPod: weapons.trunkPod,
+    leftChargeOrb: weapons.leftChargeOrb,
+    rightChargeOrb: weapons.rightChargeOrb,
+    boosterFlames: weapons.boosterFlames,
+    dragonAura: weapons.dragonAura,
+    shieldDome: weapons.shieldDome,
+    drills: weapons.drills,
     windshieldMat,
     currentExpression: 'determined',
     eyeTextures,

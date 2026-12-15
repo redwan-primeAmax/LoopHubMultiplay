@@ -55,12 +55,30 @@ export function stepCarPhysics(
   if (car.railgunFireTimer > 0) car.railgunFireTimer = Math.max(0, car.railgunFireTimer - dt);
   if (car.slipstreamTimer > 0) car.slipstreamTimer = Math.max(0, car.slipstreamTimer - dt);
   if (car.wallRideTimer > 0) car.wallRideTimer = Math.max(0, car.wallRideTimer - dt);
+  if (car.electrifiedTimer > 0) car.electrifiedTimer = Math.max(0, car.electrifiedTimer - dt);
+
+  if (car.sideBayHoldTimer > 0) {
+    car.sideBayHoldTimer = Math.max(0, car.sideBayHoldTimer - dt);
+    car.sideBayOpen = Math.min(1, car.sideBayOpen + dt * 9);
+  } else {
+    car.sideBayOpen = Math.max(0, car.sideBayOpen - dt * 4.5);
+  }
+  if (car.trunkHoldTimer > 0) {
+    car.trunkHoldTimer = Math.max(0, car.trunkHoldTimer - dt);
+    car.trunkOpen = Math.min(1, car.trunkOpen + dt * 8);
+  } else {
+    car.trunkOpen = Math.max(0, car.trunkOpen - dt * 4);
+  }
+  const recoilDecay = Math.exp(-12 * dt);
+  car.hitRecoilX *= recoilDecay;
+  car.hitRecoilZ *= recoilDecay;
+
   if (car.shieldTimer <= 0 && car.guardBreakTimer <= 0) {
     car.guardMeter = Math.min(100, car.guardMeter + 14 * dt);
   }
 
   if (car.railgunCharge > 0) {
-    const chargeDuration = car.isPlayer ? 0.32 : 0.78;
+    const chargeDuration = car.isPlayer ? 0.75 : 0.85;
     car.railgunCharge += dt / chargeDuration;
     car.bayOpen = Math.min(1, car.bayOpen + dt * 7);
     if (car.railgunCharge >= 1) {

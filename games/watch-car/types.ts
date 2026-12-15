@@ -24,6 +24,8 @@ export type AudioEventKind =
   | 'railgun_fire'
   | 'dragon'
   | 'hit'
+  | 'blast'
+  | 'electric_crackle'
   | 'shield'
   | 'clash'
   | 'overheat'
@@ -58,11 +60,11 @@ export interface WatchCarState {
   speed: number;
   hp: number;
   maxHp: number;
-  energy: number; // 0..100 (starts 15, earned via chase/drift/dodge)
-  boostFuel: number; // 0..100 (starts 100)
-  guardMeter: number; // 0..100
-  powerCoin: number; // 0..100 (capped 75 R1)
-  weaponHeat: number; // 0..100
+  energy: number;
+  boostFuel: number;
+  guardMeter: number;
+  powerCoin: number;
+  weaponHeat: number;
   overheatedTimer: number;
   consecutiveShots: number;
   lastShotTimer: number;
@@ -71,12 +73,19 @@ export interface WatchCarState {
   driftDir: -1 | 0 | 1;
   slipstreamTimer: number;
   wallRideTimer: number;
-  tiltAngle: number; // radians for 2-wheel tilt dodge
-  wheelsIntact: number; // 4..2
+  tiltAngle: number;
+  wheelsIntact: number;
   clutchUsed: boolean;
   expression: EyeExpression;
   expressionTimer: number;
-  bayOpen: number;
+  bayOpen: number; // 0..1 roof railgun deployment
+  sideBayOpen: number; // 0..1 side doors & barrels deployment
+  sideBayHoldTimer: number;
+  trunkOpen: number; // 0..1 Blue Rain 6-cell trunk deployment
+  trunkHoldTimer: number;
+  electrifiedTimer: number; // crackling lightning across hit chassis
+  hitRecoilX: number; // directional chassis knock recoil
+  hitRecoilZ: number;
   railgunCharge: number;
   railgunFireTimer: number;
   boostTimer: number;
@@ -93,7 +102,7 @@ export interface WatchCarState {
   cooldowns: Record<SkillId, number>;
 }
 
-export type ProjectileKind = 'laser' | 'pulse' | 'enemy_bolt' | 'enemy_plasma' | 'mine';
+export type ProjectileKind = 'laser' | 'pulse' | 'enemy_bolt' | 'enemy_plasma' | 'mine' | 'blue_rain';
 
 export interface ProjectileState {
   active: boolean;
@@ -105,6 +114,7 @@ export interface ProjectileState {
   y: number;
   z: number;
   vx: number;
+  vy: number;
   vz: number;
   ttl: number;
   damage: number;
@@ -116,6 +126,8 @@ export type EffectKind =
   | 'railgun_beam'
   | 'shockwave'
   | 'electric_ring'
+  | 'electric_blast'
+  | 'muzzle_flash'
   | 'wind_trail'
   | 'spark'
   | 'dragon_aura';
@@ -134,7 +146,7 @@ export interface CoinDropState {
   active: boolean;
   x: number;
   z: number;
-  ownerId: string; // 'player' | 'rival' | 'neutral'
+  ownerId: string;
   ttl: number;
 }
 

@@ -6,9 +6,7 @@ import {
   INITIAL_ENERGY,
   INITIAL_GUARD_METER,
   MAX_PROJECTILES,
-  R1_TO_R2_COIN_CARRY,
   ROUND_1_DURATION_SEC,
-  ROUND_2_DURATION_SEC,
   WATCH_CARS,
   WATCH_CAR_LIST,
 } from './constants';
@@ -41,7 +39,9 @@ function createCar(id: string, carId: WatchCarId, isPlayer: boolean, z: number, 
     isDrifting: false, driftTime: 0, driftDir: 0, slipstreamTimer: 0, wallRideTimer: 0,
     tiltAngle: 0, wheelsIntact: 4, clutchUsed: false,
     expression: 'determined', expressionTimer: 0,
-    bayOpen: 0, railgunCharge: 0, railgunFireTimer: 0,
+    bayOpen: 0, sideBayOpen: 0, sideBayHoldTimer: 0, trunkOpen: 0, trunkHoldTimer: 0,
+    electrifiedTimer: 0, hitRecoilX: 0, hitRecoilZ: 0,
+    railgunCharge: 0, railgunFireTimer: 0,
     boostTimer: 0, dragonTimer: 0, dodgeTimer: 0, invulnTimer: 0,
     shieldTimer: 0, guardBreakTimer: 0, stunTimer: 0, hitFlashTimer: 0,
     aiState: 'OPENING_LAUNCH', aiStateTimer: 1.5, aiReactionTimer: 0,
@@ -54,7 +54,7 @@ function createProjectilePool(): ProjectileState[] {
   for (let i = 0; i < MAX_PROJECTILES; i++) {
     pool.push({
       active: false, kind: 'laser', element: 'electric', ownerId: '', carId: 'bluewill',
-      x: 0, y: 0.58, z: 0, vx: 0, vz: 0, ttl: 0, damage: 0, radius: 0.5, power: 1,
+      x: 0, y: 0.58, z: 0, vx: 0, vy: 0, vz: 0, ttl: 0, damage: 0, radius: 0.5, power: 1,
     });
   }
   return pool;
@@ -221,24 +221,47 @@ export function stepBattleWorld(snap: WatchBattleSnapshot, playerInput: WatchCar
     if (snap.coinDrop.ttl <= 0) snap.coinDrop.active = false;
   }
 
-  // Projectiles & Mines
+  // Projectiles, Mines & 3D Parabolic Blue Rain Missiles
   for (let i = 0; i < snap.projectiles.length; i++) {
     const p = snap.projectiles[i];
     if (!p.active) continue;
-    p.x += p.vx * dt; p.z += p.vz * dt; p.ttl -= dt;
-    if (p.ttl <= 0 || Math.hypot(p.x, p.z) > ARENA_RADIUS + 1) { p.active = false; continue; }
     const target = p.ownerId === player.id ? rival : player;
     const attacker = p.ownerId === player.id ? player : rival;
-    if (Math.hypot(target.x - p.x, target.z - p.z) < CAR_COLLISION_RADIUS + p.radius) {
+    if (p.kind === 'blue_rain') {
+      const hdx = target.x - p.x;
+      const hdz = target.z - p.z;
+      const hdist = Math.hypot(hdx, hdz) || 1;
+      const hSpd = Math.hypot(p.vx, p.vz) || 18;
+      const blend = Math.min(1, dt * 2.4);
+      p.vx += ((hdx / hdist) * hSpd - p.vx) * blend;
+      p.vz += ((hdz / hdist) * hSpd - p.vz) * blend;
+      p.y += p.vy * dt;
+      p.vy -= 26 * dt;
+    }
+    p.x += p.vx * dt; p.z += p.vz * dt; p.ttl -= dt;
+    if (p.ttl <= 0 || Math.hypot(p.x, p.z) > ARENA_RADIUS + 1) { p.active = false; continue; }
+    const hitDist = Math.hypot(target.x - p.x, target.z - p.z);
+    const isDirectHit = hitDist < CAR_COLLISION_RADIUS + p.radius && (p.kind !== 'blue_rain' || p.y < 2.4);
+    const isGroundImpact = p.kind === 'blue_rain' && p.y <= 0.25;
+    if (isDirectHit || isGroundImpact) {
       p.active = false;
-      applyDamage(target, attacker, p.damage, snap, p.element, p.power >= 2);
-      if (p.kind === 'mine' && target.invulnTimer <= 0 && target.shieldTimer <= 0) {
-        target.wheelsIntact = Math.max(2, target.wheelsIntact - 1);
-        target.stunTimer = 0.9;
-      } else if ((p.kind === 'pulse' || p.kind === 'enemy_plasma') && target.shieldTimer <= 0 && target.invulnTimer <= 0) {
-        target.stunTimer = 0.8;
+      if (isDirectHit || hitDist < CAR_COLLISION_RADIUS + p.radius + 1.8) {
+        applyDamage(target, attacker, p.damage, snap, p.element, p.power >= 2);
+        if (p.kind === 'mine' && target.invulnTimer <= 0 && target.shieldTimer <= 0) {
+          target.wheelsIntact = Math.max(2, target.wheelsIntact - 1);
+          target.stunTimer = 0.9;
+        } else if ((p.kind === 'pulse' || p.kind === 'enemy_plasma') && target.shieldTimer <= 0 && target.invulnTimer <= 0) {
+          target.stunTimer = 0.8;
+        }
       }
-      snap.pendingEffects.push({ kind: 'spark', x: p.x, y: 0.6, z: p.z, heading: 0, color: WATCH_CARS[attacker.carId].glowColor, scale: 1.15 });
+      const isElectricBlast = p.kind === 'blue_rain' || p.power >= 2 || p.element === 'electric';
+      snap.pendingEffects.push({
+        kind: isElectricBlast ? 'electric_blast' : 'spark',
+        x: p.x, y: Math.max(0.35, p.y), z: p.z, heading: 0,
+        color: WATCH_CARS[attacker.carId].glowColor,
+        scale: p.kind === 'blue_rain' ? 1.55 : isElectricBlast ? 1.35 : 1.15,
+      });
+      if (p.kind === 'blue_rain' || p.power >= 2) snap.pendingAudio.push('blast');
     }
   }
 

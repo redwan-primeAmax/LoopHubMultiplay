@@ -28,8 +28,10 @@ class WatchCarAudio {
       case 'railgun_fire': this.playRailgunFire(); break;
       case 'dragon': this.playDragonRush(); break;
       case 'hit': this.playHit(); break;
+      case 'blast': this.playBlast(); break;
+      case 'electric_crackle': this.playElectricCrackle(); break;
       case 'shield': this.playTone(620, 980, 0.16, 'triangle', 0.08); break;
-      case 'clash': this.playTone(210, 85, 0.22, 'sawtooth', 0.14); break;
+      case 'clash': this.playBlast(); break;
       case 'overheat': this.playTone(340, 110, 0.35, 'sawtooth', 0.09); break;
       case 'dodge': this.playTone(460, 880, 0.12, 'sine', 0.08); break;
       case 'coin_drop': this.playTone(880, 1320, 0.24, 'sine', 0.11); break;
@@ -54,34 +56,66 @@ class WatchCarAudio {
     osc.stop(now + dur + 0.01);
   }
 
-  public playLaser(): void { this.playTone(920, 240, 0.14, 'sawtooth', 0.08); }
-  public playPulse(): void { this.playTone(420, 180, 0.24, 'square', 0.09); }
-  public playBooster(): void { this.playTone(180, 640, 0.28, 'triangle', 0.11); }
-  public playRailgunCharge(): void { this.playTone(220, 1180, 0.24, 'sine', 0.09); }
-  public playHit(): void { this.playTone(155, 52, 0.12, 'square', 0.1); }
-
-  public playRailgunFire(): void {
+  public playElectricCrackle(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const sub = ctx.createOscillator();
+    const bufferSize = Math.floor(ctx.sampleRate * 0.18);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (Math.random() > 0.72 ? 1 : 0.15);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2800, now);
+    filter.Q.setValueAtTime(3.2, now);
     const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(760, now);
-    osc.frequency.exponentialRampToValueAtTime(95, now + 0.4);
-    sub.type = 'triangle';
-    sub.frequency.setValueAtTime(150, now);
-    sub.frequency.exponentialRampToValueAtTime(45, now + 0.4);
-    gain.gain.setValueAtTime(0.15, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
-    osc.connect(gain);
-    sub.connect(gain);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    src.connect(filter);
+    filter.connect(gain);
     gain.connect(ctx.destination);
-    osc.start(now);
-    sub.start(now);
-    osc.stop(now + 0.43);
-    sub.stop(now + 0.43);
+    src.start(now);
+  }
+
+  public playBlast(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Deep sub-bass punch + filtered explosion noise
+    this.playTone(135, 34, 0.32, 'sine', 0.18);
+    const bufferSize = Math.floor(ctx.sampleRate * 0.28);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(950, now);
+    filter.frequency.exponentialRampToValueAtTime(140, now + 0.28);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+  }
+
+  public playLaser(): void { this.playTone(980, 260, 0.14, 'sawtooth', 0.08); this.playElectricCrackle(); }
+  public playPulse(): void { this.playTone(460, 190, 0.24, 'square', 0.09); this.playElectricCrackle(); }
+  public playBooster(): void { this.playTone(180, 640, 0.28, 'triangle', 0.11); }
+  public playRailgunCharge(): void { this.playTone(180, 1480, 0.72, 'sine', 0.11); this.playElectricCrackle(); }
+  public playHit(): void { this.playTone(155, 52, 0.12, 'square', 0.1); }
+
+  public playRailgunFire(): void {
+    this.playBlast();
+    this.playElectricCrackle();
+    this.playTone(860, 110, 0.42, 'sawtooth', 0.14);
   }
 
   public playDragonRush(): void {

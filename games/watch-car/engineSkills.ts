@@ -14,7 +14,8 @@ export function spawnProjectile(
   damage: number,
   radius: number,
   ttl: number,
-  power: number
+  power: number,
+  vy = 0
 ): void {
   const element = WATCH_CARS[carId].element;
   for (let i = 0; i < snap.projectiles.length; i++) {
@@ -26,9 +27,10 @@ export function spawnProjectile(
       p.ownerId = ownerId;
       p.carId = carId;
       p.x = x;
-      p.y = kind === 'mine' ? 0.28 : 0.58;
+      p.y = kind === 'mine' ? 0.28 : kind === 'blue_rain' ? 0.88 : 0.58;
       p.z = z;
       p.vx = Math.sin(heading) * speed;
+      p.vy = vy;
       p.vz = Math.cos(heading) * speed;
       p.damage = damage;
       p.radius = radius;
@@ -90,6 +92,8 @@ export function fireRailgunBeam(
     applyDamage(opponent, car, dmg, snap, profile.element, true);
     opponent.vx += fx * 19;
     opponent.vz += fz * 19;
+    opponent.electrifiedTimer = Math.max(opponent.electrifiedTimer, 0.95);
+    snap.hitStopTimer = Math.max(snap.hitStopTimer, 0.08);
     snap.pendingEffects.push({
       kind: 'shockwave',
       x: opponent.x,
@@ -98,6 +102,15 @@ export function fireRailgunBeam(
       heading: car.heading,
       color: spec.colorNum,
       scale: 2.5,
+    });
+    snap.pendingEffects.push({
+      kind: 'electric_blast',
+      x: opponent.x,
+      y: 0.85,
+      z: opponent.z,
+      heading: car.heading,
+      color: spec.colorNum,
+      scale: 2.4,
     });
   }
 }
@@ -175,8 +188,13 @@ export function triggerSkillForCar(
       spawnProjectile(snap, car.id, car.carId, kind, car.x + fx * 1.9 + rx * 0.55, car.z + fz * 1.9 + rz * 0.55, car.heading - 0.04, 33, dmg * 0.6, 0.62, 1.15, 1);
       spawnProjectile(snap, car.id, car.carId, kind, car.x + fx * 1.9 - rx * 0.55, car.z + fz * 1.9 - rz * 0.55, car.heading + 0.04, 33, dmg * 0.6, 0.62, 1.15, 1);
     } else {
-      spawnProjectile(snap, car.id, car.carId, kind, car.x + fx * 1.9 + rx * 0.42, car.z + fz * 1.9 + rz * 0.42, car.heading, 38, dmg * 0.55, 0.52, 1.25, 1);
-      spawnProjectile(snap, car.id, car.carId, kind, car.x + fx * 1.9 - rx * 0.42, car.z + fz * 1.9 - rz * 0.42, car.heading, 38, dmg * 0.55, 0.52, 1.25, 1);
+      car.sideBayHoldTimer = 0.65;
+      for (const side of [1, -1]) {
+        const bx = car.x + fx * 1.9 + rx * 0.48 * side;
+        const bz = car.z + fz * 1.9 + rz * 0.48 * side;
+        snap.pendingEffects.push({ kind: 'muzzle_flash', x: bx, y: 0.62, z: bz, heading: car.heading, color: spec.colorNum, scale: 0.9 });
+        spawnProjectile(snap, car.id, car.carId, kind, bx, bz, car.heading, 42, dmg * 0.55, 0.52, 1.25, 1);
+      }
     }
     return;
   }
@@ -187,6 +205,7 @@ export function triggerSkillForCar(
     snap.pendingAudio.push('pulse');
     const kind: ProjectileKind = car.isPlayer ? 'pulse' : 'enemy_plasma';
     const dmg = computeDamageOutput(car, opponent, spec.baseDamage, dist);
+    let bannerLabel = spec.banner;
     if (car.carId === 'avan') {
       for (const offset of [-0.22, 0, 0.22]) {
         spawnProjectile(snap, car.id, car.carId, kind, car.x + fx * 2.0, car.z + fz * 2.0, car.heading + offset, 31, dmg * 0.42, 0.68, 1.35, 2);
@@ -195,10 +214,23 @@ export function triggerSkillForCar(
       // Phantom Spider mines stay on track to trap wheels!
       spawnProjectile(snap, car.id, car.carId, 'mine', car.x - fx * 1.8 + rx * 0.9, car.z - fz * 1.8 + rz * 0.9, car.heading, 0, dmg, 1.05, 8.0, 2);
       spawnProjectile(snap, car.id, car.carId, 'mine', car.x - fx * 1.8 - rx * 0.9, car.z - fz * 1.8 - rz * 0.9, car.heading, 0, dmg, 1.05, 8.0, 2);
+    } else if (dist > 10.5) {
+      car.trunkHoldTimer = 1.15;
+      bannerLabel = 'ব্লু রেইন! (6-সেল)';
+      const spreads = [-0.34, -0.2, -0.07, 0.07, 0.2, 0.34];
+      for (let i = 0; i < 6; i++) {
+        const vy = 11.5 + i * 0.6;
+        const flightTime = (2 * vy) / 26;
+        const hSpd = Math.max(11, Math.min(27, dist / flightTime));
+        const lat = (i - 2.5) * 0.26;
+        spawnProjectile(snap, car.id, car.carId, 'blue_rain', car.x - fx * 1.3 + rx * lat, car.z - fz * 1.3 + rz * lat, car.heading + spreads[i], hSpd, dmg * 0.34, 0.85, 2.2, 2, vy);
+      }
     } else {
+      car.sideBayHoldTimer = 0.75;
+      bannerLabel = 'ইলেকট্রিক পালস বম্ব!';
       spawnProjectile(snap, car.id, car.carId, kind, car.x + fx * 2.1, car.z + fz * 2.1, car.heading, 33, dmg, 0.95, 1.45, 2);
     }
-    if (car.isPlayer) snap.lastSkillBanner = { label: spec.banner, color: spec.colorHex, timer: 1.2 };
+    if (car.isPlayer) snap.lastSkillBanner = { label: bannerLabel, color: spec.colorHex, timer: 1.25 };
     return;
   }
 

@@ -6,6 +6,9 @@ import { createStadiumArena } from './stadiumArena';
 import { QualityPreset, WatchBattleSnapshot, WatchCarId, WatchCarState } from './types';
 import { stepAnimeCamera } from './watchCarCamera';
 
+const COIL_BASE_COLOR = new THREE.Color(0x38bdf8);
+const COIL_HOT_COLOR = new THREE.Color(0xffffff);
+
 export class WatchCarSceneManager {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
@@ -107,17 +110,49 @@ export class WatchCarSceneManager {
       rig.wheels[i].visible = i < car.wheelsIntact;
     }
 
-    // Distinct per-car weapon deployment animations
-    const baySlide = car.bayOpen * 0.42;
-    rig.leftBay.position.x = -0.72 - baySlide;
-    rig.rightBay.position.x = 0.72 + baySlide;
-    rig.leftBay.rotation.y = car.carId === 'bluewill' ? -car.bayOpen * 0.94 : 0;
-    rig.rightBay.rotation.y = car.carId === 'bluewill' ? car.bayOpen * 0.94 : 0;
+    // Hinged side doors + telescoping side bays
+    rig.leftDoorPivot.rotation.y = -car.sideBayOpen * 0.94;
+    rig.rightDoorPivot.rotation.y = car.sideBayOpen * 0.94;
+    rig.leftBay.position.x = -0.68 - car.sideBayOpen * 0.34;
+    rig.rightBay.position.x = 0.68 + car.sideBayOpen * 0.34;
+
+    // Rear 6-cell Blue Rain trunk hatch & missile pod
+    rig.trunkHatchPivot.rotation.x = -car.trunkOpen * 0.98;
+    rig.trunkPod.position.y = 0.52 + car.trunkOpen * 0.38;
+
+    // Roof railgun deployment + firing recoil
+    const railgunRecoil = car.railgunFireTimer > 0 ? -car.railgunFireTimer * 0.28 : 0;
     if (car.carId === 'avan') {
       rig.roofRailgunPod.rotation.x = -car.bayOpen * 0.84;
       rig.roofRailgunPod.position.y = 0.62 + car.bayOpen * 0.25;
+      rig.roofRailgunPod.position.z = 0.85 + railgunRecoil;
+    } else if (car.carId === 'bluewill') {
+      rig.roofRailgunPod.position.y = 0.62 + car.bayOpen * 0.48;
+      rig.roofRailgunPod.position.z = -0.52 + railgunRecoil;
     } else {
-      rig.roofRailgunPod.position.y = 0.78 + car.bayOpen * 0.34;
+      rig.roofRailgunPod.position.y = 0.72 + car.bayOpen * 0.34;
+      rig.roofRailgunPod.position.z = -0.58 + railgunRecoil;
+    }
+
+    // Blue Buster Railgun 0% -> 100% sequential coil fill-up
+    for (let i = 0; i < rig.railgunCoils.length; i++) {
+      const seg = i % 3;
+      const lit = THREE.MathUtils.clamp((car.railgunCharge - seg * 0.3) / 0.3, 0, 1);
+      const mat = rig.railgunCoils[i].material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.12 + lit * 0.88;
+      mat.color.copy(COIL_BASE_COLOR).lerp(COIL_HOT_COLOR, lit);
+    }
+
+    // Twin railgun muzzle orbs growth during charge
+    for (let i = 0; i < rig.railgunMuzzleOrbs.length; i++) {
+      const orb = rig.railgunMuzzleOrbs[i];
+      const mat = orb.material as THREE.MeshBasicMaterial;
+      if (car.railgunCharge > 0) {
+        orb.scale.setScalar(0.3 + car.railgunCharge * 1.45);
+        mat.opacity = car.railgunCharge * 0.95;
+      } else {
+        mat.opacity = 0;
+      }
     }
 
     for (let i = 0; i < rig.drills.length; i++) {
@@ -145,7 +180,10 @@ export class WatchCarSceneManager {
       rig.boosterFlames[i].visible = boosting;
       if (boosting) rig.boosterFlames[i].scale.set(1, 1, 0.85 + Math.random() * 0.65);
     }
-    rig.bodyGroup.rotation.x = boosting ? -0.08 : 0;
+
+    // Boost pitch + directional chassis hit recoil
+    rig.bodyGroup.rotation.x = (boosting ? -0.08 : 0) + car.hitRecoilZ * 0.32;
+    rig.bodyGroup.rotation.z = -car.hitRecoilX * 0.32;
 
     rig.shieldDome.visible = car.shieldTimer > 0;
     if (car.shieldTimer > 0) rig.shieldDome.rotation.y += dt * 3.5;
@@ -181,7 +219,14 @@ export class WatchCarSceneManager {
     const fxDt = dt * snap.slowMoScale;
     this.syncCarRig(this.playerRig, snap.player, fxDt);
     this.syncCarRig(this.rivalRig, snap.rival, fxDt);
-    this.fxPool.syncAndStep(snap.projectiles, snap.pendingEffects, snap.coinDrop, fxDt);
+    this.fxPool.syncAndStep(
+      snap.player,
+      snap.rival,
+      snap.projectiles,
+      snap.pendingEffects,
+      snap.coinDrop,
+      fxDt
+    );
     this.arenaEnergyRing.rotation.y += dt * 0.15;
 
     stepAnimeCamera(this.camera, snap, dt);

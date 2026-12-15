@@ -139,8 +139,28 @@ export function applyDamage(
   target.hitFlashTimer = 0.25;
   target.expression = 'hit';
   target.expressionTimer = 0.65;
+
+  const rdx = target.x - attacker.x;
+  const rdz = target.z - attacker.z;
+  const rDist = Math.hypot(rdx, rdz);
+  const recoilMag = isHeavy ? 0.85 : 0.38;
+  if (rDist > 0.001) {
+    target.hitRecoilX += (rdx / rDist) * recoilMag;
+    target.hitRecoilZ += (rdz / rDist) * recoilMag;
+  } else {
+    target.hitRecoilX += Math.sin(attacker.heading) * recoilMag;
+    target.hitRecoilZ += Math.cos(attacker.heading) * recoilMag;
+  }
+
   snap.pendingAudio.push('hit');
-  if (isHeavy) snap.hitStopTimer = Math.max(snap.hitStopTimer, 0.065);
+  if (isHeavy) {
+    snap.hitStopTimer = Math.max(snap.hitStopTimer, 0.065);
+    snap.pendingAudio.push('blast');
+  }
+  if (element === 'electric') {
+    target.electrifiedTimer = Math.max(target.electrifiedTimer, isHeavy ? 0.9 : 0.45);
+    snap.pendingAudio.push('electric_crackle');
+  }
 
   grantPowerCoin(attacker, finalDmg * 0.42, snap);
   grantPowerCoin(target, finalDmg * 0.35, snap);
@@ -173,6 +193,8 @@ export function resetRoundArena(snap: WatchBattleSnapshot): void {
     car.x = 0; car.z = z; car.vx = 0; car.vz = 0; car.heading = heading; car.speed = 0;
     car.hp = car.maxHp; car.energy = INITIAL_ENERGY; car.weaponHeat = 0; car.overheatedTimer = 0;
     car.wheelsIntact = 4; car.guardMeter = 100; car.guardBreakTimer = 0; car.stunTimer = 0;
+    car.sideBayOpen = 0; car.sideBayHoldTimer = 0; car.trunkOpen = 0; car.trunkHoldTimer = 0;
+    car.electrifiedTimer = 0; car.hitRecoilX = 0; car.hitRecoilZ = 0;
     car.powerCoin = Math.min(R1_TO_R2_COIN_CARRY, car.powerCoin);
     car.aiState = 'OPENING_LAUNCH';
   };
