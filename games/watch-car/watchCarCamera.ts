@@ -1,15 +1,16 @@
 import * as THREE from 'three';
+import { normalizeAngle } from './enginePhysics';
 import { WatchBattleSnapshot } from './types';
 
 const _camPos = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 const _smoothTarget = new THREE.Vector3(0, 1, 0);
 let _targetInitialized = false;
-let _currentRoll = 0;
+let _camHeading = Math.PI;
 
 export function resetCameraDirector(): void {
   _targetInitialized = false;
-  _currentRoll = 0;
+  _camHeading = Math.PI;
 }
 
 export function stepAnimeCamera(
@@ -20,9 +21,10 @@ export function stepAnimeCamera(
   const p = snap.player;
   const r = snap.rival;
 
+  // Always keep horizon strictly level — zero roll/gimbal tilt
+  camera.up.set(0, 1, 0);
+
   if (snap.phase === 'intro') {
-    camera.up.set(0, 1, 0);
-    _currentRoll = 0;
     const t = 6.0 - snap.introTimer;
     if (t < 1.4) {
       _camPos.set(22 * Math.sin(t * 0.8), 16 - t * 2, 22 * Math.cos(t * 0.8));
@@ -39,65 +41,56 @@ export function stepAnimeCamera(
     }
     camera.position.lerp(_camPos, 1 - Math.exp(-6.5 * dt));
     _smoothTarget.copy(_camTarget);
+    _camHeading = p.heading;
     _targetInitialized = true;
     camera.lookAt(_smoothTarget);
     return;
   }
 
-  const fx = Math.sin(p.heading);
-  const fz = Math.cos(p.heading);
-  const rx = Math.cos(p.heading);
-  const rz = -Math.sin(p.heading);
+  // Smoothly damp camera heading behind the player car
+  if (!_targetInitialized) {
+    _camHeading = p.heading;
+  } else {
+    const hDiff = normalizeAngle(p.heading - _camHeading);
+    _camHeading = normalizeAngle(_camHeading + hDiff * (1 - Math.exp(-7.5 * dt)));
+  }
 
-  const trauma = snap.cameraShake * snap.cameraShake;
-  const shakeX = trauma > 0.001 ? (Math.random() - 0.5) * trauma * 0.85 : 0;
-  const shakeY = trauma > 0.001 ? (Math.random() - 0.5) * trauma * 0.55 : 0;
+  const fx = Math.sin(_camHeading);
+  const fz = Math.cos(_camHeading);
 
-  const dist = Math.hypot(r.x - p.x, r.z - p.z);
+  const trauma = Math.min(0.45, snap.cameraShake * snap.cameraShake);
+  const shakeX = trauma > 0.005 ? (Math.random() - 0.5) * trauma * 0.55 : 0;
+  const shakeY = trauma > 0.005 ? (Math.random() - 0.5) * trauma * 0.35 : 0;
+
   const attackCam = p.railgunCharge > 0 || p.railgunFireTimer > 0;
-  const neckAndNeck = dist < 8.5 && p.speed > 16 && r.speed > 16;
+  const zoom = attackCam ? 8.8 : 10.6;
+  const camH = attackCam ? 4.4 : 5.4;
 
-  const zoom = attackCam ? 7.2 : snap.slowMoTimer > 0 ? 7.8 : neckAndNeck ? 9.0 : 10.2;
-  const camH = attackCam ? 3.5 : snap.slowMoTimer > 0 ? 4.1 : neckAndNeck ? 3.8 : 5.2;
-  const sideOffset = attackCam ? 2.1 : neckAndNeck ? 1.8 : 0;
+  _camPos.set(p.x - fx * zoom + shakeX, camH + shakeY, p.z - fz * zoom);
+  camera.position.lerp(_camPos, 1 - Math.exp(-9.0 * dt));
 
-  _camPos.set(
-    p.x - fx * zoom + rx * sideOffset + shakeX,
-    camH + shakeY,
-    p.z - fz * zoom + rz * sideOffset
-  );
-  camera.position.lerp(_camPos, 1 - Math.exp(-8.5 * dt));
+  const lookX = p.x + fx * 4.8;
+  const lookZ = p.z + fz * 4.8;
+  _camTarget.set(lookX * 0.88 + r.x * 0.12, 1.0, lookZ * 0.88 + r.z * 0.12);
 
-  const lookX = p.x + fx * 5.2;
-  const lookZ = p.z + fz * 5.2;
-  _camTarget.set(lookX * 0.82 + r.x * 0.18, 0.95, lookZ * 0.82 + r.z * 0.18);
   if (!_targetInitialized) {
     _smoothTarget.copy(_camTarget);
     _targetInitialized = true;
   } else {
-    _smoothTarget.lerp(_camTarget, 1 - Math.exp(-12 * dt));
+    _smoothTarget.lerp(_camTarget, 1 - Math.exp(-12.0 * dt));
   }
 
-  // Gimbal-safe drift bank roll via camera.up BEFORE lookAt()
-  const targetRoll = p.isDrifting ? -p.driftDir * 0.12 : 0;
-  _currentRoll += (targetRoll - _currentRoll) * (1 - Math.exp(-7 * dt));
-  if (Math.abs(_currentRoll) > 0.001) {
-    camera.up.set(rx * Math.sin(_currentRoll), Math.cos(_currentRoll), rz * Math.sin(_currentRoll));
-  } else {
-    camera.up.set(0, 1, 0);
-  }
   camera.lookAt(_smoothTarget);
 
-  const targetFov = attackCam
-    ? 44
-    : snap.slowMoTimer > 0
-      ? 46
-      : p.boostTimer > 0 || p.dragonTimer > 0
-        ? 63
-        : 52 + Math.min(6, p.speed * 0.18);
+  const targetFov =
+    p.boostTimer > 0 || p.dragonTimer > 0
+      ? 60
+      : attackCam
+        ? 48
+        : 52 + Math.min(5, p.speed * 0.14);
 
-  if (Math.abs(camera.fov - targetFov) > 0.1) {
-    camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-7 * dt));
+  if (Math.abs(camera.fov - targetFov) > 0.15) {
+    camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6.0 * dt));
     camera.updateProjectionMatrix();
   }
 }

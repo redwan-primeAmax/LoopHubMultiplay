@@ -115,7 +115,7 @@ export function stepCarPhysics(
   }
 
   // Drift-Boost state machine
-  const wantsDrift = (driftHeld || (Math.abs(steer) > 0.78 && car.speed > 15)) && car.speed > 10 && car.stunTimer <= 0;
+  const wantsDrift = driftHeld && car.speed > 10 && car.stunTimer <= 0;
   if (wantsDrift && Math.abs(steer) > 0.15) {
     car.isDrifting = true;
     car.driftDir = steer > 0 ? 1 : -1;

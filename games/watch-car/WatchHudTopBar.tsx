@@ -70,7 +70,7 @@ export function WatchHudTopBar({
       </div>
 
       {/* Center Round & Timer */}
-      <div className="mt-1 flex flex-col items-center gap-1.5">
+      <div className="mt-9 flex flex-col items-center gap-1.5">
         <div className="flex items-center gap-2 rounded-full border border-white/15 bg-slate-950/85 px-3 py-1 text-xs font-extrabold text-white shadow backdrop-blur-md">
           <span className="text-sky-300">●{playerRounds}</span>
           <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-amber-300">R{round}</span>
