@@ -86,11 +86,12 @@ export function attachGlbCarModel(
         }
         const hasVertexColors = !map && Boolean(mesh.geometry?.getAttribute('color'));
         const mat = new THREE.MeshPhongMaterial({
-          color: map || hasVertexColors ? 0xffffff : fallbackColor,
+          color: origMat?.color ?? fallbackColor,
+          emissive: origMat?.emissive ?? 0x000000,
           map,
           vertexColors: hasVertexColors,
           specular: 0xe0f2fe,
-          shininess: 115,
+          shininess: 110,
         });
         mesh.material = mat;
         disposables.push(mat);

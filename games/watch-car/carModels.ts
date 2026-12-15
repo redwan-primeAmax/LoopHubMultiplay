@@ -211,9 +211,7 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
     () => isDisposed,
     () => {
       proceduralShell.visible = false;
-      faceMesh.position.set(0, 0.42, 1.84);
-      faceMesh.rotation.x = -0.22;
-      faceMesh.scale.set(0.68, 0.72, 1);
+      faceMesh.visible = false;
     }
   );
 

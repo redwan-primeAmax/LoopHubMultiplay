@@ -170,17 +170,19 @@ export class WatchCarSceneManager {
     const r = snap.rival;
 
     if (snap.phase === 'intro') {
-      const t = 4.5 - snap.introTimer;
-      if (t < 1.5) {
-        _camPos.set(p.x + 3.4, 2.0, p.z - 5.2);
-        _camTarget.set(p.x, 0.7, p.z);
+      const t = 6.0 - snap.introTimer;
+      if (t < 1.4) {
+        _camPos.set(22 * Math.sin(t * 0.8), 16 - t * 2, 22 * Math.cos(t * 0.8));
+        _camTarget.set(0, 3, 0);
       } else if (t < 3.0) {
-        _camPos.set(r.x - 3.4, 2.0, r.z + 5.2);
+        _camPos.set(p.x + 3.4, 2.0, p.z - 5.0);
+        _camTarget.set(p.x, 0.7, p.z);
+      } else if (t < 4.5) {
+        _camPos.set(r.x - 3.4, 2.0, r.z + 5.0);
         _camTarget.set(r.x, 0.7, r.z);
       } else {
-        const k = (t - 3.0) / 1.5;
-        _camPos.set(14 - k * 4, 6.2 - k * 1.1, 2.5);
-        _camTarget.set(0, 0.85, 0);
+        _camPos.set(13, 5.2, 1.5);
+        _camTarget.set(0, 0.8, 0);
       }
       this.camera.position.lerp(_camPos, Math.min(1, dt * 6.5));
       this.camera.lookAt(_camTarget);

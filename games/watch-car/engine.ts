@@ -62,7 +62,7 @@ export function createInitialBattleSnapshot(
   const rivalCarId = pickRandomRivalCar(playerCarId);
   return {
     phase: startImmediately ? 'intro' : 'guide',
-    introTimer: startImmediately ? 4.5 : 0,
+    introTimer: startImmediately ? 6.0 : 0,
     countdown: 1.6,
     timeRemaining: MATCH_DURATION_SEC,
     slowMoTimer: 0,
@@ -96,23 +96,36 @@ export function finishIntroNow(snap: WatchBattleSnapshot): void {
 
 function stepIntroPhase(snap: WatchBattleSnapshot, rawDt: number): void {
   snap.introTimer = Math.max(0, snap.introTimer - rawDt);
-  const t = 4.5 - snap.introTimer;
-  if (t < 1.5) {
-    const k = Math.min(1, t / 1.35);
+  const t = 6.0 - snap.introTimer;
+  if (t < 1.4) {
+    snap.player.z = 25;
+    snap.player.speed = 0;
+    snap.player.boostTimer = 0;
+    snap.rival.z = -25;
+    snap.rival.speed = 0;
+    snap.rival.boostTimer = 0;
+  } else if (t < 3.0) {
+    const k = Math.min(1, (t - 1.4) / 1.4);
     const ease = 1 - Math.pow(1 - k, 3);
     snap.player.z = 25 - ease * 13.5;
     snap.player.speed = k < 0.95 ? 24 : 0;
     snap.player.boostTimer = k < 0.85 ? 0.2 : 0;
-  } else if (t < 3.0) {
+    snap.rival.z = -25;
+    snap.rival.speed = 0;
+    snap.rival.boostTimer = 0;
+  } else if (t < 4.5) {
     snap.player.z = 11.5;
     snap.player.speed = 0;
     snap.player.boostTimer = 0;
-    const k = Math.min(1, (t - 1.5) / 1.35);
+    const k = Math.min(1, (t - 3.0) / 1.35);
     const ease = 1 - Math.pow(1 - k, 3);
     snap.rival.z = -25 + ease * 13.5;
     snap.rival.speed = k < 0.95 ? 24 : 0;
     snap.rival.boostTimer = k < 0.85 ? 0.2 : 0;
   } else {
+    snap.player.z = 11.5;
+    snap.player.speed = 0;
+    snap.player.boostTimer = 0;
     snap.rival.z = -11.5;
     snap.rival.speed = 0;
     snap.rival.boostTimer = 0;
