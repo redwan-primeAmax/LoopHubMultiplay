@@ -1,11 +1,39 @@
-import { ElementType, QualityPreset, SkillId, WatchCarId } from './types';
+import { QualityPreset, SkillId } from './types';
+
+export { WATCH_CARS, WATCH_CAR_LIST } from './carProfiles';
+export type { CarPhysicsProfile, SkillSpec, WatchCarProfile } from './carProfiles';
 
 export const ARENA_RADIUS = 27.5;
+export const CENTER_COIN_RADIUS = 8.5;
 export const CAR_COLLISION_RADIUS = 1.65;
-export const MATCH_DURATION_SEC = 150;
+export const MATCH_DURATION_SEC = 75;
+export const ROUND_1_DURATION_SEC = 60;
+export const ROUND_2_DURATION_SEC = 75;
+export const OPENING_CHASE_LOCK_SEC = 12.0;
 export const CAR_MAX_HP = 250;
 export const MAX_PROJECTILES = 36;
-export const BOOST_PAD_COORDS: ReadonlyArray<[number, number]> = [[13, 0], [-13, 0], [0, 13], [0, -13]];
+export const BOOST_PAD_COORDS: ReadonlyArray<[number, number]> = [
+  [13, 0],
+  [-13, 0],
+  [0, 13],
+  [0, -13],
+];
+
+// 4-Gauge & Anti-Spam Economy Constants
+export const INITIAL_ENERGY = 15;
+export const INITIAL_BOOST_FUEL = 100;
+export const INITIAL_GUARD_METER = 100;
+export const OVERHEAT_STALL_SEC = 2.2;
+export const GUARD_BREAK_STAGGER_SEC = 1.8;
+export const JUST_GUARD_WINDOW_SEC = 0.25;
+export const CONSECUTIVE_SHOT_WINDOW_SEC = 1.5;
+export const FALLOFF_DISTANCE_M = 22.0;
+export const FALLOFF_MULTIPLIER = 0.55;
+export const REDLINE_THRESHOLD = 70;
+export const REDLINE_DMG_MULT = 1.15;
+export const GUARD_BREAK_DMG_MULT = 1.35;
+export const R1_COIN_CAP = 75;
+export const R1_TO_R2_COIN_CARRY = 60;
 
 export const QUALITY_CONFIG: Record<
   QualityPreset,
@@ -30,102 +58,11 @@ export interface SkillMeta {
   accent: string;
 }
 
-export interface WatchCarProfile {
-  id: WatchCarId;
-  nameBn: string;
-  elementBn: string;
-  element: ElementType;
-  bodyColor: number;
-  secondaryColor: number;
-  trimColor: number;
-  glowColor: number;
-  accentHex: string;
-  maxHp: number;
-  speedBonus: number;
-  armorFactor: number;
-  skills: Record<SkillId, { nameBn: string; banner: string; colorHex: string; colorNum: number }>;
-}
-
-export const WATCH_CAR_LIST: WatchCarProfile[] = [
-  {
-    id: 'bluewill',
-    nameBn: 'ব্লুউইল',
-    elementBn: 'ইলেকট্রিক ও উইন্ড',
-    element: 'electric',
-    bodyColor: 0x1ea7ff,
-    secondaryColor: 0xf8fafc,
-    trimColor: 0x0b1f3a,
-    glowColor: 0x38bdf8,
-    accentHex: '#38BDF8',
-    maxHp: 250,
-    speedBonus: 1.05,
-    armorFactor: 1.0,
-    skills: {
-      laser: { nameBn: 'ব্লু লেজার', banner: 'ব্লু লেজার!', colorHex: '#38BDF8', colorNum: 0x38bdf8 },
-      pulse: { nameBn: 'ইলেকট্রিক পালস', banner: 'ইলেকট্রিক পালস!', colorHex: '#60A5FA', colorNum: 0x60a5fa },
-      booster: { nameBn: 'উইন্ড বুস্টার', banner: 'উইন্ড বুস্টার!', colorHex: '#22D3EE', colorNum: 0x22d3ee },
-      shield: { nameBn: 'এনার্জি শিল্ড', banner: 'এনার্জি শিল্ড!', colorHex: '#34D399', colorNum: 0x34d399 },
-      railgun: { nameBn: 'ব্লু বাস্টার রেলগান', banner: 'ব্লু বাস্টার রেলগান!', colorHex: '#0EA5E9', colorNum: 0x0ea5e9 },
-      dragon: { nameBn: 'ব্লু ড্রাগন রাশ', banner: 'পাওয়ার কয়েন: ব্লু ড্রাগন রাশ!', colorHex: '#FACC15', colorNum: 0xfacc15 },
-    },
-  },
-  {
-    id: 'avan',
-    nameBn: 'এভান',
-    elementBn: 'ফায়ার স্ট্রাইকার',
-    element: 'fire',
-    bodyColor: 0xdc2626,
-    secondaryColor: 0xf8fafc,
-    trimColor: 0x18181b,
-    glowColor: 0xfb923c,
-    accentHex: '#FB923C',
-    maxHp: 245,
-    speedBonus: 1.08,
-    armorFactor: 1.02,
-    skills: {
-      laser: { nameBn: 'ফায়ারবল', banner: 'ফায়ারবল!', colorHex: '#FB923C', colorNum: 0xfb923c },
-      pulse: { nameBn: 'ফায়ার রেইন', banner: 'ফায়ার রেইন!', colorHex: '#F97316', colorNum: 0xf97316 },
-      booster: { nameBn: 'ফায়ার রোপ টার্বো', banner: 'ফায়ার রোপ টার্বো!', colorHex: '#FDBA74', colorNum: 0xfdba74 },
-      shield: { nameBn: 'ফ্লেম গার্ড', banner: 'ফ্লেম গার্ড!', colorHex: '#F87171', colorNum: 0xf87171 },
-      railgun: { nameBn: 'স্টিল ক্যানন', banner: 'স্টিল ক্যানন!', colorHex: '#EF4444', colorNum: 0xef4444 },
-      dragon: { nameBn: 'ফায়ার বার্ড', banner: 'পাওয়ার কয়েন: ফায়ার বার্ড!', colorHex: '#FDE047', colorNum: 0xfde047 },
-    },
-  },
-  {
-    id: 'blood',
-    nameBn: 'ব্লাড',
-    elementBn: 'ডার্ক ফ্যান্টম',
-    element: 'kinetic',
-    bodyColor: 0x18181b,
-    secondaryColor: 0x94a3b8,
-    trimColor: 0x090d16,
-    glowColor: 0xef4444,
-    accentHex: '#EF4444',
-    maxHp: 265,
-    speedBonus: 1.04,
-    armorFactor: 0.94,
-    skills: {
-      laser: { nameBn: 'ফ্যান্টম লেজার', banner: 'ফ্যান্টম লেজার!', colorHex: '#EF4444', colorNum: 0xef4444 },
-      pulse: { nameBn: 'ফ্যান্টম ডিস্ক', banner: 'ফ্যান্টম ডিস্ক!', colorHex: '#F87171', colorNum: 0xf87171 },
-      booster: { nameBn: 'ফ্যান্টম বুস্টার', banner: 'ফ্যান্টম বুস্টার!', colorHex: '#DC2626', colorNum: 0xdc2626 },
-      shield: { nameBn: 'ডার্ক শিল্ড', banner: 'ডার্ক শিল্ড!', colorHex: '#F43F5E', colorNum: 0xf43f5e },
-      railgun: { nameBn: 'ডার্ক স্পার্ক', banner: 'ডার্ক স্পার্ক!', colorHex: '#EF4444', colorNum: 0xef4444 },
-      dragon: { nameBn: 'ফ্যান্টম ব্লাড', banner: 'পাওয়ার কয়েন: ফ্যান্টম ব্লাড!', colorHex: '#F87171', colorNum: 0xf87171 },
-    },
-  },
-];
-
-export const WATCH_CARS: Record<WatchCarId, WatchCarProfile> = {
-  bluewill: WATCH_CAR_LIST[0],
-  avan: WATCH_CAR_LIST[1],
-  blood: WATCH_CAR_LIST[2],
-};
-
 export const WATCH_SKILLS: SkillMeta[] = [
-  { id: 'laser', nameBn: 'প্রাইমারি', keyHint: '1 / J', cooldown: 0.55, accent: '#38BDF8' },
-  { id: 'pulse', nameBn: 'স্টান অ্যাটাক', keyHint: '2 / K', cooldown: 3.4, accent: '#60A5FA' },
-  { id: 'booster', nameBn: 'টার্বো বুস্ট', keyHint: '3 / L', cooldown: 4.2, accent: '#22D3EE' },
-  { id: 'shield', nameBn: 'শিল্ড', keyHint: 'R / F', cooldown: 5.5, accent: '#34D399' },
-  { id: 'railgun', nameBn: 'সুপার শট', keyHint: '4 / U', cooldown: 7.0, accent: '#0EA5E9' },
-  { id: 'dragon', nameBn: 'পাওয়ার কয়েন', keyHint: '5 / Space', cooldown: 1.0, accent: '#FACC15' },
+  { id: 'laser', nameBn: 'প্রাইমারি', keyHint: 'Tap / J', cooldown: 1.15, accent: '#38BDF8' },
+  { id: 'pulse', nameBn: 'ট্যাকটিক্যাল', keyHint: 'Hold / K', cooldown: 3.4, accent: '#60A5FA' },
+  { id: 'booster', nameBn: 'টার্বো বুস্ট', keyHint: 'Shift / L', cooldown: 3.6, accent: '#22D3EE' },
+  { id: 'shield', nameBn: 'গার্ড / এভেইড', keyHint: 'R / F', cooldown: 4.5, accent: '#34D399' },
+  { id: 'railgun', nameBn: 'হেভি ক্যানন', keyHint: 'Hold+Aim / U', cooldown: 6.5, accent: '#0EA5E9' },
+  { id: 'dragon', nameBn: 'পাওয়ার কয়েন', keyHint: 'SwipeUp / Space', cooldown: 1.0, accent: '#FACC15' },
 ];

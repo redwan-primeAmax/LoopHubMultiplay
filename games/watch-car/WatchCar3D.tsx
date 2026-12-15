@@ -5,7 +5,7 @@ import LandscapeGameShell from '@/components/LandscapeGameShell';
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
 import { createInitialBattleSnapshot, finishIntroNow, stepBattleWorld } from './engine';
-import { QualityPreset, SkillId, WatchBattleSnapshot, WatchCarId, WatchControlMode } from './types';
+import { QualityPreset, SkillId, SkillVariant, WatchBattleSnapshot, WatchCarId, WatchControlMode } from './types';
 import { watchCarAudio } from './watchCarAudio';
 import { WatchCarSceneManager } from './watchCarScene';
 import WatchHudOverlay from './WatchHudOverlay';
@@ -33,25 +33,19 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
   const [controlMode, setControlMode] = useState<WatchControlMode>('direct');
   const [muted, setMuted] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
-  const [snapshot, setSnapshot] = useState<WatchBattleSnapshot>(() =>
-    createInitialBattleSnapshot(false, 'bluewill')
-  );
+  const [snapshot, setSnapshot] = useState<WatchBattleSnapshot>(() => createInitialBattleSnapshot(false, 'bluewill'));
 
   const worldRef = useRef<WatchBattleSnapshot>(createInitialBattleSnapshot(false, 'bluewill'));
   const controlModeRef = useRef<WatchControlMode>('direct');
   const guideOpenRef = useRef(false);
   const keysRef = useRef<Set<string>>(new Set());
-  const touchDriveRef = useRef({ gas: false, brake: false, left: false, right: false });
-  const pendingSkillRef = useRef<SkillId | null>(null);
+  const touchDriveRef = useRef({ gas: false, brake: false, left: false, right: false, drift: false });
+  const pendingSkillRef = useRef<{ skill: SkillId; variant: SkillVariant } | null>(null);
   const pendingDodgeRef = useRef<-1 | 0 | 1>(0);
+  const pendingClashTapRef = useRef(false);
 
-  useEffect(() => {
-    controlModeRef.current = controlMode;
-  }, [controlMode]);
-
-  useEffect(() => {
-    guideOpenRef.current = guideOpen;
-  }, [guideOpen]);
+  useEffect(() => { controlModeRef.current = controlMode; }, [controlMode]);
+  useEffect(() => { guideOpenRef.current = guideOpen; }, [guideOpen]);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -95,16 +89,20 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
     setSnapshot({ ...next });
   }, [selectedCarId]);
 
-  const handleTriggerSkill = useCallback((skill: SkillId) => {
-    pendingSkillRef.current = skill;
+  const handleTriggerSkill = useCallback((skill: SkillId, variant: SkillVariant = 'tap') => {
+    pendingSkillRef.current = { skill, variant };
   }, []);
 
   const handleDodge = useCallback((dir: -1 | 1) => {
     pendingDodgeRef.current = dir;
   }, []);
 
+  const handleClashTap = useCallback(() => {
+    pendingClashTapRef.current = true;
+  }, []);
+
   const handleTouchDriveChange = useCallback(
-    (key: 'gas' | 'brake' | 'left' | 'right', held: boolean) => {
+    (key: 'gas' | 'brake' | 'left' | 'right' | 'drift', held: boolean) => {
       touchDriveRef.current[key] = held;
       if (held && controlModeRef.current === 'watch') {
         controlModeRef.current = 'direct';
@@ -137,16 +135,15 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
 
       if (code === 'KeyQ') pendingDodgeRef.current = -1;
       else if (code === 'KeyE') pendingDodgeRef.current = 1;
-      else if (code === 'Digit1' || code === 'KeyJ') pendingSkillRef.current = 'laser';
-      else if (code === 'Digit2' || code === 'KeyK') pendingSkillRef.current = 'pulse';
-      else if (code === 'Digit3' || code === 'KeyL' || code === 'ShiftLeft') {
-        pendingSkillRef.current = 'booster';
-      } else if (code === 'KeyR' || code === 'KeyF' || code === 'Digit6') {
-        pendingSkillRef.current = 'shield';
-      } else if (code === 'Digit4' || code === 'KeyU') pendingSkillRef.current = 'railgun';
+      else if (code === 'Digit1' || code === 'KeyJ') pendingSkillRef.current = { skill: 'laser', variant: 'tap' };
+      else if (code === 'Digit2' || code === 'KeyK') pendingSkillRef.current = { skill: 'pulse', variant: 'tap' };
+      else if (code === 'Digit3' || code === 'KeyL') pendingSkillRef.current = { skill: 'booster', variant: 'tap' };
+      else if (code === 'KeyR' || code === 'KeyF' || code === 'Digit6') pendingSkillRef.current = { skill: 'shield', variant: 'tap' };
+      else if (code === 'Digit4' || code === 'KeyU') pendingSkillRef.current = { skill: 'railgun', variant: 'hold' };
       else if (code === 'Digit5' || code === 'Space') {
         e.preventDefault();
-        pendingSkillRef.current = 'dragon';
+        if (worldRef.current.clashPrompt.active) pendingClashTapRef.current = true;
+        else pendingSkillRef.current = { skill: 'dragon', variant: 'special' };
       }
     };
 
@@ -195,18 +192,33 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
         if (keys.has('KeyS') || keys.has('ArrowDown') || touch.brake) throttle -= 1;
         if (keys.has('KeyA') || keys.has('ArrowLeft') || touch.left) steer -= 1;
         if (keys.has('KeyD') || keys.has('ArrowRight') || touch.right) steer += 1;
+        const driftHeld = keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.drift;
 
-        const skill = pendingSkillRef.current;
+        const skillObj = pendingSkillRef.current;
         pendingSkillRef.current = null;
         const dodge = pendingDodgeRef.current;
         pendingDodgeRef.current = 0;
+        const clashTap = pendingClashTapRef.current;
+        pendingClashTapRef.current = false;
 
         stepBattleWorld(
           world,
-          { throttle, steer, dodgeDir: dodge, triggerSkill: skill },
+          {
+            throttle,
+            steer,
+            dodgeDir: dodge,
+            triggerSkill: skillObj ? skillObj.skill : null,
+            skillVariant: skillObj?.variant,
+            driftHeld,
+            clashTap,
+          },
           controlModeRef.current,
           dt
         );
+
+        for (let i = 0; i < world.pendingAudio.length; i++) {
+          watchCarAudio.playEvent(world.pendingAudio[i]);
+        }
       }
 
       mgr.update(world, dt);
@@ -254,6 +266,7 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
           onTriggerSkill={handleTriggerSkill}
           onDodge={handleDodge}
           onTouchDriveChange={handleTouchDriveChange}
+          onClashTap={handleClashTap}
           onSkipIntro={handleSkipIntro}
           onPlayAgain={handlePlayAgain}
         />

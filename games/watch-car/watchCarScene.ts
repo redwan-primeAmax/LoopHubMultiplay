@@ -4,9 +4,7 @@ import { QUALITY_CONFIG } from './constants';
 import { WatchSceneFxPool } from './sceneFxPool';
 import { createStadiumArena } from './stadiumArena';
 import { QualityPreset, WatchBattleSnapshot, WatchCarId, WatchCarState } from './types';
-
-const _camPos = new THREE.Vector3();
-const _camTarget = new THREE.Vector3();
+import { stepAnimeCamera } from './watchCarCamera';
 
 export class WatchCarSceneManager {
   public readonly renderer: THREE.WebGLRenderer;
@@ -98,16 +96,35 @@ export class WatchCarSceneManager {
   private syncCarRig(rig: WatchCarRig, car: WatchCarState, dt: number): void {
     rig.root.position.set(car.x, 0, car.z);
     rig.root.rotation.y = car.heading;
+    // 2-Wheel Tilt Dodge & Drift Lean
+    const driftLean = car.isDrifting ? car.driftDir * 0.14 : 0;
+    rig.root.rotation.z = car.tiltAngle + driftLean;
 
     const wheelSpin = car.speed * dt * 2.4;
     for (let i = 0; i < rig.wheels.length; i++) {
       rig.wheels[i].rotation.x += wheelSpin;
+      rig.wheels[i].visible = i < car.wheelsIntact;
     }
 
+    // Distinct per-car weapon deployment animations
     const baySlide = car.bayOpen * 0.42;
     rig.leftBay.position.x = -0.72 - baySlide;
     rig.rightBay.position.x = 0.72 + baySlide;
-    rig.roofRailgunPod.position.y = 0.78 + car.bayOpen * 0.34;
+    rig.leftBay.rotation.y = car.carId === 'bluewill' ? -car.bayOpen * 0.94 : 0;
+    rig.rightBay.rotation.y = car.carId === 'bluewill' ? car.bayOpen * 0.94 : 0;
+    if (car.carId === 'avan') {
+      rig.roofRailgunPod.rotation.x = -car.bayOpen * 0.84;
+      rig.roofRailgunPod.position.y = 0.62 + car.bayOpen * 0.25;
+    } else {
+      rig.roofRailgunPod.position.y = 0.78 + car.bayOpen * 0.34;
+    }
+
+    for (let i = 0; i < rig.drills.length; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const extend = car.cooldowns.laser > 0.6 || car.boostTimer > 0 ? 0.36 : 0;
+      rig.drills[i].position.x = side * (0.88 + extend);
+      rig.drills[i].rotation.x += dt * 18;
+    }
 
     const chargeMatL = rig.leftChargeOrb.material as THREE.MeshBasicMaterial;
     const chargeMatR = rig.rightChargeOrb.material as THREE.MeshBasicMaterial;
@@ -163,58 +180,10 @@ export class WatchCarSceneManager {
     const fxDt = dt * snap.slowMoScale;
     this.syncCarRig(this.playerRig, snap.player, fxDt);
     this.syncCarRig(this.rivalRig, snap.rival, fxDt);
-    this.fxPool.syncAndStep(snap.projectiles, snap.pendingEffects, fxDt);
+    this.fxPool.syncAndStep(snap.projectiles, snap.pendingEffects, snap.coinDrop, fxDt);
     this.arenaEnergyRing.rotation.y += dt * 0.15;
 
-    const p = snap.player;
-    const r = snap.rival;
-
-    if (snap.phase === 'intro') {
-      const t = 6.0 - snap.introTimer;
-      if (t < 1.4) {
-        _camPos.set(22 * Math.sin(t * 0.8), 16 - t * 2, 22 * Math.cos(t * 0.8));
-        _camTarget.set(0, 3, 0);
-      } else if (t < 3.0) {
-        _camPos.set(p.x + 3.4, 2.0, p.z - 5.0);
-        _camTarget.set(p.x, 0.7, p.z);
-      } else if (t < 4.5) {
-        _camPos.set(r.x - 3.4, 2.0, r.z + 5.0);
-        _camTarget.set(r.x, 0.7, r.z);
-      } else {
-        _camPos.set(13, 5.2, 1.5);
-        _camTarget.set(0, 0.8, 0);
-      }
-      this.camera.position.lerp(_camPos, Math.min(1, dt * 6.5));
-      this.camera.lookAt(_camTarget);
-      this.renderer.render(this.scene, this.camera);
-      return;
-    }
-
-    const fx = Math.sin(p.heading);
-    const fz = Math.cos(p.heading);
-    const rx = Math.cos(p.heading);
-    const rz = -Math.sin(p.heading);
-    const shakeX = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake : 0;
-    const shakeY = snap.cameraShake > 0 ? (Math.random() - 0.5) * snap.cameraShake * 0.7 : 0;
-
-    const attackCam = p.railgunCharge > 0 || p.railgunFireTimer > 0;
-    const zoom = attackCam ? 7.2 : snap.slowMoTimer > 0 ? 7.8 : 10.4;
-    const camH = attackCam ? 3.8 : snap.slowMoTimer > 0 ? 4.4 : 5.6;
-    const sideOffset = attackCam ? 2.4 : 0;
-    _camPos.set(p.x - fx * zoom + rx * sideOffset + shakeX, camH + shakeY, p.z - fz * zoom + rz * sideOffset);
-    this.camera.position.lerp(_camPos, Math.min(1, dt * 8.5));
-
-    const lookX = p.x + fx * 5.2;
-    const lookZ = p.z + fz * 5.2;
-    _camTarget.set(lookX * 0.82 + r.x * 0.18, 0.95, lookZ * 0.82 + r.z * 0.18);
-    this.camera.lookAt(_camTarget);
-
-    const targetFov = snap.slowMoTimer > 0 ? 46 : p.boostTimer > 0 || p.dragonTimer > 0 ? 64 : 52 + Math.min(6, p.speed * 0.18);
-    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 7);
-      this.camera.updateProjectionMatrix();
-    }
-
+    stepAnimeCamera(this.camera, snap, dt);
     this.renderer.render(this.scene, this.camera);
   }
 

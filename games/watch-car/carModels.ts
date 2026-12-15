@@ -18,6 +18,7 @@ export interface WatchCarRig {
   boosterFlames: THREE.Mesh[];
   dragonAura: THREE.Group;
   shieldDome: THREE.Mesh;
+  drills: THREE.Mesh[];
   windshieldMat: THREE.MeshBasicMaterial;
   currentExpression: EyeExpression;
   eyeTextures: Record<EyeExpression, THREE.CanvasTexture>;
@@ -215,7 +216,7 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
     }
   );
 
-  const weapons = attachCarWeapons(bodyGroup, profile.glowColor, glowMat, disposables);
+  const weapons = attachCarWeapons(bodyGroup, profile.glowColor, glowMat, disposables, carId);
   return {
     root,
     bodyGroup,
