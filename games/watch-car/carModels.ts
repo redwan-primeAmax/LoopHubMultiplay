@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createEyeTextureSet } from './carEyeTextures';
 import { attachGlbCarModel } from './carGlbLoader';
 import { attachCarLiveryAndAero } from './carLivery';
-import { attachCarWeapons } from './carWeapons';
+import { attachCarWeapons, CarWeaponsRig } from './carWeapons';
 import { WATCH_CARS } from './constants';
 import { EyeExpression, WatchCarId } from './types';
 
@@ -10,21 +10,7 @@ export interface WatchCarRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   wheels: THREE.Group[];
-  leftBay: THREE.Group;
-  rightBay: THREE.Group;
-  leftDoorPivot: THREE.Group;
-  rightDoorPivot: THREE.Group;
-  roofRailgunPod: THREE.Group;
-  railgunCoils: THREE.Mesh[];
-  railgunMuzzleOrbs: THREE.Mesh[];
-  trunkHatchPivot: THREE.Group;
-  trunkPod: THREE.Group;
-  leftChargeOrb: THREE.Mesh;
-  rightChargeOrb: THREE.Mesh;
-  boosterFlames: THREE.Mesh[];
-  dragonAura: THREE.Group;
-  shieldDome: THREE.Mesh;
-  drills: THREE.Mesh[];
+  weapons: CarWeaponsRig;
   windshieldMat: THREE.MeshBasicMaterial;
   currentExpression: EyeExpression;
   eyeTextures: Record<EyeExpression, THREE.CanvasTexture>;
@@ -227,21 +213,7 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
     root,
     bodyGroup,
     wheels,
-    leftBay: weapons.leftBay,
-    rightBay: weapons.rightBay,
-    leftDoorPivot: weapons.leftDoorPivot,
-    rightDoorPivot: weapons.rightDoorPivot,
-    roofRailgunPod: weapons.roofRailgunPod,
-    railgunCoils: weapons.railgunCoils,
-    railgunMuzzleOrbs: weapons.railgunMuzzleOrbs,
-    trunkHatchPivot: weapons.trunkHatchPivot,
-    trunkPod: weapons.trunkPod,
-    leftChargeOrb: weapons.leftChargeOrb,
-    rightChargeOrb: weapons.rightChargeOrb,
-    boosterFlames: weapons.boosterFlames,
-    dragonAura: weapons.dragonAura,
-    shieldDome: weapons.shieldDome,
-    drills: weapons.drills,
+    weapons,
     windshieldMat,
     currentExpression: 'determined',
     eyeTextures,

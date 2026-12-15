@@ -190,9 +190,9 @@ export function triggerSkillForCar(
     } else {
       car.sideBayHoldTimer = 0.65;
       for (const side of [1, -1]) {
-        const bx = car.x + fx * 1.9 + rx * 0.48 * side;
-        const bz = car.z + fz * 1.9 + rz * 0.48 * side;
-        snap.pendingEffects.push({ kind: 'muzzle_flash', x: bx, y: 0.62, z: bz, heading: car.heading, color: spec.colorNum, scale: 0.9 });
+        const bx = car.x + fx * 2.15 + rx * 1.68 * side;
+        const bz = car.z + fz * 2.15 + rz * 1.68 * side;
+        snap.pendingEffects.push({ kind: 'muzzle_flash', x: bx, y: 0.78, z: bz, heading: car.heading, color: spec.colorNum, scale: 1.15 });
         spawnProjectile(snap, car.id, car.carId, kind, bx, bz, car.heading, 42, dmg * 0.55, 0.52, 1.25, 1);
       }
     }
@@ -223,7 +223,7 @@ export function triggerSkillForCar(
         const flightTime = (2 * vy) / 26;
         const hSpd = Math.max(11, Math.min(27, dist / flightTime));
         const lat = (i - 2.5) * 0.26;
-        spawnProjectile(snap, car.id, car.carId, 'blue_rain', car.x - fx * 1.3 + rx * lat, car.z - fz * 1.3 + rz * lat, car.heading + spreads[i], hSpd, dmg * 0.34, 0.85, 2.2, 2, vy);
+        spawnProjectile(snap, car.id, car.carId, 'blue_rain', car.x - fx * 1.52 + rx * lat, car.z - fz * 1.52 + rz * lat, car.heading + spreads[i], hSpd, dmg * 0.34, 0.85, 2.2, 2, vy);
       }
     } else {
       car.sideBayHoldTimer = 0.75;

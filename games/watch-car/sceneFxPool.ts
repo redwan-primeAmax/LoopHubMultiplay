@@ -1,21 +1,28 @@
 import * as THREE from 'three';
-import { BlastFxPool } from './blastFx';
 import { MAX_PROJECTILES, WATCH_CARS } from './constants';
 import { ElectricArcFx } from './electricArcFx';
 import { CoinDropState, ProjectileState, VisualEffectEvent, WatchCarState } from './types';
+import { AnimeImpactBlastFx } from './weapons/animeImpactBlastFx';
+import { BlueRainMissileFx, BlueRainMissileState } from './weapons/blueRainMissileFx';
+import { ElectricOrbInput, ElectricPulseBombFx } from './weapons/electricPulseBombFx';
+import { PulseLaserBoltInput, PulseLaserFx } from './weapons/pulseLaserFx';
+import { RailgunBeamFx } from './weapons/railgunBeamFx';
+
+const MAX_MINES = 8;
 
 export class WatchSceneFxPool {
-  private readonly projectileMeshes: THREE.Mesh[] = [];
-  private readonly projectileMats: THREE.MeshBasicMaterial[] = [];
-  private readonly railgunBeamGroup: THREE.Group;
-  private readonly railgunOuterMat: THREE.MeshBasicMaterial;
-  private readonly railgunInnerMat: THREE.MeshBasicMaterial;
+  private readonly pulseLaserFx: PulseLaserFx;
+  private readonly pulseBombFx: ElectricPulseBombFx;
+  private readonly blueRainFx: BlueRainMissileFx;
+  private readonly railgunBeamFx: RailgunBeamFx;
+  private readonly impactBlastFx: AnimeImpactBlastFx;
+  private readonly chassisElectricFx: ElectricArcFx;
+  private readonly mineMeshes: THREE.Mesh[] = [];
   private readonly coinMesh: THREE.Group;
-  public readonly electricFx: ElectricArcFx;
-  public readonly blastFx: BlastFxPool;
-  private railgunBeamTimer = 0;
-  private railgunOrigin = new THREE.Vector3();
-  private railgunHeading = 0;
+
+  private readonly boltPool: PulseLaserBoltInput[] = [];
+  private readonly orbPool: ElectricOrbInput[] = [];
+  private readonly missilePool: BlueRainMissileState[] = [];
   public maxActiveFx: number;
 
   constructor(
@@ -24,21 +31,28 @@ export class WatchSceneFxPool {
     disposables: Array<{ dispose: () => void }>
   ) {
     this.maxActiveFx = maxParticles;
-    this.electricFx = new ElectricArcFx(scene, disposables);
-    this.blastFx = new BlastFxPool(scene, disposables);
+    this.pulseLaserFx = new PulseLaserFx(scene, MAX_PROJECTILES, disposables);
+    this.pulseBombFx = new ElectricPulseBombFx(scene, MAX_PROJECTILES, disposables);
+    this.blueRainFx = new BlueRainMissileFx(scene, MAX_PROJECTILES, disposables);
+    this.railgunBeamFx = new RailgunBeamFx(scene, disposables);
+    this.impactBlastFx = new AnimeImpactBlastFx(scene, disposables);
+    this.chassisElectricFx = new ElectricArcFx(scene, disposables);
 
-    // Elongated bolt geometry for pulse/laser & missiles
-    const boltGeo = new THREE.CylinderGeometry(0.14, 0.2, 1.35, 8);
-    boltGeo.rotateX(Math.PI / 2);
-    disposables.push(boltGeo);
     for (let i = 0; i < MAX_PROJECTILES; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, blending: THREE.AdditiveBlending });
-      const mesh = new THREE.Mesh(boltGeo, mat);
-      mesh.visible = false;
-      scene.add(mesh);
-      this.projectileMeshes.push(mesh);
-      this.projectileMats.push(mat);
-      disposables.push(mat);
+      this.boltPool.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, color: 0x38bdf8, isHeavy: false });
+      this.orbPool.push({ active: false, x: 0, y: 0, z: 0, color: 0x38bdf8 });
+      this.missilePool.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 });
+    }
+
+    // Spider mines (for Blood)
+    const mineGeo = new THREE.CylinderGeometry(0.55, 0.65, 0.24, 8);
+    const mineMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, blending: THREE.AdditiveBlending });
+    disposables.push(mineGeo, mineMat);
+    for (let i = 0; i < MAX_MINES; i++) {
+      const m = new THREE.Mesh(mineGeo, mineMat);
+      m.visible = false;
+      scene.add(m);
+      this.mineMeshes.push(m);
     }
 
     // Physical Power Coin Drop mesh
@@ -56,81 +70,24 @@ export class WatchSceneFxPool {
     this.coinMesh.visible = false;
     scene.add(this.coinMesh);
     disposables.push(coinGeo, coinMat, coinRingGeo, coinRingMat);
-
-    // Twin-Beam Blue Buster Railgun
-    this.railgunBeamGroup = new THREE.Group();
-    const outerBeamGeo = new THREE.CylinderGeometry(0.46, 0.3, 34, 12, 1, true);
-    outerBeamGeo.rotateX(Math.PI / 2);
-    outerBeamGeo.translate(0, 0, 17);
-    this.railgunOuterMat = new THREE.MeshBasicMaterial({
-      color: 0x0ea5e9, transparent: true, opacity: 0.82,
-      blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false,
-    });
-    const innerBeamGeo = new THREE.CylinderGeometry(0.18, 0.12, 34, 10);
-    innerBeamGeo.rotateX(Math.PI / 2);
-    innerBeamGeo.translate(0, 0, 17);
-    this.railgunInnerMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 1.0,
-      blending: THREE.AdditiveBlending, depthWrite: false,
-    });
-    for (const ox of [-0.24, 0.24]) {
-      const outer = new THREE.Mesh(outerBeamGeo, this.railgunOuterMat);
-      outer.position.set(ox, 0.56, 0);
-      const inner = new THREE.Mesh(innerBeamGeo, this.railgunInnerMat);
-      inner.position.set(ox, 0.56, 0);
-      this.railgunBeamGroup.add(outer, inner);
-    }
-    this.railgunBeamGroup.visible = false;
-    scene.add(this.railgunBeamGroup);
-    disposables.push(outerBeamGeo, innerBeamGeo, this.railgunOuterMat, this.railgunInnerMat);
   }
 
   public get poolCapacity(): number {
     return 48;
   }
 
-  private renderCarElectricArcs(car: WatchCarState): void {
-    const fx = Math.sin(car.heading);
-    const fz = Math.cos(car.heading);
-    const rx = Math.cos(car.heading);
-    const rz = -Math.sin(car.heading);
-
-    // 1. Blue Buster Railgun 0->100% visible charging lightning between twin roof cannons
-    if (car.railgunCharge > 0.05) {
-      const charge = Math.min(1, car.railgunCharge);
-      const yBase = 1.24;
-      const rearX = car.x - fx * 0.25;
-      const rearZ = car.z - fz * 0.25;
-      const tipDist = 0.2 + charge * 1.15;
-      const tipX = car.x + fx * tipDist;
-      const tipZ = car.z + fz * tipDist;
-      const arcCount = charge > 0.65 ? 5 : 3;
-      for (let i = 0; i < arcCount; i++) {
-        const s = (i % 2 === 0 ? 1 : -1) * 0.24;
-        this.electricFx.addBolt(
-          rearX + rx * s, yBase, rearZ + rz * s,
-          tipX - rx * s * 0.5, yBase + 0.06, tipZ - rz * s * 0.5,
-          6, 0.16 + charge * 0.2, true
-        );
-      }
-      // Cross-arc bridging the twin muzzles at high charge
-      if (charge > 0.4) {
-        this.electricFx.addBolt(
-          tipX - rx * 0.26, yBase, tipZ - rz * 0.26,
-          tipX + rx * 0.26, yBase, tipZ + rz * 0.26,
-          5, 0.18, true
-        );
-      }
+  private renderCarElectricFx(car: WatchCarState): void {
+    // 1. Blue Buster Railgun 0->100% roof charge lightning (visible to opponent!)
+    if (car.railgunCharge > 0.04) {
+      this.railgunBeamFx.renderChargeLightning(car.x, car.z, car.heading, car.railgunCharge);
     }
-
-    // 2. Blue Lightning Spin Defense orbiting electric arcs
+    // 2. Blue Lightning Spin Defense orbiting arcs
     if (car.shieldTimer > 0 && car.carId === 'bluewill') {
-      this.electricFx.addChassisArcs(car.x, 0.35, car.z, 2.25, 4);
+      this.chassisElectricFx.addChassisArcs(car.x, 0.45, car.z, 2.55, 5);
     }
-
     // 3. Electrified hit car crawling sparks
     if (car.electrifiedTimer > 0) {
-      this.electricFx.addChassisArcs(car.x, 0.25, car.z, 1.35, 4);
+      this.chassisElectricFx.addChassisArcs(car.x, 0.35, car.z, 1.55, 5);
     }
   }
 
@@ -142,9 +99,10 @@ export class WatchSceneFxPool {
     coinDrop: CoinDropState,
     dt: number
   ): void {
-    this.electricFx.beginFrame(dt);
-    this.renderCarElectricArcs(player);
-    this.renderCarElectricArcs(rival);
+    this.railgunBeamFx.beginFrame(dt);
+    this.chassisElectricFx.beginFrame(dt);
+    this.renderCarElectricFx(player);
+    this.renderCarElectricFx(rival);
 
     this.coinMesh.visible = coinDrop.active;
     if (coinDrop.active) {
@@ -152,70 +110,74 @@ export class WatchSceneFxPool {
       this.coinMesh.rotation.y += dt * 4.5;
     }
 
+    let boltCount = 0;
+    let orbCount = 0;
+    let missileCount = 0;
+    let mineCount = 0;
+
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
-      const mesh = this.projectileMeshes[i];
-      if (!p.active) { mesh.visible = false; continue; }
-      mesh.visible = true;
-      mesh.position.set(p.x, p.y, p.z);
-      if (Math.hypot(p.vx, p.vz) > 0.1) {
-        mesh.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
-      }
-      const carColor = WATCH_CARS[p.carId].glowColor;
-      this.projectileMats[i].color.setHex(p.kind === 'mine' ? 0xf43f5e : carColor);
-      if (p.kind === 'pulse' || p.kind === 'enemy_plasma') {
-        mesh.scale.set(2.4, 2.4, 0.9);
-        if (p.element === 'electric') this.electricFx.addChassisArcs(p.x, p.y - 0.3, p.z, 0.9, 2);
-      } else if (p.kind === 'blue_rain') {
-        mesh.scale.set(1.1, 1.1, 1.35);
-        this.electricFx.addBolt(p.x, p.y, p.z, p.x - p.vx * 0.04, p.y - p.vy * 0.04, p.z - p.vz * 0.04, 4, 0.14, false);
+      if (!p.active) continue;
+      const color = WATCH_CARS[p.carId].glowColor;
+
+      if (p.kind === 'blue_rain') {
+        const m = this.missilePool[missileCount++];
+        m.active = true;
+        m.x = p.x; m.y = p.y; m.z = p.z;
+        m.vx = p.vx; m.vy = p.vy; m.vz = p.vz;
+      } else if (p.kind === 'pulse' || p.kind === 'enemy_plasma') {
+        const o = this.orbPool[orbCount++];
+        o.active = true;
+        o.x = p.x; o.y = p.y; o.z = p.z;
+        o.color = color;
       } else if (p.kind === 'mine') {
-        const s = 1.8 + Math.sin(p.ttl * 10) * 0.25;
-        mesh.scale.set(s, 0.6, s);
+        if (mineCount < MAX_MINES) {
+          const m = this.mineMeshes[mineCount++];
+          m.visible = true;
+          m.position.set(p.x, 0.16, p.z);
+          const s = 1 + Math.sin(p.ttl * 10) * 0.15;
+          m.scale.set(s, 1, s);
+        }
       } else {
-        mesh.scale.set(0.85, 0.85, 1.65);
+        const b = this.boltPool[boltCount++];
+        b.active = true;
+        b.x = p.x; b.y = p.y; b.z = p.z;
+        b.vx = p.vx; b.vy = p.vy; b.vz = p.vz;
+        b.color = color;
+        b.isHeavy = p.carId === 'avan';
       }
     }
+
+    for (let i = boltCount; i < MAX_PROJECTILES; i++) this.boltPool[i].active = false;
+    for (let i = orbCount; i < MAX_PROJECTILES; i++) this.orbPool[i].active = false;
+    for (let i = missileCount; i < MAX_PROJECTILES; i++) this.missilePool[i].active = false;
+    for (let i = mineCount; i < MAX_MINES; i++) this.mineMeshes[i].visible = false;
+
+    this.pulseLaserFx.syncBolts(this.boltPool, dt);
+    this.pulseBombFx.syncOrbs(this.orbPool, dt);
+    this.blueRainFx.syncMissiles(this.missilePool, dt);
 
     for (let i = 0; i < pendingEffects.length; i++) {
       const ev = pendingEffects[i];
       if (ev.kind === 'railgun_beam') {
-        this.railgunBeamTimer = 0.42;
-        this.railgunOrigin.set(ev.x, ev.y, ev.z);
-        this.railgunHeading = ev.heading;
-        this.railgunBeamGroup.position.set(ev.x, ev.y, ev.z);
-        this.railgunBeamGroup.rotation.y = ev.heading;
-        this.railgunOuterMat.color.setHex(ev.color);
-        this.railgunBeamGroup.visible = true;
-        this.blastFx.spawnBlast(ev.x, ev.y, ev.z, ev.color, 1.1, 14);
-      } else if (ev.kind === 'electric_blast' || ev.kind === 'shockwave') {
-        this.blastFx.spawnBlast(ev.x, ev.y, ev.z, ev.color, ev.scale, Math.round(16 * ev.scale));
-        this.electricFx.addChassisArcs(ev.x, ev.y, ev.z, 1.6 * ev.scale, 5);
-      } else if (ev.kind === 'spark' || ev.kind === 'muzzle_flash') {
-        this.blastFx.spawnBlast(ev.x, ev.y, ev.z, ev.color, ev.scale * 0.55, 8);
-      } else if (ev.kind === 'electric_ring' || ev.kind === 'wind_trail' || ev.kind === 'dragon_aura') {
-        this.blastFx.spawnBlast(ev.x, ev.y, ev.z, ev.color, ev.scale * 0.75, 10);
+        this.railgunBeamFx.triggerBeam(ev.x, 1.84, ev.z, ev.heading, ev.color);
+        this.impactBlastFx.spawnImpact(ev.x, 1.84, ev.z, ev.color, 1.35, 22);
+      } else if (ev.kind === 'electric_blast') {
+        this.impactBlastFx.spawnImpact(ev.x, ev.y, ev.z, ev.color, ev.scale, Math.round(28 * ev.scale));
+        this.pulseBombFx.spawnEmpDome(ev.x, ev.y, ev.z, ev.color);
+        this.chassisElectricFx.addChassisArcs(ev.x, ev.y, ev.z, 2.2 * ev.scale, 6);
+      } else if (ev.kind === 'shockwave' || ev.kind === 'electric_ring') {
+        this.impactBlastFx.spawnImpact(ev.x, ev.y, ev.z, ev.color, ev.scale * 0.9, 18);
+        this.pulseBombFx.spawnEmpDome(ev.x, ev.y, ev.z, ev.color);
+      } else if (ev.kind === 'muzzle_flash' || ev.kind === 'spark') {
+        this.impactBlastFx.spawnImpact(ev.x, ev.y, ev.z, ev.color, ev.scale * 0.65, 12);
+      } else if (ev.kind === 'wind_trail' || ev.kind === 'dragon_aura') {
+        this.impactBlastFx.spawnImpact(ev.x, ev.y, ev.z, ev.color, ev.scale * 0.85, 14);
       }
     }
 
-    if (this.railgunBeamTimer > 0) {
-      this.railgunBeamTimer = Math.max(0, this.railgunBeamTimer - dt);
-      const t = this.railgunBeamTimer / 0.42;
-      this.railgunBeamGroup.scale.set(0.45 + t * 0.95, 0.45 + t * 0.95, 1);
-      this.railgunOuterMat.opacity = t * 0.85;
-      this.railgunInnerMat.opacity = t;
-      const fx = Math.sin(this.railgunHeading);
-      const fz = Math.cos(this.railgunHeading);
-      // Crackling lightning wrapping along the live railgun beam!
-      this.electricFx.addBolt(
-        this.railgunOrigin.x, 1.15, this.railgunOrigin.z,
-        this.railgunOrigin.x + fx * 28, 1.15, this.railgunOrigin.z + fz * 28,
-        12, 0.65, true
-      );
-      if (this.railgunBeamTimer === 0) this.railgunBeamGroup.visible = false;
-    }
-
-    this.electricFx.commit();
-    this.blastFx.step(dt);
+    this.railgunBeamFx.stepAndCommit(dt);
+    this.chassisElectricFx.commit();
+    this.impactBlastFx.step(dt);
   }
 }

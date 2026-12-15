@@ -1,13 +1,11 @@
 import * as THREE from 'three';
 import { createWatchCarRig, WatchCarRig } from './carModels';
+import { updateCarWeaponsRig } from './carWeapons';
 import { QUALITY_CONFIG } from './constants';
 import { WatchSceneFxPool } from './sceneFxPool';
 import { createStadiumArena } from './stadiumArena';
 import { QualityPreset, WatchBattleSnapshot, WatchCarId, WatchCarState } from './types';
 import { stepAnimeCamera } from './watchCarCamera';
-
-const COIL_BASE_COLOR = new THREE.Color(0x38bdf8);
-const COIL_HOT_COLOR = new THREE.Color(0xffffff);
 
 export class WatchCarSceneManager {
   public readonly renderer: THREE.WebGLRenderer;
@@ -100,7 +98,6 @@ export class WatchCarSceneManager {
     rig.root.position.set(car.x, 0, car.z);
     rig.root.rotation.order = 'YXZ';
     rig.root.rotation.y = car.heading;
-    // 2-Wheel Tilt Dodge & Drift Lean
     const driftLean = car.isDrifting ? car.driftDir * 0.14 : 0;
     rig.root.rotation.z = car.tiltAngle + driftLean;
 
@@ -110,89 +107,11 @@ export class WatchCarSceneManager {
       rig.wheels[i].visible = i < car.wheelsIntact;
     }
 
-    // Hinged side doors + telescoping side bays
-    rig.leftDoorPivot.rotation.y = -car.sideBayOpen * 0.94;
-    rig.rightDoorPivot.rotation.y = car.sideBayOpen * 0.94;
-    rig.leftBay.position.x = -0.68 - car.sideBayOpen * 0.34;
-    rig.rightBay.position.x = 0.68 + car.sideBayOpen * 0.34;
-
-    // Rear 6-cell Blue Rain trunk hatch & missile pod
-    rig.trunkHatchPivot.rotation.x = -car.trunkOpen * 0.98;
-    rig.trunkPod.position.y = 0.52 + car.trunkOpen * 0.38;
-
-    // Roof railgun deployment + firing recoil
-    const railgunRecoil = car.railgunFireTimer > 0 ? -car.railgunFireTimer * 0.28 : 0;
-    if (car.carId === 'avan') {
-      rig.roofRailgunPod.rotation.x = -car.bayOpen * 0.84;
-      rig.roofRailgunPod.position.y = 0.62 + car.bayOpen * 0.25;
-      rig.roofRailgunPod.position.z = 0.85 + railgunRecoil;
-    } else if (car.carId === 'bluewill') {
-      rig.roofRailgunPod.position.y = 0.62 + car.bayOpen * 0.48;
-      rig.roofRailgunPod.position.z = -0.52 + railgunRecoil;
-    } else {
-      rig.roofRailgunPod.position.y = 0.72 + car.bayOpen * 0.34;
-      rig.roofRailgunPod.position.z = -0.58 + railgunRecoil;
-    }
-
-    // Blue Buster Railgun 0% -> 100% sequential coil fill-up
-    for (let i = 0; i < rig.railgunCoils.length; i++) {
-      const seg = i % 3;
-      const lit = THREE.MathUtils.clamp((car.railgunCharge - seg * 0.3) / 0.3, 0, 1);
-      const mat = rig.railgunCoils[i].material as THREE.MeshBasicMaterial;
-      mat.opacity = 0.12 + lit * 0.88;
-      mat.color.copy(COIL_BASE_COLOR).lerp(COIL_HOT_COLOR, lit);
-    }
-
-    // Twin railgun muzzle orbs growth during charge
-    for (let i = 0; i < rig.railgunMuzzleOrbs.length; i++) {
-      const orb = rig.railgunMuzzleOrbs[i];
-      const mat = orb.material as THREE.MeshBasicMaterial;
-      if (car.railgunCharge > 0) {
-        orb.scale.setScalar(0.3 + car.railgunCharge * 1.45);
-        mat.opacity = car.railgunCharge * 0.95;
-      } else {
-        mat.opacity = 0;
-      }
-    }
-
-    for (let i = 0; i < rig.drills.length; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const extend = car.cooldowns.laser > 0.6 || car.boostTimer > 0 ? 0.36 : 0;
-      rig.drills[i].position.x = side * (0.88 + extend);
-      rig.drills[i].rotation.x += dt * 18;
-    }
-
-    const chargeMatL = rig.leftChargeOrb.material as THREE.MeshBasicMaterial;
-    const chargeMatR = rig.rightChargeOrb.material as THREE.MeshBasicMaterial;
-    if (car.railgunCharge > 0) {
-      const s = 0.65 + car.railgunCharge * 1.45;
-      rig.leftChargeOrb.scale.setScalar(s);
-      rig.rightChargeOrb.scale.setScalar(s);
-      chargeMatL.opacity = 0.92;
-      chargeMatR.opacity = 0.92;
-    } else {
-      chargeMatL.opacity = 0;
-      chargeMatR.opacity = 0;
-    }
+    updateCarWeaponsRig(rig.weapons, car, dt);
 
     const boosting = car.boostTimer > 0 || car.dragonTimer > 0;
-    for (let i = 0; i < rig.boosterFlames.length; i++) {
-      rig.boosterFlames[i].visible = boosting;
-      if (boosting) rig.boosterFlames[i].scale.set(1, 1, 0.85 + Math.random() * 0.65);
-    }
-
-    // Boost pitch + directional chassis hit recoil
     rig.bodyGroup.rotation.x = (boosting ? -0.08 : 0) + car.hitRecoilZ * 0.32;
     rig.bodyGroup.rotation.z = -car.hitRecoilX * 0.32;
-
-    rig.shieldDome.visible = car.shieldTimer > 0;
-    if (car.shieldTimer > 0) rig.shieldDome.rotation.y += dt * 3.5;
-
-    rig.dragonAura.visible = car.dragonTimer > 0;
-    if (car.dragonTimer > 0) {
-      rig.dragonAura.rotation.y += dt * 10.5;
-      rig.dragonAura.rotation.z += dt * 5.8;
-    }
 
     if (rig.currentExpression !== car.expression) {
       rig.currentExpression = car.expression;
