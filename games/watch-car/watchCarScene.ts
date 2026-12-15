@@ -95,6 +95,7 @@ export class WatchCarSceneManager {
 
   private syncCarRig(rig: WatchCarRig, car: WatchCarState, dt: number): void {
     rig.root.position.set(car.x, 0, car.z);
+    rig.root.rotation.order = 'YXZ';
     rig.root.rotation.y = car.heading;
     // 2-Wheel Tilt Dodge & Drift Lean
     const driftLean = car.isDrifting ? car.driftDir * 0.14 : 0;
