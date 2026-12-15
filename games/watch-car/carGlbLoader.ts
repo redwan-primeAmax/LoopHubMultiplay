@@ -57,10 +57,6 @@ function loadCarTemplate(carId: WatchCarId): Promise<THREE.Group | null> {
   return promise;
 }
 
-export function hasGlbCarModel(carId: WatchCarId): boolean {
-  return Boolean(CAR_GLB_FILES[carId]);
-}
-
 export function attachGlbCarModel(
   carId: WatchCarId,
   bodyGroup: THREE.Group,
@@ -78,9 +74,20 @@ export function attachGlbCarModel(
     instance.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
-        const hasVertexColors = Boolean(mesh.geometry?.getAttribute('color'));
+        if (mesh.geometry && !mesh.geometry.getAttribute('normal')) {
+          mesh.geometry.computeVertexNormals();
+        }
+        const origMat = mesh.material as THREE.MeshStandardMaterial | undefined;
+        const map = origMat?.map ?? null;
+        if (map) {
+          map.colorSpace = THREE.SRGBColorSpace;
+          map.anisotropy = 4;
+          map.needsUpdate = true;
+        }
+        const hasVertexColors = !map && Boolean(mesh.geometry?.getAttribute('color'));
         const mat = new THREE.MeshPhongMaterial({
-          color: hasVertexColors ? 0xffffff : fallbackColor,
+          color: map || hasVertexColors ? 0xffffff : fallbackColor,
+          map,
           vertexColors: hasVertexColors,
           specular: 0xe0f2fe,
           shininess: 115,
