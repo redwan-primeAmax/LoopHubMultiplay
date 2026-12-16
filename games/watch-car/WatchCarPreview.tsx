@@ -8,6 +8,7 @@ import { updateCarWeaponsRig } from './carWeapons';
 import { MAX_PROJECTILES, WATCH_CARS } from './constants';
 import { WatchSceneFxPool } from './sceneFxPool';
 import {
+  GunBayPhase,
   ProjectileState,
   SkillId,
   VisualEffectEvent,
@@ -59,6 +60,12 @@ function makePreviewCarState(carId: WatchCarId): WatchCarState {
     sideBayHoldTimer: 0,
     trunkOpen: 0,
     trunkHoldTimer: 0,
+    gunPhase: 'closed',
+    gunPhaseTimer: 0,
+    gunAmmo: 0,
+    gunWindowTimer: 0,
+    gunShotCooldown: 0,
+    gunCharge: 0,
     electrifiedTimer: 0,
     hitRecoilX: 0,
     hitRecoilZ: 0,
@@ -142,6 +149,11 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
   const pendingEffectsRef = useRef<VisualEffectEvent[]>([]);
   const dragRef = useRef({ active: false, lastX: 0, lastY: 0, yaw: 0.72, pitch: 0.3, idleTimer: 0 });
   const [activeSkill, setActiveSkill] = useState<SkillId | null>(null);
+  const [gunStatus, setGunStatus] = useState<{ phase: GunBayPhase; ammo: number; cd: number }>({
+    phase: 'closed',
+    ammo: 0,
+    cd: 0,
+  });
 
   useEffect(() => {
     const host = hostRef.current;
@@ -188,6 +200,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
     const dummyCoin = { active: false, x: 0, z: 0, ownerId: '', ttl: 0 };
     let rafId = 0;
     let last = performance.now();
+    let uiSyncAcc = 0;
 
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate);
@@ -204,15 +217,47 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
       const projs = projectilesRef.current;
       const fx = pendingEffectsRef.current;
 
-      // Step timers
       if (cs.expressionTimer > 0) {
         cs.expressionTimer = Math.max(0, cs.expressionTimer - dt);
         if (cs.expressionTimer === 0) cs.expression = 'determined';
       }
+      if (cs.gunShotCooldown > 0) cs.gunShotCooldown = Math.max(0, cs.gunShotCooldown - dt);
       if (cs.sideBayHoldTimer > 0) cs.sideBayHoldTimer = Math.max(0, cs.sideBayHoldTimer - dt);
-      cs.sideBayOpen = cs.sideBayHoldTimer > 0
-        ? Math.min(1, cs.sideBayOpen + dt * 9)
-        : Math.max(0, cs.sideBayOpen - dt * 5);
+
+      // Gun Bay Open -> Power Load -> 7-Shot Ready Window -> Close -> Cooldown
+      if (cs.gunPhase === 'opening') {
+        cs.gunPhaseTimer = Math.max(0, cs.gunPhaseTimer - dt);
+        const elapsed = 0.75 - cs.gunPhaseTimer;
+        cs.sideBayOpen = Math.min(1, elapsed / 0.35);
+        cs.gunCharge = elapsed > 0.35 ? Math.min(1, (elapsed - 0.35) / 0.4) : 0;
+        if (cs.gunPhaseTimer <= 0) {
+          cs.gunPhase = 'ready';
+          cs.gunAmmo = 7;
+          cs.gunWindowTimer = 6.5;
+          cs.gunCharge = 1;
+          cs.sideBayOpen = 1;
+        }
+      } else if (cs.gunPhase === 'ready') {
+        cs.sideBayOpen = 1;
+        cs.gunWindowTimer = Math.max(0, cs.gunWindowTimer - dt);
+        if (cs.gunWindowTimer <= 0 || cs.gunAmmo <= 0) {
+          cs.gunPhase = 'closing';
+          cs.gunPhaseTimer = 0.42;
+          cs.gunCharge = 0;
+          cs.cooldowns.laser = 3.2;
+        }
+      } else if (cs.gunPhase === 'closing') {
+        cs.gunPhaseTimer = Math.max(0, cs.gunPhaseTimer - dt);
+        cs.sideBayOpen = Math.max(0, cs.gunPhaseTimer / 0.42);
+        if (cs.gunPhaseTimer <= 0) {
+          cs.gunPhase = 'closed';
+          cs.sideBayOpen = 0;
+        }
+      } else if (cs.sideBayHoldTimer > 0) {
+        cs.sideBayOpen = Math.min(1, cs.sideBayOpen + dt * 9);
+      } else {
+        cs.sideBayOpen = Math.max(0, cs.sideBayOpen - dt * 5);
+      }
 
       if (cs.trunkHoldTimer > 0) cs.trunkHoldTimer = Math.max(0, cs.trunkHoldTimer - dt);
       cs.trunkOpen = cs.trunkHoldTimer > 0
@@ -245,7 +290,6 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
           : Math.max(0, cs.bayOpen - dt * 4.5);
       }
 
-      // Step projectiles in preview arena
       for (let i = 0; i < projs.length; i++) {
         const p = projs[i];
         if (!p.active) continue;
@@ -274,6 +318,12 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
 
       fxPool.syncAndStep(cs, dummyRivalRef.current, projs, fx, dummyCoin, dt);
       fx.length = 0;
+
+      uiSyncAcc += dt;
+      if (uiSyncAcc >= 0.08) {
+        uiSyncAcc = 0;
+        setGunStatus({ phase: cs.gunPhase, ammo: cs.gunAmmo, cd: cs.cooldowns.laser });
+      }
 
       const dist = 6.2;
       const cp = Math.cos(d.pitch);
@@ -322,6 +372,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
     projectilesRef.current.forEach((p) => { p.active = false; });
     pendingEffectsRef.current.length = 0;
     setActiveSkill(null);
+    setGunStatus({ phase: 'closed', ammo: 0, cd: 0 });
   }, [carId]);
 
   const triggerTestSkill = useCallback((skillId: SkillId) => {
@@ -332,11 +383,25 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
     setActiveSkill(skillId);
 
     if (skillId === 'laser') {
+      if (cs.gunPhase === 'opening' || cs.gunPhase === 'closing') return;
+      if (cs.gunPhase === 'closed') {
+        if (cs.cooldowns.laser > 0) return;
+        cs.gunPhase = 'opening';
+        cs.gunPhaseTimer = 0.75;
+        cs.gunCharge = 0;
+        cs.expression = 'attack';
+        cs.expressionTimer = 0.9;
+        setGunStatus({ phase: 'opening', ammo: 0, cd: 0 });
+        return;
+      }
+
+      if (cs.gunAmmo <= 0 || cs.gunShotCooldown > 0) return;
+      cs.gunAmmo -= 1;
+      cs.gunShotCooldown = 0.22;
       cs.expression = 'attack';
-      cs.expressionTimer = 0.9;
-      cs.cooldowns.laser = spec.cooldown;
+      cs.expressionTimer = 0.65;
       if (cs.carId === 'bluewill') {
-        cs.sideBayHoldTimer = 0.85;
+        cs.sideBayHoldTimer = 0.65;
         for (const side of [1, -1]) {
           fx.push({ kind: 'muzzle_flash', x: 1.55 * side, y: 0.72, z: 0.85, heading: 0, color: spec.colorNum, scale: 1.1 });
           spawnPreviewProj(projs, cs.carId, 'laser', 1.55 * side, 0.7, 1.1, 0, 22, 0.8);
@@ -345,11 +410,17 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
         fx.push({ kind: 'muzzle_flash', x: 0, y: 1.45, z: 1.2, heading: 0, color: spec.colorNum, scale: 1.25 });
         spawnPreviewProj(projs, cs.carId, 'laser', 0, 1.35, 1.35, 0, 20, 0.85);
       } else {
-        cs.sideBayHoldTimer = 0.75;
         fx.push({ kind: 'muzzle_flash', x: 0, y: 1.05, z: 1.8, heading: 0, color: spec.colorNum, scale: 1.15 });
         spawnPreviewProj(projs, cs.carId, 'laser', 0.55, 0.65, 1.85, -0.05, 19, 0.85);
         spawnPreviewProj(projs, cs.carId, 'laser', -0.55, 0.65, 1.85, 0.05, 19, 0.85);
       }
+      if (cs.gunAmmo <= 0) {
+        cs.gunPhase = 'closing';
+        cs.gunPhaseTimer = 0.42;
+        cs.gunCharge = 0;
+        cs.cooldowns.laser = 3.2;
+      }
+      setGunStatus({ phase: cs.gunPhase, ammo: cs.gunAmmo, cd: cs.cooldowns.laser });
       return;
     }
 
@@ -369,7 +440,6 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
           spawnPreviewProj(projs, cs.carId, 'pulse', off * 3.5, 0.78, 1.6, off, 16, 0.9);
         }
       } else {
-        // Blood: Phantom Spider mines
         spawnPreviewProj(projs, cs.carId, 'mine', 1.55, 0.1, 1.35, 0, 0, 4.5);
         spawnPreviewProj(projs, cs.carId, 'mine', -1.55, 0.1, 1.35, 0, 0, 4.5);
       }
@@ -419,6 +489,19 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
     if (id === 'shield') return <Shield className="h-3 w-3 shrink-0" />;
     return <Sparkles className="h-3 w-3 shrink-0" />;
   };
+
+  const gunStatusLabel =
+    gunStatus.phase === 'opening'
+      ? 'ওপেন ও পাওয়ার লোড হচ্ছে...'
+      : gunStatus.phase === 'ready'
+        ? `রেডি! ফায়ার করুন (${gunStatus.ammo}/7)`
+        : gunStatus.phase === 'closing'
+          ? 'গান ক্লোজ হচ্ছে...'
+          : gunStatus.cd > 0
+            ? `কুলডাউন (${gunStatus.cd.toFixed(1)}s)`
+            : activeSkill
+              ? profile.skills[activeSkill].nameBn
+              : 'যেকোনো বাটনে ট্যাপ করুন';
 
   return (
     <div className="mt-2.5 overflow-hidden rounded-xl border border-sky-400/25 bg-[radial-gradient(circle_at_50%_40%,#0f294a_0%,#060d1c_78%)]">
@@ -471,25 +554,41 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
       <div className="border-t border-white/10 bg-slate-950/75 p-2">
         <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold text-slate-400">
           <span>ওয়েপেন ও পাওয়ার টেস্ট করুন:</span>
-          <span className="text-sky-300">{activeSkill ? profile.skills[activeSkill].nameBn : 'যেকোনো বাটনে ট্যাপ করুন'}</span>
+          <span className="text-sky-300">{gunStatusLabel}</span>
         </div>
         <div className="grid grid-cols-3 gap-1.5">
           {SKILL_ORDER.map((id) => {
             const sk = profile.skills[id];
             const isSel = activeSkill === id;
+            const isLaser = id === 'laser';
+            const laserBusy = isLaser && (gunStatus.phase === 'opening' || gunStatus.phase === 'closing' || (gunStatus.phase === 'closed' && gunStatus.cd > 0));
+            const label = isLaser
+              ? gunStatus.phase === 'opening'
+                ? 'লোড হচ্ছে...'
+                : gunStatus.phase === 'ready'
+                  ? `${sk.nameBn} (${gunStatus.ammo}/7)`
+                  : gunStatus.phase === 'closing'
+                    ? 'ক্লোজ...'
+                    : gunStatus.cd > 0
+                      ? `${gunStatus.cd.toFixed(1)}s`
+                      : sk.nameBn
+              : sk.nameBn;
             return (
               <button
                 key={id}
                 type="button"
+                disabled={laserBusy}
                 onClick={() => triggerTestSkill(id)}
                 className={`flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[10px] font-bold transition active:scale-95 ${
-                  isSel
-                    ? 'border-sky-400 bg-sky-500/25 text-white shadow-[0_0_10px_rgba(56,189,248,0.35)]'
-                    : 'border-white/10 bg-slate-900/90 text-slate-200 hover:border-white/25 hover:bg-slate-800'
+                  laserBusy
+                    ? 'border-white/10 bg-slate-900/50 text-slate-500'
+                    : isSel
+                      ? 'border-sky-400 bg-sky-500/25 text-white shadow-[0_0_10px_rgba(56,189,248,0.35)]'
+                      : 'border-white/10 bg-slate-900/90 text-slate-200 hover:border-white/25 hover:bg-slate-800'
                 }`}
               >
                 <span style={{ color: sk.colorHex }}>{getSkillIcon(id)}</span>
-                <span className="truncate">{sk.nameBn}</span>
+                <span className="truncate">{label}</span>
               </button>
             );
           })}

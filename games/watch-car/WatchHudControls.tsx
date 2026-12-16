@@ -145,10 +145,34 @@ export function WatchHudControls({
             const cd = player.cooldowns[skill.id];
             const isDragon = skill.id === 'dragon';
             const spec = playerProfile.skills[skill.id];
-            const overheated = (skill.id === 'laser' || skill.id === 'pulse' || skill.id === 'railgun') && player.overheatedTimer > 0;
-            const hasEnergy = isDragon || player.energy >= spec.energyCost || counterWindow > 0;
-            const ready = (isDragon ? player.powerCoin >= 100 : cd <= 0) && !overheated && hasEnergy;
-            const pct = isDragon ? Math.min(100, player.powerCoin) : cd <= 0 ? 100 : Math.max(0, 100 - (cd / skill.cooldown) * 100);
+            const isLaser = skill.id === 'laser';
+            const overheated = (isLaser || skill.id === 'pulse' || skill.id === 'railgun') && player.overheatedTimer > 0;
+            const gunArmed = isLaser && player.gunPhase === 'ready' && player.gunAmmo > 0;
+            const gunBusy = isLaser && (player.gunPhase === 'opening' || player.gunPhase === 'closing');
+            const hasEnergy = isDragon || gunArmed || player.energy >= spec.energyCost || counterWindow > 0;
+            const ready = (isDragon ? player.powerCoin >= 100 : gunArmed || (cd <= 0 && !gunBusy)) && !overheated && hasEnergy;
+            const pct = isDragon
+              ? Math.min(100, player.powerCoin)
+              : gunArmed
+                ? Math.round((player.gunAmmo / 7) * 100)
+                : isLaser && player.gunPhase === 'opening'
+                  ? Math.round(player.gunCharge * 100)
+                  : cd <= 0
+                    ? 100
+                    : Math.max(0, 100 - (cd / skill.cooldown) * 100);
+            const badgeText = isLaser
+              ? player.gunPhase === 'opening'
+                ? 'লোড'
+                : player.gunPhase === 'ready'
+                  ? `${player.gunAmmo}/7`
+                  : player.gunPhase === 'closing'
+                    ? 'ক্লোজ'
+                    : cd > 0
+                      ? `${cd.toFixed(1)}`
+                      : `${idx + 1}`
+              : cd > 0 && !isDragon
+                ? `${cd.toFixed(1)}`
+                : `${idx + 1}`;
             return (
               <button
                 key={skill.id}
@@ -167,7 +191,7 @@ export function WatchHudControls({
               >
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-sky-400/15" style={{ height: `${pct}%` }} />
                 <WatchSkillIcon id={skill.id} className="relative z-10 h-4 w-4" />
-                <span className="relative z-10 text-[9px] font-bold tabular-nums opacity-80">{cd > 0 && !isDragon ? `${cd.toFixed(1)}` : idx + 1}</span>
+                <span className="relative z-10 text-[9px] font-bold tabular-nums opacity-80">{badgeText}</span>
               </button>
             );
           })}

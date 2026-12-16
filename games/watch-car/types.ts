@@ -5,6 +5,7 @@ export type QualityPreset = 'low' | 'balanced' | 'high';
 export type SkillId = 'laser' | 'pulse' | 'booster' | 'shield' | 'railgun' | 'dragon';
 export type SkillVariant = 'tap' | 'hold' | 'special';
 export type EyeExpression = 'determined' | 'attack' | 'boost' | 'hit' | 'dragon';
+export type GunBayPhase = 'closed' | 'opening' | 'ready' | 'closing';
 
 export type AiState =
   | 'OPENING_LAUNCH'
@@ -83,6 +84,12 @@ export interface WatchCarState {
   sideBayHoldTimer: number;
   trunkOpen: number; // 0..1 Blue Rain 6-cell trunk deployment
   trunkHoldTimer: number;
+  gunPhase: GunBayPhase;
+  gunPhaseTimer: number;
+  gunAmmo: number;
+  gunWindowTimer: number;
+  gunShotCooldown: number;
+  gunCharge: number; // 0..1 power-fill buildup during opening
   electrifiedTimer: number; // crackling lightning across hit chassis
   hitRecoilX: number; // directional chassis knock recoil
   hitRecoilZ: number;

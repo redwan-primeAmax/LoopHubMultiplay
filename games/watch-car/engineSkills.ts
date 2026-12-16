@@ -157,18 +157,6 @@ export function triggerSkillForCar(
     return;
   }
 
-  // Energy check (free if player triggers COUNTER! window)
-  const isCounter = car.isPlayer && snap.counterWindow > 0;
-  if (!isCounter && car.energy < spec.energyCost) {
-    if (car.isPlayer) snap.lastSkillBanner = { label: 'এনার্জি কম! ড্রিফট বা চেজ করো', color: '#94A3B8', timer: 0.8 };
-    return;
-  }
-  if (!isCounter) grantEnergy(car, -spec.energyCost);
-  else snap.counterWindow = 0;
-
-  car.cooldowns[skillId] = spec.cooldown;
-  if (spec.heatCost > 0) applyWeaponHeat(car, spec.heatCost, snap);
-
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
   const rx = Math.cos(car.heading);
@@ -176,6 +164,31 @@ export function triggerSkillForCar(
   const dist = Math.hypot(opponent.x - car.x, opponent.z - car.z);
 
   if (skillId === 'laser') {
+    if (car.gunPhase === 'opening' || car.gunPhase === 'closing') return;
+    if (car.gunPhase === 'closed') {
+      const isCounter = car.isPlayer && snap.counterWindow > 0;
+      if (!isCounter && car.energy < spec.energyCost) {
+        if (car.isPlayer) snap.lastSkillBanner = { label: 'এনার্জি কম! ড্রিফট বা চেজ করো', color: '#94A3B8', timer: 0.8 };
+        return;
+      }
+      if (!isCounter) grantEnergy(car, -spec.energyCost);
+      else snap.counterWindow = 0;
+
+      car.gunPhase = 'opening';
+      car.gunPhaseTimer = 0.75;
+      car.gunCharge = 0;
+      car.expression = 'attack';
+      car.expressionTimer = 0.9;
+      snap.pendingAudio.push('railgun_charge');
+      if (car.isPlayer) snap.lastSkillBanner = { label: `${spec.nameBn}: ওপেন ও পাওয়ার লোড...`, color: spec.colorHex, timer: 0.9 };
+      return;
+    }
+
+    // gunPhase === 'ready': fire 1 shot (up to 7 shots before closing)
+    if (car.gunAmmo <= 0 || car.gunShotCooldown > 0) return;
+    car.gunAmmo -= 1;
+    car.gunShotCooldown = 0.22;
+    applyWeaponHeat(car, 7, snap);
     car.expression = 'attack';
     car.expressionTimer = 0.55;
     snap.pendingAudio.push('laser');
@@ -196,8 +209,26 @@ export function triggerSkillForCar(
         spawnProjectile(snap, car.id, car.carId, kind, bx, bz, car.heading, 42, dmg * 0.55, 0.52, 1.25, 1);
       }
     }
+    if (car.gunAmmo <= 0) {
+      car.gunPhase = 'closing';
+      car.gunPhaseTimer = 0.42;
+      car.gunCharge = 0;
+      car.cooldowns.laser = 3.2;
+    }
     return;
   }
+
+  // Energy check (free if player triggers COUNTER! window)
+  const isCounter = car.isPlayer && snap.counterWindow > 0;
+  if (!isCounter && car.energy < spec.energyCost) {
+    if (car.isPlayer) snap.lastSkillBanner = { label: 'এনার্জি কম! ড্রিফট বা চেজ করো', color: '#94A3B8', timer: 0.8 };
+    return;
+  }
+  if (!isCounter) grantEnergy(car, -spec.energyCost);
+  else snap.counterWindow = 0;
+
+  car.cooldowns[skillId] = spec.cooldown;
+  if (spec.heatCost > 0) applyWeaponHeat(car, spec.heatCost, snap);
 
   if (skillId === 'pulse') {
     car.expression = 'attack';

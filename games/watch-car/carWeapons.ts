@@ -170,7 +170,7 @@ export function updateCarWeaponsRig(
   dt: number
 ): void {
   const railgunOpen = Math.max(car.bayOpen, car.railgunCharge > 0 ? 1 : 0, car.railgunFireTimer > 0 ? 1 : 0);
-  const pulseFlash = car.sideBayHoldTimer > 0.45 ? (car.sideBayHoldTimer - 0.45) / 0.2 : 0;
+  const pulseFlash = car.gunCharge > 0 && car.gunPhase === 'opening' ? car.gunCharge * 0.75 : car.sideBayHoldTimer > 0.45 ? (car.sideBayHoldTimer - 0.45) / 0.2 : 0;
   const boosting = car.boostTimer > 0 || car.dragonTimer > 0;
 
   if (rig.carId === 'bluewill') {
@@ -203,11 +203,12 @@ export function updateCarWeaponsRig(
     updateBluePulseBays(rig.pulseBays, 0, 0);
     updateBlueRainPod(rig.rainPod, 0);
 
-    const steelCannonActive = car.cooldowns.laser > 0.45 || car.bayOpen > 0.1;
+    const steelCannonActive = car.gunPhase !== 'closed' || car.cooldowns.laser > 0.45 || car.bayOpen > 0.1;
     rig.glbPrimaryRoof.visible = steelCannonActive;
     if (steelCannonActive) {
-      const recoil = car.cooldowns.laser > 0.9 ? -0.2 : 0;
+      const recoil = car.gunShotCooldown > 0.08 ? -0.22 : 0;
       rig.glbPrimaryRoof.position.z = recoil;
+      rig.glbPrimaryRoof.scale.setScalar(Math.max(0.35, car.sideBayOpen || 1));
     }
 
     const missileActive = car.cooldowns.pulse > 2.0 || car.sideBayOpen > 0.1;
@@ -241,7 +242,7 @@ export function updateCarWeaponsRig(
       rig.glbPrimaryRoof.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
     }
 
-    const hoodActive = car.cooldowns.laser > 0.35 || car.sideBayOpen > 0.1;
+    const hoodActive = car.gunPhase !== 'closed' || car.cooldowns.laser > 0.35 || car.sideBayOpen > 0.1;
     rig.glbDomePod.visible = hoodActive;
 
     const drillActive = car.cooldowns.laser > 0.35 || car.boostTimer > 0;

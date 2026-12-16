@@ -57,8 +57,38 @@ export function stepCarPhysics(
   if (car.wallRideTimer > 0) car.wallRideTimer = Math.max(0, car.wallRideTimer - dt);
   if (car.electrifiedTimer > 0) car.electrifiedTimer = Math.max(0, car.electrifiedTimer - dt);
 
-  if (car.sideBayHoldTimer > 0) {
-    car.sideBayHoldTimer = Math.max(0, car.sideBayHoldTimer - dt);
+  if (car.gunShotCooldown > 0) car.gunShotCooldown = Math.max(0, car.gunShotCooldown - dt);
+  if (car.sideBayHoldTimer > 0) car.sideBayHoldTimer = Math.max(0, car.sideBayHoldTimer - dt);
+
+  if (car.gunPhase === 'opening') {
+    car.gunPhaseTimer = Math.max(0, car.gunPhaseTimer - dt);
+    const elapsed = 0.75 - car.gunPhaseTimer;
+    car.sideBayOpen = Math.min(1, elapsed / 0.35);
+    car.gunCharge = elapsed > 0.35 ? Math.min(1, (elapsed - 0.35) / 0.4) : 0;
+    if (car.gunPhaseTimer <= 0) {
+      car.gunPhase = 'ready';
+      car.gunAmmo = 7;
+      car.gunWindowTimer = 6.5;
+      car.gunCharge = 1;
+      car.sideBayOpen = 1;
+    }
+  } else if (car.gunPhase === 'ready') {
+    car.sideBayOpen = 1;
+    car.gunWindowTimer = Math.max(0, car.gunWindowTimer - dt);
+    if (car.gunWindowTimer <= 0 || car.gunAmmo <= 0) {
+      car.gunPhase = 'closing';
+      car.gunPhaseTimer = 0.42;
+      car.gunCharge = 0;
+      car.cooldowns.laser = 3.2;
+    }
+  } else if (car.gunPhase === 'closing') {
+    car.gunPhaseTimer = Math.max(0, car.gunPhaseTimer - dt);
+    car.sideBayOpen = Math.max(0, car.gunPhaseTimer / 0.42);
+    if (car.gunPhaseTimer <= 0) {
+      car.gunPhase = 'closed';
+      car.sideBayOpen = 0;
+    }
+  } else if (car.sideBayHoldTimer > 0) {
     car.sideBayOpen = Math.min(1, car.sideBayOpen + dt * 9);
   } else {
     car.sideBayOpen = Math.max(0, car.sideBayOpen - dt * 4.5);
