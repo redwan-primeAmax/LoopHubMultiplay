@@ -15,11 +15,11 @@ interface SpinDefenseState {
   groundRing: THREE.Mesh;
 }
 
-// Normalized bluewill.glb: 2.37m W x 1.40m H x 3.78m L -> vortex clears hull (r 2.2..2.65m, y 0.15..2.1m)
+// Tightened to hug normalized 2.37m W x 1.40m H x 3.78m L Watch Car chassis cleanly
 const RING_SPECS = [
-  { r: 2.45, tube: 0.055, y: 0.85, tiltX: Math.PI / 2 + 0.24, tiltY: 0.14, speed: 12 },
-  { r: 2.65, tube: 0.062, y: 1.02, tiltX: Math.PI / 2 - 0.28, tiltY: -0.18, speed: -9 },
-  { r: 2.2, tube: 0.048, y: 1.2, tiltX: Math.PI / 2 + 0.36, tiltY: 0.22, speed: 15 },
+  { r: 1.98, tube: 0.045, y: 0.78, tiltX: Math.PI / 2 + 0.24, tiltY: 0.14, speed: 12 },
+  { r: 2.14, tube: 0.052, y: 0.92, tiltX: Math.PI / 2 - 0.28, tiltY: -0.18, speed: -9 },
+  { r: 1.84, tube: 0.04, y: 1.08, tiltX: Math.PI / 2 + 0.36, tiltY: 0.22, speed: 15 },
 ] as const;
 
 function makeHexTexture(glowColor: number): THREE.CanvasTexture | null {
@@ -112,16 +112,16 @@ export function createSpinDefenseRig(
     disposables.push(ringGeo, ringMat, coreGeo, coreMat);
   }
 
-  const domeGeo = new THREE.SphereGeometry(2.75, 16, 12);
+  const domeGeo = new THREE.SphereGeometry(2.26, 18, 14);
   const domeMat = new THREE.MeshBasicMaterial({
     color: glowColor, wireframe: true, transparent: true, opacity: 0,
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
   });
   const dome = new THREE.Mesh(domeGeo, domeMat);
-  dome.scale.set(1.0, 0.72, 1.18);
-  dome.position.set(0, 0.75, 0);
+  dome.scale.set(0.95, 0.72, 1.14);
+  dome.position.set(0, 0.72, 0);
 
-  const domeShellGeo = new THREE.SphereGeometry(2.71, 16, 12);
+  const domeShellGeo = new THREE.SphereGeometry(2.22, 18, 14);
   const domeShellMat = new THREE.MeshBasicMaterial({
     color: glowColor, map: hexTex ?? undefined, transparent: true, opacity: 0,
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
@@ -130,14 +130,14 @@ export function createSpinDefenseRig(
   root.add(dome);
   disposables.push(domeGeo, domeMat, domeShellGeo, domeShellMat);
 
-  const groundGeo = new THREE.RingGeometry(2.25, 2.65, 36);
+  const groundGeo = new THREE.RingGeometry(1.9, 2.25, 36);
   groundGeo.rotateX(-Math.PI / 2);
   const groundMat = new THREE.MeshBasicMaterial({
     color: glowColor, transparent: true, opacity: 0,
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
   });
   const groundRing = new THREE.Mesh(groundGeo, groundMat);
-  groundRing.position.set(0, 0.15, 0);
+  groundRing.position.set(0, 0.14, 0);
   root.add(groundRing);
   disposables.push(groundGeo, groundMat);
 
@@ -175,7 +175,7 @@ export function updateSpinDefenseRig(rig: SpinDefenseRig, active: boolean, dt: n
 
   rig.dome.rotation.y -= 2.4 * step;
   const s = 1 + 0.025 * Math.sin(state.phase * 14);
-  rig.dome.scale.set(1.0 * s, 0.72 * s, 1.18 * s);
+  rig.dome.scale.set(0.95 * s, 0.72 * s, 1.14 * s);
   (rig.dome.material as THREE.MeshBasicMaterial).opacity =
     state.blend * (0.28 + 0.16 * Math.sin(state.phase * 16)) * flicker;
   state.domeShellMat.opacity = state.blend * (0.14 + 0.09 * Math.sin(state.phase * 11 + 0.8));

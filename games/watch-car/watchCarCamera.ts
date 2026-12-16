@@ -63,15 +63,15 @@ export function stepAnimeCamera(
   const shakeY = trauma > 0.005 ? (Math.random() - 0.5) * trauma * 0.35 : 0;
 
   const attackCam = p.railgunCharge > 0 || p.railgunFireTimer > 0;
-  const zoom = attackCam ? 8.8 : 10.6;
-  const camH = attackCam ? 4.4 : 5.4;
+  const zoom = attackCam ? 8.6 : 10.2;
+  const camH = attackCam ? 4.2 : 4.9;
 
   _camPos.set(p.x - fx * zoom + shakeX, camH + shakeY, p.z - fz * zoom);
   camera.position.lerp(_camPos, 1 - Math.exp(-9.0 * dt));
 
-  const lookX = p.x + fx * 4.8;
-  const lookZ = p.z + fz * 4.8;
-  _camTarget.set(lookX * 0.88 + r.x * 0.12, 1.0, lookZ * 0.88 + r.z * 0.12);
+  const lookX = p.x + fx * 3.4;
+  const lookZ = p.z + fz * 3.4;
+  _camTarget.set(lookX * 0.9 + r.x * 0.1, 0.95, lookZ * 0.9 + r.z * 0.1);
 
   if (!_targetInitialized) {
     _smoothTarget.copy(_camTarget);

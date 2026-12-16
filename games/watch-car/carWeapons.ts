@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { attachWeaponGlbModel } from './carGlbLoader';
 import { WatchCarId, WatchCarState } from './types';
 import {
   BlueBusterRailgunRig,
@@ -34,6 +35,13 @@ export interface CarWeaponsRig {
   spinDefense: SpinDefenseRig;
   windDragon: WindDragonRig;
   drills: THREE.Mesh[];
+  glbPrimaryRoof: THREE.Group;
+  glbSideLeft: THREE.Group;
+  glbSideRight: THREE.Group;
+  glbBoosterOrRing: THREE.Group;
+  glbDomePod: THREE.Group;
+  glbWheelDrillsL: THREE.Group;
+  glbWheelDrillsR: THREE.Group;
 }
 
 export function attachCarWeapons(
@@ -49,10 +57,84 @@ export function attachCarWeapons(
   const spinDefense = createSpinDefenseRig(bodyGroup, glowColor, disposables);
   const windDragon = createWindDragonRig(bodyGroup, glowColor, disposables);
 
-  // Blood's 4 telescoping wheel drills (positioned outside 2.37m chassis)
+  const glbPrimaryRoof = new THREE.Group();
+  const glbSideLeft = new THREE.Group();
+  const glbSideRight = new THREE.Group();
+  const glbBoosterOrRing = new THREE.Group();
+  const glbDomePod = new THREE.Group();
+  const glbWheelDrillsL = new THREE.Group();
+  const glbWheelDrillsR = new THREE.Group();
+
+  glbPrimaryRoof.visible = false;
+  glbSideLeft.visible = false;
+  glbSideRight.visible = false;
+  glbBoosterOrRing.visible = false;
+  glbDomePod.visible = false;
+  glbWheelDrillsL.visible = false;
+  glbWheelDrillsR.visible = false;
+
+  bodyGroup.add(
+    glbPrimaryRoof,
+    glbSideLeft,
+    glbSideRight,
+    glbBoosterOrRing,
+    glbDomePod,
+    glbWheelDrillsL,
+    glbWheelDrillsR
+  );
+
   const drills: THREE.Mesh[] = [];
-  if (carId === 'blood') {
-    const drillGeo = new THREE.ConeGeometry(0.18, 0.62, 8);
+
+  if (carId === 'bluewill') {
+    attachWeaponGlbModel('blue_buster_railgun.glb', glbPrimaryRoof, 1.38, 0x38bdf8, 0x0ea5e9, 0.22, disposables, {
+      anchorBottom: true,
+      position: [0, 1.18, 0.02],
+    });
+    attachWeaponGlbModel('blue_pulse_gun.glb', glbSideLeft, 0.92, 0x38bdf8, 0x0284c7, 0.25, disposables, {
+      rotation: [0, Math.PI, 0],
+    });
+    attachWeaponGlbModel('blue_pulse_gun.glb', glbSideRight, 0.92, 0x38bdf8, 0x0284c7, 0.25, disposables);
+    attachWeaponGlbModel('bluewind_booster.glb', glbBoosterOrRing, 1.15, 0x38bdf8, 0x22d3ee, 0.28, disposables, {
+      position: [0, 0.58, -1.78],
+    });
+    attachWeaponGlbModel('blue_electric_dome.glb', glbDomePod, 0.9, 0x38bdf8, 0x38bdf8, 0.35, disposables, {
+      anchorBottom: true,
+      position: [0, 1.12, -0.08],
+    });
+  } else if (carId === 'avan') {
+    attachWeaponGlbModel('avan_steel_cannon.glb', glbPrimaryRoof, 1.32, 0xf87171, 0xf97316, 0.24, disposables, {
+      anchorBottom: true,
+      position: [0, 1.16, 0.04],
+    });
+    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideLeft, 0.98, 0xef4444, 0xfb923c, 0.22, disposables);
+    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideRight, 0.98, 0xef4444, 0xfb923c, 0.22, disposables);
+    attachWeaponGlbModel('avan_fireball_cannon.glb', glbDomePod, 1.24, 0xef4444, 0xf97316, 0.3, disposables, {
+      anchorBottom: true,
+      position: [0.68, 0.84, 0.65],
+    });
+    attachWeaponGlbModel('avan_fire_spin_ring.glb', glbBoosterOrRing, 2.75, 0xf97316, 0xfb923c, 0.42, disposables, {
+      rotation: [Math.PI / 2, 0, 0],
+      position: [0, 0.22, 0],
+    });
+  } else {
+    // Blood
+    attachWeaponGlbModel('blood_dark_glow.glb', glbPrimaryRoof, 1.35, 0x3f3f46, 0xef4444, 0.28, disposables, {
+      anchorBottom: true,
+      position: [0, 1.16, -0.04],
+    });
+    attachWeaponGlbModel('blood_hood_cannon.glb', glbDomePod, 1.2, 0x52525b, 0xef4444, 0.26, disposables, {
+      anchorBottom: true,
+      position: [0, 0.72, 1.05],
+    });
+    attachWeaponGlbModel('blood_wheel_drills.glb', glbWheelDrillsL, 0.92, 0xef4444, 0xdc2626, 0.32, disposables, {
+      rotation: [0, -Math.PI / 2, 0],
+    });
+    attachWeaponGlbModel('blood_wheel_drills.glb', glbWheelDrillsR, 0.92, 0xef4444, 0xdc2626, 0.32, disposables, {
+      rotation: [0, Math.PI / 2, 0],
+    });
+
+    // Procedural fallback/accent drills for wheel hubs
+    const drillGeo = new THREE.ConeGeometry(0.16, 0.56, 8);
     drillGeo.rotateZ(Math.PI / 2);
     disposables.push(drillGeo);
     for (const [sx, sz] of [[-1, 1.15], [1, 1.15], [-1, -1.15], [1, -1.15]] as const) {
@@ -72,6 +154,13 @@ export function attachCarWeapons(
     spinDefense,
     windDragon,
     drills,
+    glbPrimaryRoof,
+    glbSideLeft,
+    glbSideRight,
+    glbBoosterOrRing,
+    glbDomePod,
+    glbWheelDrillsL,
+    glbWheelDrillsR,
   };
 }
 
@@ -81,21 +170,98 @@ export function updateCarWeaponsRig(
   dt: number
 ): void {
   const railgunOpen = Math.max(car.bayOpen, car.railgunCharge > 0 ? 1 : 0, car.railgunFireTimer > 0 ? 1 : 0);
-  updateBlueBusterRailgun(rig.railgun, railgunOpen, car.railgunCharge, car.railgunFireTimer, dt);
-
   const pulseFlash = car.sideBayHoldTimer > 0.45 ? (car.sideBayHoldTimer - 0.45) / 0.2 : 0;
-  updateBluePulseBays(rig.pulseBays, car.sideBayOpen, pulseFlash);
-  updateBlueRainPod(rig.rainPod, car.trunkOpen);
+  const boosting = car.boostTimer > 0 || car.dragonTimer > 0;
+
+  if (rig.carId === 'bluewill') {
+    updateBlueBusterRailgun(rig.railgun, railgunOpen, car.railgunCharge, car.railgunFireTimer, dt);
+    updateBluePulseBays(rig.pulseBays, car.sideBayOpen, pulseFlash);
+    updateBlueRainPod(rig.rainPod, car.trunkOpen);
+
+    rig.glbPrimaryRoof.visible = railgunOpen > 0.08;
+    if (rig.glbPrimaryRoof.visible) {
+      const s = 0.4 + 0.6 * railgunOpen;
+      rig.glbPrimaryRoof.scale.setScalar(s);
+      rig.glbPrimaryRoof.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
+    }
+
+    const sideVis = car.sideBayOpen > 0.08;
+    rig.glbSideLeft.visible = sideVis;
+    rig.glbSideRight.visible = sideVis;
+    if (sideVis) {
+      const recoil = pulseFlash > 0 ? -0.16 * pulseFlash : 0;
+      rig.glbSideLeft.position.set(-1.12 - 0.35 * car.sideBayOpen, 0.7, 0.25 + recoil);
+      rig.glbSideRight.position.set(1.12 + 0.35 * car.sideBayOpen, 0.7, 0.25 + recoil);
+      rig.glbSideLeft.scale.setScalar(car.sideBayOpen);
+      rig.glbSideRight.scale.setScalar(car.sideBayOpen);
+    }
+
+    rig.glbBoosterOrRing.visible = boosting;
+    rig.glbDomePod.visible = car.shieldTimer > 0;
+  } else if (rig.carId === 'avan') {
+    updateBlueBusterRailgun(rig.railgun, 0, 0, 0, dt);
+    updateBluePulseBays(rig.pulseBays, 0, 0);
+    updateBlueRainPod(rig.rainPod, 0);
+
+    const steelCannonActive = car.cooldowns.laser > 0.45 || car.bayOpen > 0.1;
+    rig.glbPrimaryRoof.visible = steelCannonActive;
+    if (steelCannonActive) {
+      const recoil = car.cooldowns.laser > 0.9 ? -0.2 : 0;
+      rig.glbPrimaryRoof.position.z = recoil;
+    }
+
+    const missileActive = car.cooldowns.pulse > 2.0 || car.sideBayOpen > 0.1;
+    rig.glbSideLeft.visible = missileActive;
+    rig.glbSideRight.visible = missileActive;
+    if (missileActive) {
+      rig.glbSideLeft.position.set(-1.35, 0.72, 0.35);
+      rig.glbSideRight.position.set(1.35, 0.72, 0.35);
+    }
+
+    const fireballActive = car.railgunCharge > 0 || car.railgunFireTimer > 0;
+    rig.glbDomePod.visible = fireballActive;
+    if (fireballActive) {
+      rig.glbDomePod.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
+    }
+
+    const spinActive = car.dodgeTimer > 0 || car.boostTimer > 0;
+    rig.glbBoosterOrRing.visible = spinActive;
+    if (spinActive) {
+      rig.glbBoosterOrRing.rotation.y += dt * 11;
+    }
+  } else {
+    // Blood
+    updateBlueBusterRailgun(rig.railgun, 0, 0, 0, dt);
+    updateBluePulseBays(rig.pulseBays, 0, 0);
+    updateBlueRainPod(rig.rainPod, 0);
+
+    rig.glbPrimaryRoof.visible = railgunOpen > 0.08;
+    if (rig.glbPrimaryRoof.visible) {
+      rig.glbPrimaryRoof.scale.setScalar(0.45 + 0.55 * railgunOpen);
+      rig.glbPrimaryRoof.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
+    }
+
+    const hoodActive = car.cooldowns.laser > 0.35 || car.sideBayOpen > 0.1;
+    rig.glbDomePod.visible = hoodActive;
+
+    const drillActive = car.cooldowns.laser > 0.35 || car.boostTimer > 0;
+    rig.glbWheelDrillsL.visible = drillActive;
+    rig.glbWheelDrillsR.visible = drillActive;
+    if (drillActive) {
+      rig.glbWheelDrillsL.position.set(-1.42, 0.42, 0.0);
+      rig.glbWheelDrillsR.position.set(1.42, 0.42, 0.0);
+      rig.glbWheelDrillsL.rotation.x += dt * 22;
+      rig.glbWheelDrillsR.rotation.x += dt * 22;
+    }
+
+    for (let i = 0; i < rig.drills.length; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const extend = drillActive ? 0.36 : 0;
+      rig.drills[i].position.x = side * (1.18 + extend);
+      rig.drills[i].rotation.x += dt * 20;
+    }
+  }
 
   updateSpinDefenseRig(rig.spinDefense, car.shieldTimer > 0, dt);
-
-  const boosting = car.boostTimer > 0 || car.dragonTimer > 0;
   updateWindDragonRig(rig.windDragon, boosting, car.dragonTimer > 0, dt);
-
-  for (let i = 0; i < rig.drills.length; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const extend = car.cooldowns.laser > 0.6 || car.boostTimer > 0 ? 0.42 : 0;
-    rig.drills[i].position.x = side * (1.18 + extend);
-    rig.drills[i].rotation.x += dt * 20;
-  }
 }

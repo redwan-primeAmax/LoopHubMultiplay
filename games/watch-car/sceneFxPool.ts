@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cloneWeaponWithCartoonMaterial, loadWeaponGlbTemplate } from './carGlbLoader';
 import { MAX_PROJECTILES, WATCH_CARS } from './constants';
 import { ElectricArcFx } from './electricArcFx';
 import { CoinDropState, ProjectileState, VisualEffectEvent, WatchCarState } from './types';
@@ -17,7 +18,7 @@ export class WatchSceneFxPool {
   private readonly railgunBeamFx: RailgunBeamFx;
   private readonly impactBlastFx: AnimeImpactBlastFx;
   private readonly chassisElectricFx: ElectricArcFx;
-  private readonly mineMeshes: THREE.Mesh[] = [];
+  private readonly mineMeshes: THREE.Group[] = [];
   private readonly coinMesh: THREE.Group;
 
   private readonly boltPool: PulseLaserBoltInput[] = [];
@@ -44,16 +45,41 @@ export class WatchSceneFxPool {
       this.missilePool.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 });
     }
 
-    // Spider mines (for Blood)
-    const mineGeo = new THREE.CylinderGeometry(0.55, 0.65, 0.24, 8);
-    const mineMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, blending: THREE.AdditiveBlending });
-    disposables.push(mineGeo, mineMat);
+    // Phantom Spider drones (for Blood's track traps)
+    const fallbackGeo = new THREE.CylinderGeometry(0.45, 0.55, 0.2, 8);
+    const fallbackMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, blending: THREE.AdditiveBlending });
+    const glowRingGeo = new THREE.RingGeometry(0.58, 0.72, 20);
+    glowRingGeo.rotateX(-Math.PI / 2);
+    const glowRingMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.7,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    disposables.push(fallbackGeo, fallbackMat, glowRingGeo, glowRingMat);
+
     for (let i = 0; i < MAX_MINES; i++) {
-      const m = new THREE.Mesh(mineGeo, mineMat);
-      m.visible = false;
-      scene.add(m);
-      this.mineMeshes.push(m);
+      const group = new THREE.Group();
+      const fb = new THREE.Mesh(fallbackGeo, fallbackMat);
+      const ring = new THREE.Mesh(glowRingGeo, glowRingMat);
+      ring.position.y = 0.04;
+      group.add(fb, ring);
+      group.visible = false;
+      scene.add(group);
+      this.mineMeshes.push(group);
     }
+
+    void loadWeaponGlbTemplate('blood_phantom_spider.glb', 1.15, true).then((template) => {
+      if (!template) return;
+      for (const group of this.mineMeshes) {
+        const spider = cloneWeaponWithCartoonMaterial(template, 0x27272a, 0xef4444, 0.32, disposables);
+        // Hide fallback cylinder once GLB spider is attached
+        if (group.children[0]) group.children[0].visible = false;
+        group.add(spider);
+      }
+    });
 
     // Physical Power Coin Drop mesh
     this.coinMesh = new THREE.Group();
@@ -77,15 +103,12 @@ export class WatchSceneFxPool {
   }
 
   private renderCarElectricFx(car: WatchCarState): void {
-    // 1. Blue Buster Railgun 0->100% roof charge lightning (visible to opponent!)
     if (car.railgunCharge > 0.04) {
       this.railgunBeamFx.renderChargeLightning(car.x, car.z, car.heading, car.railgunCharge);
     }
-    // 2. Blue Lightning Spin Defense orbiting arcs
     if (car.shieldTimer > 0 && car.carId === 'bluewill') {
-      this.chassisElectricFx.addChassisArcs(car.x, 0.45, car.z, 2.55, 5);
+      this.chassisElectricFx.addChassisArcs(car.x, 0.45, car.z, 2.05, 5);
     }
-    // 3. Electrified hit car crawling sparks
     if (car.electrifiedTimer > 0) {
       this.chassisElectricFx.addChassisArcs(car.x, 0.35, car.z, 1.55, 5);
     }
@@ -134,9 +157,10 @@ export class WatchSceneFxPool {
         if (mineCount < MAX_MINES) {
           const m = this.mineMeshes[mineCount++];
           m.visible = true;
-          m.position.set(p.x, 0.16, p.z);
-          const s = 1 + Math.sin(p.ttl * 10) * 0.15;
-          m.scale.set(s, 1, s);
+          m.position.set(p.x, 0.04, p.z);
+          m.rotation.y += dt * 2.4;
+          const s = 1 + Math.sin(p.ttl * 10) * 0.1;
+          m.scale.set(s, s, s);
         }
       } else {
         const b = this.boltPool[boltCount++];
