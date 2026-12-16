@@ -43,6 +43,9 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
   const pendingSkillRef = useRef<{ skill: SkillId; variant: SkillVariant } | null>(null);
   const pendingDodgeRef = useRef<-1 | 0 | 1>(0);
   const pendingClashTapRef = useRef(false);
+  const pendingFireTapRef = useRef(false);
+  const fireHeldRef = useRef(false);
+  const pendingQuickRef = useRef(false);
 
   useEffect(() => { controlModeRef.current = controlMode; }, [controlMode]);
   useEffect(() => { guideOpenRef.current = guideOpen; }, [guideOpen]);
@@ -99,6 +102,18 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
 
   const handleClashTap = useCallback(() => {
     pendingClashTapRef.current = true;
+  }, []);
+
+  const handleFireTap = useCallback(() => {
+    pendingFireTapRef.current = true;
+  }, []);
+
+  const handleFireHoldChange = useCallback((held: boolean) => {
+    fireHeldRef.current = held;
+  }, []);
+
+  const handleQuickAttack = useCallback(() => {
+    pendingQuickRef.current = true;
   }, []);
 
   const handleTouchDriveChange = useCallback(
@@ -200,6 +215,10 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
         pendingDodgeRef.current = 0;
         const clashTap = pendingClashTapRef.current;
         pendingClashTapRef.current = false;
+        const fireTap = pendingFireTapRef.current;
+        pendingFireTapRef.current = false;
+        const quickAttack = pendingQuickRef.current;
+        pendingQuickRef.current = false;
 
         stepBattleWorld(
           world,
@@ -209,6 +228,9 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
             dodgeDir: dodge,
             triggerSkill: skillObj ? skillObj.skill : null,
             skillVariant: skillObj?.variant,
+            fireTap,
+            fireHeld: fireHeldRef.current,
+            quickAttack,
             driftHeld,
             clashTap,
           },
@@ -267,6 +289,9 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
           onDodge={handleDodge}
           onTouchDriveChange={handleTouchDriveChange}
           onClashTap={handleClashTap}
+          onFireTap={handleFireTap}
+          onFireHoldChange={handleFireHoldChange}
+          onQuickAttack={handleQuickAttack}
           onSkipIntro={handleSkipIntro}
           onPlayAgain={handlePlayAgain}
         />

@@ -195,6 +195,9 @@ export function resetRoundArena(snap: WatchBattleSnapshot): void {
     car.wheelsIntact = 4; car.guardMeter = 100; car.guardBreakTimer = 0; car.stunTimer = 0;
     car.sideBayOpen = 0; car.sideBayHoldTimer = 0; car.trunkOpen = 0; car.trunkHoldTimer = 0;
     car.gunPhase = 'closed'; car.gunPhaseTimer = 0; car.gunAmmo = 0; car.gunWindowTimer = 0; car.gunShotCooldown = 0; car.gunCharge = 0;
+    car.armedWeapon = 'none'; car.quickShotCooldown = 0; car.fireRainTimer = 0; car.fireRainTick = 0;
+    car.lightningStreamActive = false; car.lightningStreamTick = 0;
+    car.microMissileAmmo = 0; car.microMissilePodOpen = false; car.darkGlowWaveTimer = 0; car.drillAttackTimer = 0;
     car.electrifiedTimer = 0; car.hitRecoilX = 0; car.hitRecoilZ = 0;
     car.powerCoin = Math.min(R1_TO_R2_COIN_CARRY, car.powerCoin);
     car.aiState = 'OPENING_LAUNCH';

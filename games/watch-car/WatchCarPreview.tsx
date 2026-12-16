@@ -8,6 +8,7 @@ import { updateCarWeaponsRig } from './carWeapons';
 import { MAX_PROJECTILES, WATCH_CARS } from './constants';
 import { WatchSceneFxPool } from './sceneFxPool';
 import {
+  ArmedWeaponId,
   GunBayPhase,
   ProjectileState,
   SkillId,
@@ -66,6 +67,16 @@ function makePreviewCarState(carId: WatchCarId): WatchCarState {
     gunWindowTimer: 0,
     gunShotCooldown: 0,
     gunCharge: 0,
+    armedWeapon: 'none',
+    quickShotCooldown: 0,
+    fireRainTimer: 0,
+    fireRainTick: 0,
+    lightningStreamActive: false,
+    lightningStreamTick: 0,
+    microMissileAmmo: 0,
+    microMissilePodOpen: false,
+    darkGlowWaveTimer: 0,
+    drillAttackTimer: 0,
     electrifiedTimer: 0,
     hitRecoilX: 0,
     hitRecoilZ: 0,
@@ -149,10 +160,21 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
   const pendingEffectsRef = useRef<VisualEffectEvent[]>([]);
   const dragRef = useRef({ active: false, lastX: 0, lastY: 0, yaw: 0.72, pitch: 0.3, idleTimer: 0 });
   const [activeSkill, setActiveSkill] = useState<SkillId | null>(null);
-  const [gunStatus, setGunStatus] = useState<{ phase: GunBayPhase; ammo: number; cd: number }>({
+  const fireHeldRef = useRef(false);
+  const [gunStatus, setGunStatus] = useState<{
+    phase: GunBayPhase;
+    ammo: number;
+    cd: number;
+    armed: ArmedWeaponId;
+    microAmmo: number;
+    railCharge: number;
+  }>({
     phase: 'closed',
     ammo: 0,
     cd: 0,
+    armed: 'none',
+    microAmmo: 0,
+    railCharge: 0,
   });
 
   useEffect(() => {
@@ -264,28 +286,53 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
         ? Math.min(1, cs.trunkOpen + dt * 8)
         : Math.max(0, cs.trunkOpen - dt * 4);
 
+      if (cs.quickShotCooldown > 0) cs.quickShotCooldown = Math.max(0, cs.quickShotCooldown - dt);
+      if (cs.drillAttackTimer > 0) cs.drillAttackTimer = Math.max(0, cs.drillAttackTimer - dt);
       if (cs.boostTimer > 0) cs.boostTimer = Math.max(0, cs.boostTimer - dt);
       if (cs.shieldTimer > 0) cs.shieldTimer = Math.max(0, cs.shieldTimer - dt);
       if (cs.dodgeTimer > 0) cs.dodgeTimer = Math.max(0, cs.dodgeTimer - dt);
       if (cs.dragonTimer > 0) cs.dragonTimer = Math.max(0, cs.dragonTimer - dt);
       if (cs.railgunFireTimer > 0) cs.railgunFireTimer = Math.max(0, cs.railgunFireTimer - dt);
 
+      if (cs.fireRainTimer > 0) {
+        cs.fireRainTimer = Math.max(0, cs.fireRainTimer - dt);
+        cs.fireRainTick -= dt;
+        if (cs.fireRainTick <= 0) {
+          cs.fireRainTick = 0.24;
+          const ox = (Math.random() - 0.5) * 6.5;
+          const oz = 4.5 + Math.random() * 5.5;
+          spawnPreviewProj(projs, cs.carId, 'fire_rain', ox, 8.2, oz, 0, 0, 1.8, -6.5);
+        }
+      }
+
+      if (cs.carId === 'bluewill' && cs.armedWeapon === 'pulse' && fireHeldRef.current) {
+        cs.lightningStreamActive = true;
+        cs.sideBayHoldTimer = 0.35;
+      } else {
+        cs.lightningStreamActive = false;
+      }
+
       for (const k of SKILL_ORDER) {
         if (cs.cooldowns[k] > 0) cs.cooldowns[k] = Math.max(0, cs.cooldowns[k] - dt);
       }
 
       if (cs.railgunCharge > 0) {
-        cs.railgunCharge += dt * 1.45;
+        const dur = cs.carId === 'blood' ? 3.0 : 0.78;
+        cs.railgunCharge += dt / dur;
+        if (cs.carId === 'blood') cs.darkGlowWaveTimer += dt;
         cs.bayOpen = Math.min(1, cs.bayOpen + dt * 7);
         if (cs.railgunCharge >= 1) {
           cs.railgunCharge = 0;
+          cs.darkGlowWaveTimer = 0;
           cs.railgunFireTimer = 0.65;
+          cs.cooldowns.railgun = cs.carId === 'blood' ? 2.0 : 1.0;
+          cs.armedWeapon = 'none';
           const spec = WATCH_CARS[cs.carId].skills.railgun;
-          fx.push({ kind: 'railgun_beam', x: 0, y: 1.5, z: 10, heading: 0, color: spec.colorNum, scale: 1.45 });
+          fx.push({ kind: 'railgun_beam', x: 0, y: 1.5, z: 10, heading: 0, color: spec.colorNum, scale: cs.carId === 'blood' ? 1.85 : 1.45 });
           fx.push({ kind: 'electric_blast', x: 0, y: 0.9, z: 7.5, heading: 0, color: spec.colorNum, scale: 1.7 });
         }
       } else {
-        cs.bayOpen = cs.railgunFireTimer > 0
+        cs.bayOpen = cs.railgunFireTimer > 0 || cs.fireRainTimer > 0 || cs.armedWeapon === 'railgun'
           ? Math.min(1, cs.bayOpen + dt * 7)
           : Math.max(0, cs.bayOpen - dt * 4.5);
       }
@@ -295,12 +342,24 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
         if (!p.active) continue;
         p.ttl -= dt;
         if (p.kind === 'blue_rain') p.vy -= 20 * dt;
+        if (p.kind === 'fire_rain') p.vy -= 22 * dt;
+        if (p.kind === 'homing_missile') {
+          // Gentle homing curve toward forward target zone at dodgeable speed
+          const tx = Math.sin(p.ttl * 1.4) * 2.5;
+          const tz = 9.0;
+          const hdx = tx - p.x;
+          const hdz = tz - p.z;
+          const hdist = Math.hypot(hdx, hdz) || 1;
+          const blend = Math.min(1, dt * 2.0);
+          p.vx += ((hdx / hdist) * 14 - p.vx) * blend;
+          p.vz += ((hdz / hdist) * 14 - p.vz) * blend;
+        }
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
-        if (p.ttl <= 0 || p.y < -0.2 || Math.hypot(p.x, p.z) > 15) {
-          if (p.kind === 'blue_rain' && p.y <= 0.1) {
-            fx.push({ kind: 'electric_blast', x: p.x, y: 0.4, z: p.z, heading: 0, color: 0x38bdf8, scale: 0.9 });
+        if (p.ttl <= 0 || p.y < -0.2 || Math.hypot(p.x, p.z) > 16) {
+          if ((p.kind === 'blue_rain' || p.kind === 'fire_rain') && p.y <= 0.1) {
+            fx.push({ kind: 'electric_blast', x: p.x, y: 0.4, z: p.z, heading: 0, color: WATCH_CARS[cs.carId].glowColor, scale: 0.95 });
           }
           p.active = false;
         }
@@ -322,7 +381,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
       uiSyncAcc += dt;
       if (uiSyncAcc >= 0.08) {
         uiSyncAcc = 0;
-        setGunStatus({ phase: cs.gunPhase, ammo: cs.gunAmmo, cd: cs.cooldowns.laser });
+        setGunStatus({ phase: cs.gunPhase, ammo: cs.gunAmmo, cd: cs.cooldowns.laser, armed: cs.armedWeapon, microAmmo: cs.microMissileAmmo, railCharge: cs.railgunCharge });
       }
 
       const dist = 6.2;
@@ -372,12 +431,11 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
     projectilesRef.current.forEach((p) => { p.active = false; });
     pendingEffectsRef.current.length = 0;
     setActiveSkill(null);
-    setGunStatus({ phase: 'closed', ammo: 0, cd: 0 });
+    setGunStatus({ phase: 'closed', ammo: 0, cd: 0, armed: 'none', microAmmo: 0, railCharge: 0 });
   }, [carId]);
 
   const triggerTestSkill = useCallback((skillId: SkillId) => {
     const cs = carStateRef.current;
-    const projs = projectilesRef.current;
     const fx = pendingEffectsRef.current;
     const spec = WATCH_CARS[cs.carId].skills[skillId];
     setActiveSkill(skillId);
@@ -389,13 +447,87 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
         cs.gunPhase = 'opening';
         cs.gunPhaseTimer = 0.75;
         cs.gunCharge = 0;
+        cs.armedWeapon = 'laser';
         cs.expression = 'attack';
         cs.expressionTimer = 0.9;
-        setGunStatus({ phase: 'opening', ammo: 0, cd: 0 });
+        setGunStatus({ phase: 'opening', ammo: 0, cd: 0, armed: 'laser', microAmmo: cs.microMissileAmmo, railCharge: cs.railgunCharge });
         return;
       }
+      cs.armedWeapon = 'laser';
+      return;
+    }
 
-      if (cs.gunAmmo <= 0 || cs.gunShotCooldown > 0) return;
+    if (skillId === 'pulse') {
+      cs.armedWeapon = 'pulse';
+      cs.expression = 'attack';
+      cs.expressionTimer = 0.9;
+      if (cs.carId === 'avan') {
+        cs.microMissilePodOpen = true;
+        cs.microMissileAmmo = 4;
+        cs.sideBayHoldTimer = 9.0;
+      } else if (cs.carId === 'bluewill') {
+        cs.sideBayHoldTimer = 6.0;
+      }
+      return;
+    }
+
+    if (skillId === 'railgun') {
+      if (cs.cooldowns.railgun > 0) return;
+      cs.armedWeapon = 'railgun';
+      cs.bayOpen = Math.max(cs.bayOpen, 0.35);
+      cs.expression = 'attack';
+      cs.expressionTimer = 1.2;
+      return;
+    }
+
+    if (skillId === 'booster') {
+      cs.expression = 'boost';
+      cs.expressionTimer = 1.6;
+      cs.boostTimer = 2.0;
+      if (cs.carId === 'blood') cs.drillAttackTimer = 2.4;
+      fx.push({ kind: 'wind_trail', x: 0, y: 0.45, z: -1.6, heading: 0, color: spec.colorNum, scale: 1.5 });
+      return;
+    }
+
+    if (skillId === 'shield') {
+      if (cs.carId === 'avan') {
+        cs.dodgeTimer = 1.4;
+        fx.push({ kind: 'shockwave', x: 0, y: 0.5, z: 0, heading: 0, color: spec.colorNum, scale: 1.8 });
+      } else {
+        cs.shieldTimer = 2.2;
+        fx.push({ kind: 'electric_ring', x: 0, y: 0.65, z: 0, heading: 0, color: spec.colorNum, scale: 1.7 });
+      }
+      return;
+    }
+
+    if (skillId === 'dragon') {
+      cs.expression = 'dragon';
+      cs.expressionTimer = 2.2;
+      cs.dragonTimer = 2.2;
+      fx.push({ kind: 'dragon_aura', x: 0, y: 0.8, z: 1.0, heading: 0, color: spec.colorNum, scale: 1.8 });
+    }
+  }, []);
+
+  const triggerPreviewQuick = useCallback(() => {
+    const cs = carStateRef.current;
+    if (cs.quickShotCooldown > 0) return;
+    cs.quickShotCooldown = 0.35;
+    cs.expression = 'attack';
+    cs.expressionTimer = 0.35;
+    const spec = WATCH_CARS[cs.carId].skills.laser;
+    pendingEffectsRef.current.push({ kind: 'muzzle_flash', x: 0, y: 0.68, z: 1.85, heading: 0, color: spec.colorNum, scale: 0.85 });
+    spawnPreviewProj(projectilesRef.current, cs.carId, 'quick_bolt', 0, 0.65, 1.9, 0, 22, 0.8);
+  }, []);
+
+  const triggerPreviewFire = useCallback((isHoldStart = false) => {
+    const cs = carStateRef.current;
+    const projs = projectilesRef.current;
+    const fx = pendingEffectsRef.current;
+    if (cs.armedWeapon === 'none') return;
+
+    if (cs.armedWeapon === 'laser') {
+      if (cs.gunPhase !== 'ready' || cs.gunAmmo <= 0 || cs.gunShotCooldown > 0) return;
+      const spec = WATCH_CARS[cs.carId].skills.laser;
       cs.gunAmmo -= 1;
       cs.gunShotCooldown = 0.22;
       cs.expression = 'attack';
@@ -419,64 +551,46 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
         cs.gunPhaseTimer = 0.42;
         cs.gunCharge = 0;
         cs.cooldowns.laser = 3.2;
+        cs.armedWeapon = 'none';
       }
-      setGunStatus({ phase: cs.gunPhase, ammo: cs.gunAmmo, cd: cs.cooldowns.laser });
       return;
     }
 
-    if (skillId === 'pulse') {
-      cs.expression = 'attack';
-      cs.expressionTimer = 1.1;
-      cs.cooldowns.pulse = spec.cooldown;
-      if (cs.carId === 'bluewill') {
+    if (cs.armedWeapon === 'pulse') {
+      if (cs.carId === 'avan') {
+        if (!cs.microMissilePodOpen || cs.microMissileAmmo <= 0) return;
+        const side = cs.microMissileAmmo % 2 === 0 ? 1 : -1;
+        cs.microMissileAmmo -= 1;
+        cs.sideBayHoldTimer = 1.5;
+        spawnPreviewProj(projs, cs.carId, 'homing_missile', 1.35 * side, 0.78, 1.4, side * 0.18, 14, 5.5);
+        if (cs.microMissileAmmo <= 0) {
+          cs.microMissilePodOpen = false;
+          cs.armedWeapon = 'none';
+          cs.cooldowns.pulse = 3.0;
+        }
+      } else if (cs.carId === 'blood') {
+        spawnPreviewProj(projs, cs.carId, 'mine', 1.55, 0.1, 1.35, 0, 0, 4.5);
+        spawnPreviewProj(projs, cs.carId, 'mine', -1.55, 0.1, 1.35, 0, 0, 4.5);
+        cs.armedWeapon = 'none';
+      } else if (!isHoldStart) {
         cs.trunkHoldTimer = 1.2;
         const spreads = [-0.32, -0.18, -0.06, 0.06, 0.18, 0.32];
         for (let i = 0; i < 6; i++) {
           spawnPreviewProj(projs, cs.carId, 'blue_rain', (i - 2.5) * 0.24, 0.95, -1.2, spreads[i], 8.5, 1.3, 8.5 + i * 0.4);
         }
-      } else if (cs.carId === 'avan') {
-        cs.sideBayHoldTimer = 1.0;
-        for (const off of [-0.24, 0, 0.24]) {
-          spawnPreviewProj(projs, cs.carId, 'pulse', off * 3.5, 0.78, 1.6, off, 16, 0.9);
-        }
-      } else {
-        spawnPreviewProj(projs, cs.carId, 'mine', 1.55, 0.1, 1.35, 0, 0, 4.5);
-        spawnPreviewProj(projs, cs.carId, 'mine', -1.55, 0.1, 1.35, 0, 0, 4.5);
       }
       return;
     }
 
-    if (skillId === 'booster') {
-      cs.expression = 'boost';
-      cs.expressionTimer = 1.6;
-      cs.boostTimer = 2.0;
-      fx.push({ kind: 'wind_trail', x: 0, y: 0.45, z: -1.6, heading: 0, color: spec.colorNum, scale: 1.5 });
-      return;
-    }
-
-    if (skillId === 'shield') {
-      if (cs.carId === 'avan') {
-        cs.dodgeTimer = 1.4;
-        fx.push({ kind: 'shockwave', x: 0, y: 0.5, z: 0, heading: 0, color: spec.colorNum, scale: 1.8 });
-      } else {
-        cs.shieldTimer = 2.2;
-        fx.push({ kind: 'electric_ring', x: 0, y: 0.65, z: 0, heading: 0, color: spec.colorNum, scale: 1.7 });
+    if (cs.armedWeapon === 'railgun') {
+      if (cs.carId === 'avan' && isHoldStart && cs.fireRainTimer <= 0) {
+        cs.fireRainTimer = 3.2;
+        cs.fireRainTick = 0.24;
+        cs.armedWeapon = 'none';
+      } else if (cs.railgunCharge <= 0 && cs.cooldowns.railgun <= 0) {
+        cs.railgunCharge = 0.02;
+        if (cs.carId === 'blood') cs.darkGlowWaveTimer = 0.02;
       }
-      return;
-    }
-
-    if (skillId === 'railgun') {
-      cs.expression = 'attack';
-      cs.expressionTimer = 1.6;
-      cs.railgunCharge = 0.05;
-      return;
-    }
-
-    if (skillId === 'dragon') {
-      cs.expression = 'dragon';
-      cs.expressionTimer = 2.2;
-      cs.dragonTimer = 2.2;
-      fx.push({ kind: 'dragon_aura', x: 0, y: 0.8, z: 1.0, heading: 0, color: spec.colorNum, scale: 1.8 });
     }
   }, []);
 
@@ -592,6 +706,53 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
               </button>
             );
           })}
+        </div>
+
+        {/* Dedicated Two-Step FIRE + Quick Shot Row */}
+        <div className="mt-1.5 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={triggerPreviewQuick}
+            className="flex items-center justify-center gap-1 rounded-lg border border-cyan-400/50 bg-slate-900 px-2.5 py-1.5 text-[10px] font-bold text-cyan-200 active:scale-95"
+          >
+            <Zap className="h-3 w-3 text-cyan-300" />
+            <span>কুইক শট</span>
+          </button>
+          <button
+            type="button"
+            disabled={gunStatus.armed === 'none'}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              if (gunStatus.armed !== 'none') {
+                fireHeldRef.current = true;
+                triggerPreviewFire(false);
+              }
+            }}
+            onPointerUp={() => {
+              if (fireHeldRef.current && gunStatus.armed === 'railgun' && carId === 'avan') {
+                triggerPreviewFire(true);
+              }
+              fireHeldRef.current = false;
+            }}
+            onPointerCancel={() => { fireHeldRef.current = false; }}
+            onPointerLeave={() => { fireHeldRef.current = false; }}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border-2 py-1.5 text-[11px] font-black transition active:scale-95 ${
+              gunStatus.armed !== 'none'
+                ? 'border-rose-400 bg-rose-500/30 text-white shadow-[0_0_14px_rgba(244,63,94,0.45)]'
+                : 'border-white/10 bg-slate-900/60 text-slate-500'
+            }`}
+          >
+            <Flame className="h-3.5 w-3.5" />
+            <span>
+              {gunStatus.armed === 'none'
+                ? 'আগে ওয়েপেন ওপেন করুন'
+                : gunStatus.armed === 'pulse' && carId === 'avan'
+                  ? `ফায়ার: মাইক্রো মিসাইল (${gunStatus.microAmmo}/4)`
+                  : gunStatus.railCharge > 0
+                    ? `চার্জ হচ্ছে... (${Math.round(gunStatus.railCharge * 100)}%)`
+                    : `ফায়ার: ${profile.skills[gunStatus.armed].nameBn}`}
+            </span>
+          </button>
         </div>
       </div>
     </div>

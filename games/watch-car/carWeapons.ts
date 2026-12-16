@@ -169,7 +169,7 @@ export function updateCarWeaponsRig(
   car: WatchCarState,
   dt: number
 ): void {
-  const railgunOpen = Math.max(car.bayOpen, car.railgunCharge > 0 ? 1 : 0, car.railgunFireTimer > 0 ? 1 : 0);
+  const railgunOpen = Math.max(car.bayOpen, car.railgunCharge > 0 ? 1 : 0, car.railgunFireTimer > 0 ? 1 : 0, car.armedWeapon === 'railgun' ? 0.85 : 0);
   const pulseFlash = car.gunCharge > 0 && car.gunPhase === 'opening' ? car.gunCharge * 0.75 : car.sideBayHoldTimer > 0.45 ? (car.sideBayHoldTimer - 0.45) / 0.2 : 0;
   const boosting = car.boostTimer > 0 || car.dragonTimer > 0;
 
@@ -185,7 +185,7 @@ export function updateCarWeaponsRig(
       rig.glbPrimaryRoof.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
     }
 
-    const sideVis = car.sideBayOpen > 0.08;
+    const sideVis = car.sideBayOpen > 0.08 || car.lightningStreamActive || car.armedWeapon === 'pulse';
     rig.glbSideLeft.visible = sideVis;
     rig.glbSideRight.visible = sideVis;
     if (sideVis) {
@@ -211,7 +211,7 @@ export function updateCarWeaponsRig(
       rig.glbPrimaryRoof.scale.setScalar(Math.max(0.35, car.sideBayOpen || 1));
     }
 
-    const missileActive = car.cooldowns.pulse > 2.0 || car.sideBayOpen > 0.1;
+    const missileActive = car.microMissilePodOpen || car.armedWeapon === 'pulse' || car.cooldowns.pulse > 2.0 || car.sideBayOpen > 0.1;
     rig.glbSideLeft.visible = missileActive;
     rig.glbSideRight.visible = missileActive;
     if (missileActive) {
@@ -219,7 +219,7 @@ export function updateCarWeaponsRig(
       rig.glbSideRight.position.set(1.35, 0.72, 0.35);
     }
 
-    const fireballActive = car.railgunCharge > 0 || car.railgunFireTimer > 0;
+    const fireballActive = car.armedWeapon === 'railgun' || car.railgunCharge > 0 || car.railgunFireTimer > 0 || car.fireRainTimer > 0 || car.bayOpen > 0.08;
     rig.glbDomePod.visible = fireballActive;
     if (fireballActive) {
       rig.glbDomePod.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
@@ -242,10 +242,10 @@ export function updateCarWeaponsRig(
       rig.glbPrimaryRoof.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
     }
 
-    const hoodActive = car.gunPhase !== 'closed' || car.cooldowns.laser > 0.35 || car.sideBayOpen > 0.1;
+    const hoodActive = car.gunPhase !== 'closed' || car.armedWeapon === 'laser' || car.cooldowns.laser > 0.35 || car.sideBayOpen > 0.1;
     rig.glbDomePod.visible = hoodActive;
 
-    const drillActive = car.cooldowns.laser > 0.35 || car.boostTimer > 0;
+    const drillActive = car.drillAttackTimer > 0 || car.boostTimer > 0 || car.cooldowns.laser > 0.35;
     rig.glbWheelDrillsL.visible = drillActive;
     rig.glbWheelDrillsR.visible = drillActive;
     if (drillActive) {

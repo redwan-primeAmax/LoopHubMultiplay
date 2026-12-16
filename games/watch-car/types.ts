@@ -6,6 +6,7 @@ export type SkillId = 'laser' | 'pulse' | 'booster' | 'shield' | 'railgun' | 'dr
 export type SkillVariant = 'tap' | 'hold' | 'special';
 export type EyeExpression = 'determined' | 'attack' | 'boost' | 'hit' | 'dragon';
 export type GunBayPhase = 'closed' | 'opening' | 'ready' | 'closing';
+export type ArmedWeaponId = 'none' | 'laser' | 'pulse' | 'railgun';
 
 export type AiState =
   | 'OPENING_LAUNCH'
@@ -40,6 +41,9 @@ export interface WatchCarInput {
   dodgeDir: -1 | 0 | 1;
   triggerSkill: SkillId | null;
   skillVariant?: SkillVariant;
+  fireTap?: boolean;
+  fireHeld?: boolean;
+  quickAttack?: boolean;
   driftHeld?: boolean;
   clashTap?: boolean;
   joyX?: number;
@@ -90,6 +94,16 @@ export interface WatchCarState {
   gunWindowTimer: number;
   gunShotCooldown: number;
   gunCharge: number; // 0..1 power-fill buildup during opening
+  armedWeapon: ArmedWeaponId;
+  quickShotCooldown: number;
+  fireRainTimer: number;
+  fireRainTick: number;
+  lightningStreamActive: boolean;
+  lightningStreamTick: number;
+  microMissileAmmo: number;
+  microMissilePodOpen: boolean;
+  darkGlowWaveTimer: number;
+  drillAttackTimer: number;
   electrifiedTimer: number; // crackling lightning across hit chassis
   hitRecoilX: number; // directional chassis knock recoil
   hitRecoilZ: number;
@@ -109,7 +123,16 @@ export interface WatchCarState {
   cooldowns: Record<SkillId, number>;
 }
 
-export type ProjectileKind = 'laser' | 'pulse' | 'enemy_bolt' | 'enemy_plasma' | 'mine' | 'blue_rain';
+export type ProjectileKind =
+  | 'laser'
+  | 'pulse'
+  | 'enemy_bolt'
+  | 'enemy_plasma'
+  | 'mine'
+  | 'blue_rain'
+  | 'homing_missile'
+  | 'fire_rain'
+  | 'quick_bolt';
 
 export interface ProjectileState {
   active: boolean;

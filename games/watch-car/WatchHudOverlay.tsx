@@ -25,6 +25,9 @@ interface WatchHudOverlayProps {
   onDodge: (dir: -1 | 1) => void;
   onTouchDriveChange: (key: 'gas' | 'brake' | 'left' | 'right' | 'drift', held: boolean) => void;
   onClashTap: () => void;
+  onFireTap: () => void;
+  onFireHoldChange: (held: boolean) => void;
+  onQuickAttack: () => void;
   onSkipIntro: () => void;
   onPlayAgain: () => void;
 }
@@ -95,6 +98,9 @@ export default function WatchHudOverlay(props: WatchHudOverlayProps) {
           onDodge={props.onDodge}
           onTouchDriveChange={props.onTouchDriveChange}
           onClashTap={props.onClashTap}
+          onFireTap={props.onFireTap}
+          onFireHoldChange={props.onFireHoldChange}
+          onQuickAttack={props.onQuickAttack}
         />
       )}
 

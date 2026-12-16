@@ -104,7 +104,26 @@ export class WatchSceneFxPool {
 
   private renderCarElectricFx(car: WatchCarState): void {
     if (car.railgunCharge > 0.04) {
-      this.railgunBeamFx.renderChargeLightning(car.x, car.z, car.heading, car.railgunCharge);
+      if (car.carId === 'blood') {
+        // Dark Glow 3s wavy crimson energy ripples around turret
+        const waveR = 1.15 + Math.sin(car.darkGlowWaveTimer * 12) * 0.45 + car.railgunCharge * 1.1;
+        this.chassisElectricFx.addChassisArcs(car.x, 1.45, car.z, waveR, 6);
+        if (Math.sin(car.darkGlowWaveTimer * 18) > 0.72) {
+          this.pulseBombFx.spawnEmpDome(car.x, 1.4, car.z, 0xef4444);
+        }
+      } else {
+        this.railgunBeamFx.renderChargeLightning(car.x, car.z, car.heading, car.railgunCharge);
+      }
+    }
+    if (car.gunPhase === 'opening' && car.gunCharge > 0.15) {
+      this.chassisElectricFx.addChassisArcs(car.x, 0.78, car.z, 1.4 + car.gunCharge * 0.5, 4);
+    }
+    if (car.lightningStreamActive && car.carId === 'bluewill') {
+      const fx = Math.sin(car.heading);
+      const fz = Math.cos(car.heading);
+      for (let step = 2; step <= 20; step += 3.5) {
+        this.chassisElectricFx.addChassisArcs(car.x + fx * step, 0.85, car.z + fz * step, 1.1, 4);
+      }
     }
     if (car.shieldTimer > 0 && car.carId === 'bluewill') {
       this.chassisElectricFx.addChassisArcs(car.x, 0.45, car.z, 2.05, 5);
@@ -143,12 +162,12 @@ export class WatchSceneFxPool {
       if (!p.active) continue;
       const color = WATCH_CARS[p.carId].glowColor;
 
-      if (p.kind === 'blue_rain') {
+      if (p.kind === 'blue_rain' || p.kind === 'homing_missile') {
         const m = this.missilePool[missileCount++];
         m.active = true;
         m.x = p.x; m.y = p.y; m.z = p.z;
         m.vx = p.vx; m.vy = p.vy; m.vz = p.vz;
-      } else if (p.kind === 'pulse' || p.kind === 'enemy_plasma') {
+      } else if (p.kind === 'pulse' || p.kind === 'enemy_plasma' || p.kind === 'fire_rain') {
         const o = this.orbPool[orbCount++];
         o.active = true;
         o.x = p.x; o.y = p.y; o.z = p.z;

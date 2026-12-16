@@ -1,6 +1,6 @@
 import { ARENA_RADIUS, CAR_COLLISION_RADIUS, WATCH_CARS } from './constants';
-import { grantEnergy } from './engineCombat';
-import { fireRailgunBeam } from './engineSkills';
+import { applyDamage, computeDamageOutput, grantEnergy } from './engineCombat';
+import { fireRailgunBeam, spawnProjectile } from './engineSkills';
 import { SkillId, WatchBattleSnapshot, WatchCarState } from './types';
 
 export function normalizeAngle(a: number): number {
@@ -59,6 +59,46 @@ export function stepCarPhysics(
 
   if (car.gunShotCooldown > 0) car.gunShotCooldown = Math.max(0, car.gunShotCooldown - dt);
   if (car.sideBayHoldTimer > 0) car.sideBayHoldTimer = Math.max(0, car.sideBayHoldTimer - dt);
+  if (car.quickShotCooldown > 0) car.quickShotCooldown = Math.max(0, car.quickShotCooldown - dt);
+  if (car.drillAttackTimer > 0) car.drillAttackTimer = Math.max(0, car.drillAttackTimer - dt);
+  if (car.fireRainTimer > 0) {
+    car.fireRainTimer = Math.max(0, car.fireRainTimer - dt);
+    car.fireRainTick -= dt;
+    if (car.fireRainTick <= 0) {
+      car.fireRainTick = 0.24;
+      const ox = opponent.x + (Math.random() - 0.5) * 7.5;
+      const oz = opponent.z + (Math.random() - 0.5) * 7.5;
+      spawnProjectile(snap, car.id, car.carId, 'fire_rain', ox, oz, car.heading, 0, 12, 1.15, 1.8, 2, -6.5, 9.2);
+    }
+  }
+  if (car.lightningStreamActive && car.carId === 'bluewill') {
+    car.lightningStreamTick -= dt;
+    if (car.lightningStreamTick <= 0) {
+      car.lightningStreamTick = 0.18;
+      const fx = Math.sin(car.heading);
+      const fz = Math.cos(car.heading);
+      const dx = opponent.x - car.x;
+      const dz = opponent.z - car.z;
+      const proj = dx * fx + dz * fz;
+      const perp = Math.abs(dx * -fz + dz * fx);
+      if (proj > 0 && proj < 24 && perp < 2.4) {
+        const dmg = computeDamageOutput(car, opponent, 4.5, proj);
+        applyDamage(opponent, car, dmg, snap, 'electric', false);
+      }
+      for (let i = 0; i < snap.projectiles.length; i++) {
+        const pr = snap.projectiles[i];
+        if (!pr.active || pr.ownerId === car.id) continue;
+        const pdx = pr.x - car.x;
+        const pdz = pr.z - car.z;
+        const pProj = pdx * fx + pdz * fz;
+        const pPerp = Math.abs(pdx * -fz + pdz * fx);
+        if (pProj > 0 && pProj < 24 && pPerp < 2.2) {
+          pr.active = false;
+          snap.pendingEffects.push({ kind: 'spark', x: pr.x, y: 0.6, z: pr.z, heading: 0, color: 0x38bdf8, scale: 1.0 });
+        }
+      }
+    }
+  }
 
   if (car.gunPhase === 'opening') {
     car.gunPhaseTimer = Math.max(0, car.gunPhaseTimer - dt);
@@ -108,15 +148,16 @@ export function stepCarPhysics(
   }
 
   if (car.railgunCharge > 0) {
-    const chargeDuration = car.isPlayer ? 0.75 : 0.85;
+    const chargeDuration = car.carId === 'blood' ? 3.0 : car.isPlayer ? 0.78 : 0.85;
     car.railgunCharge += dt / chargeDuration;
+    if (car.carId === 'blood') car.darkGlowWaveTimer += dt;
     car.bayOpen = Math.min(1, car.bayOpen + dt * 7);
     if (car.railgunCharge >= 1) {
       car.railgunCharge = 0;
       fireRailgunBeam(car, opponent, snap);
     }
-  } else if (car.railgunFireTimer > 0) {
-    car.bayOpen = 1;
+  } else if (car.railgunFireTimer > 0 || car.fireRainTimer > 0 || car.armedWeapon === 'railgun') {
+    car.bayOpen = Math.min(1, car.bayOpen + dt * 6);
   } else {
     car.bayOpen = Math.max(0, car.bayOpen - dt * 3.5);
   }

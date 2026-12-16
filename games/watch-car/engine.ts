@@ -13,7 +13,7 @@ import {
 import { applyDamage, grantEnergy, grantPowerCoin, resetRoundArena, stepIntroPhase } from './engineCombat';
 import { stepRivalAi } from './engineAi';
 import { normalizeAngle, stepCarPhysics } from './enginePhysics';
-import { triggerSkillForCar } from './engineSkills';
+import { handleWeaponFireInput, triggerQuickStarterAttack, triggerSkillForCar } from './engineSkills';
 import {
   ProjectileState,
   SkillId,
@@ -41,6 +41,9 @@ function createCar(id: string, carId: WatchCarId, isPlayer: boolean, z: number, 
     expression: 'determined', expressionTimer: 0,
     bayOpen: 0, sideBayOpen: 0, sideBayHoldTimer: 0, trunkOpen: 0, trunkHoldTimer: 0,
     gunPhase: 'closed', gunPhaseTimer: 0, gunAmmo: 0, gunWindowTimer: 0, gunShotCooldown: 0, gunCharge: 0,
+    armedWeapon: 'none', quickShotCooldown: 0, fireRainTimer: 0, fireRainTick: 0,
+    lightningStreamActive: false, lightningStreamTick: 0,
+    microMissileAmmo: 0, microMissilePodOpen: false, darkGlowWaveTimer: 0, drillAttackTimer: 0,
     electrifiedTimer: 0, hitRecoilX: 0, hitRecoilZ: 0,
     railgunCharge: 0, railgunFireTimer: 0,
     boostTimer: 0, dragonTimer: 0, dodgeTimer: 0, invulnTimer: 0,
@@ -143,14 +146,23 @@ export function stepBattleWorld(snap: WatchBattleSnapshot, playerInput: WatchCar
     pThrottle = 0.65;
   }
 
+  if (playerInput.quickAttack) {
+    const diff = normalizeAngle(angleR - player.heading);
+    if (Math.abs(diff) < 0.9) player.heading = normalizeAngle(player.heading + diff * 0.75);
+    triggerQuickStarterAttack(player, rival, snap);
+  }
+
   if (playerInput.triggerSkill) {
     const diff = normalizeAngle(angleR - player.heading);
     if (controlMode === 'watch') player.heading = angleR;
     else if (playerInput.triggerSkill !== 'shield' && playerInput.triggerSkill !== 'booster' && Math.abs(diff) < 0.9) {
       player.heading = normalizeAngle(player.heading + diff * 0.75);
     }
-    triggerSkillForCar(player, rival, playerInput.triggerSkill, snap, playerInput.skillVariant ?? 'tap');
+    const twoStep = controlMode === 'direct' && playerInput.skillVariant !== 'special';
+    triggerSkillForCar(player, rival, playerInput.triggerSkill, snap, playerInput.skillVariant ?? 'tap', twoStep);
   }
+
+  handleWeaponFireInput(player, rival, snap, !!playerInput.fireTap, !!playerInput.fireHeld, dt);
 
   stepCarPhysics(player, rival, pThrottle, pSteer, playerInput.dodgeDir, !!playerInput.driftHeld, dt, snap);
   stepRivalAi(rival, player, snap, dt);
@@ -190,6 +202,15 @@ export function stepBattleWorld(snap: WatchBattleSnapshot, playerInput: WatchCar
     } else {
       player.vx -= nx * 7; player.vz -= nz * 7; rival.vx += nx * 7; rival.vz += nz * 7;
     }
+    if (player.carId === 'blood' && player.drillAttackTimer > 0 && rival.invulnTimer <= 0 && rival.shieldTimer <= 0) {
+      rival.wheelsIntact = Math.max(2, rival.wheelsIntact - 1);
+      applyDamage(rival, player, 10, snap, 'kinetic', false);
+      snap.lastSkillBanner = { label: 'ফ্যান্টম স্ক্রু! টায়ার ড্যামেজ!', color: '#EF4444', timer: 1.0 };
+    }
+    if (rival.carId === 'blood' && rival.drillAttackTimer > 0 && player.invulnTimer <= 0 && player.shieldTimer <= 0) {
+      player.wheelsIntact = Math.max(2, player.wheelsIntact - 1);
+      applyDamage(player, rival, 10, snap, 'kinetic', false);
+    }
   }
 
   // CLASH! prompt resolution
@@ -228,41 +249,67 @@ export function stepBattleWorld(snap: WatchBattleSnapshot, playerInput: WatchCar
     if (!p.active) continue;
     const target = p.ownerId === player.id ? rival : player;
     const attacker = p.ownerId === player.id ? player : rival;
-    if (p.kind === 'blue_rain') {
+    if (p.kind === 'blue_rain' || p.kind === 'homing_missile') {
       const hdx = target.x - p.x;
       const hdz = target.z - p.z;
       const hdist = Math.hypot(hdx, hdz) || 1;
-      const hSpd = Math.hypot(p.vx, p.vz) || 18;
-      const blend = Math.min(1, dt * 2.4);
+      const hSpd = p.kind === 'homing_missile' ? 15.5 : (Math.hypot(p.vx, p.vz) || 18);
+      const blend = Math.min(1, dt * (p.kind === 'homing_missile' ? 2.1 : 2.4));
       p.vx += ((hdx / hdist) * hSpd - p.vx) * blend;
       p.vz += ((hdz / hdist) * hSpd - p.vz) * blend;
+      if (p.kind === 'blue_rain') {
+        p.y += p.vy * dt;
+        p.vy -= 26 * dt;
+      }
+    } else if (p.kind === 'fire_rain') {
       p.y += p.vy * dt;
-      p.vy -= 26 * dt;
+      p.vy -= 22 * dt;
     }
     p.x += p.vx * dt; p.z += p.vz * dt; p.ttl -= dt;
     if (p.ttl <= 0 || Math.hypot(p.x, p.z) > ARENA_RADIUS + 1) { p.active = false; continue; }
+
+    // Destructible Phantom Spider mines: incoming shots can destroy active mines
+    if (p.kind !== 'mine') {
+      let destroyedMine = false;
+      for (let j = 0; j < snap.projectiles.length; j++) {
+        const m = snap.projectiles[j];
+        if (!m.active || m.kind !== 'mine' || m.ownerId === p.ownerId) continue;
+        if (Math.hypot(m.x - p.x, m.z - p.z) < p.radius + m.radius + 0.45 && p.y < 1.8) {
+          m.active = false;
+          p.active = false;
+          destroyedMine = true;
+          snap.pendingEffects.push({ kind: 'spark', x: m.x, y: 0.5, z: m.z, heading: 0, color: WATCH_CARS[attacker.carId].glowColor, scale: 1.25 });
+          snap.pendingAudio.push('blast');
+          break;
+        }
+      }
+      if (destroyedMine) continue;
+    }
+
     const hitDist = Math.hypot(target.x - p.x, target.z - p.z);
-    const isDirectHit = hitDist < CAR_COLLISION_RADIUS + p.radius && (p.kind !== 'blue_rain' || p.y < 2.4);
-    const isGroundImpact = p.kind === 'blue_rain' && p.y <= 0.25;
+    const isAerial = p.kind === 'blue_rain' || p.kind === 'fire_rain';
+    const isDirectHit = hitDist < CAR_COLLISION_RADIUS + p.radius && (!isAerial || p.y < 2.4);
+    const isGroundImpact = isAerial && p.y <= 0.25;
     if (isDirectHit || isGroundImpact) {
       p.active = false;
       if (isDirectHit || hitDist < CAR_COLLISION_RADIUS + p.radius + 1.8) {
         applyDamage(target, attacker, p.damage, snap, p.element, p.power >= 2);
         if (p.kind === 'mine' && target.invulnTimer <= 0 && target.shieldTimer <= 0) {
-          target.wheelsIntact = Math.max(2, target.wheelsIntact - 1);
-          target.stunTimer = 0.9;
+          target.wheelsIntact = Math.max(2, target.wheelsIntact - 2);
+          target.stunTimer = 1.0;
+          snap.lastSkillBanner = { label: 'ফ্যান্টম স্পাইডার! টায়ার ধ্বংস!', color: '#EF4444', timer: 1.2 };
         } else if ((p.kind === 'pulse' || p.kind === 'enemy_plasma') && target.shieldTimer <= 0 && target.invulnTimer <= 0) {
           target.stunTimer = 0.8;
         }
       }
-      const isElectricBlast = p.kind === 'blue_rain' || p.power >= 2 || p.element === 'electric';
+      const isElectricBlast = isAerial || p.kind === 'homing_missile' || p.power >= 2 || p.element === 'electric';
       snap.pendingEffects.push({
         kind: isElectricBlast ? 'electric_blast' : 'spark',
         x: p.x, y: Math.max(0.35, p.y), z: p.z, heading: 0,
         color: WATCH_CARS[attacker.carId].glowColor,
-        scale: p.kind === 'blue_rain' ? 1.55 : isElectricBlast ? 1.35 : 1.15,
+        scale: isAerial ? 1.55 : isElectricBlast ? 1.35 : 1.15,
       });
-      if (p.kind === 'blue_rain' || p.power >= 2) snap.pendingAudio.push('blast');
+      if (isAerial || p.kind === 'homing_missile' || p.power >= 2) snap.pendingAudio.push('blast');
     }
   }
 

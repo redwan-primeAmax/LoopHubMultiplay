@@ -14,6 +14,9 @@ interface WatchHudControlsProps {
   onDodge: (dir: -1 | 1) => void;
   onTouchDriveChange: (key: 'gas' | 'brake' | 'left' | 'right' | 'drift', held: boolean) => void;
   onClashTap: () => void;
+  onFireTap: () => void;
+  onFireHoldChange: (held: boolean) => void;
+  onQuickAttack: () => void;
 }
 
 export function WatchHudControls({
@@ -23,6 +26,9 @@ export function WatchHudControls({
   onDodge,
   onTouchDriveChange,
   onClashTap,
+  onFireTap,
+  onFireHoldChange,
+  onQuickAttack,
 }: WatchHudControlsProps) {
   const { player, clashPrompt, counterWindow } = snapshot;
   const playerProfile = WATCH_CARS[player.carId];
@@ -160,6 +166,8 @@ export function WatchHudControls({
                   : cd <= 0
                     ? 100
                     : Math.max(0, 100 - (cd / skill.cooldown) * 100);
+            const isArmed = player.armedWeapon === skill.id;
+            const isMicroPod = skill.id === 'pulse' && player.carId === 'avan' && player.microMissilePodOpen;
             const badgeText = isLaser
               ? player.gunPhase === 'opening'
                 ? 'লোড'
@@ -170,9 +178,13 @@ export function WatchHudControls({
                     : cd > 0
                       ? `${cd.toFixed(1)}`
                       : `${idx + 1}`
-              : cd > 0 && !isDragon
-                ? `${cd.toFixed(1)}`
-                : `${idx + 1}`;
+              : isMicroPod
+                ? `${player.microMissileAmmo}/4`
+                : isArmed
+                  ? 'রেডি'
+                  : cd > 0 && !isDragon
+                    ? `${cd.toFixed(1)}`
+                    : `${idx + 1}`;
             return (
               <button
                 key={skill.id}
@@ -182,11 +194,13 @@ export function WatchHudControls({
                 title={`${spec.nameBn} (${skill.keyHint})`}
                 aria-label={spec.nameBn}
                 className={`relative flex h-10 w-10 flex-col items-center justify-center overflow-hidden rounded-xl border transition active:scale-95 ${
-                  ready
-                    ? isDragon
-                      ? 'border-amber-300 bg-amber-500/25 text-amber-200'
-                      : 'border-sky-400/55 bg-slate-950/80 text-sky-200'
-                    : 'border-white/10 bg-slate-950/60 text-slate-500'
+                  isArmed
+                    ? 'border-amber-300 bg-sky-500/35 text-white shadow-[0_0_12px_rgba(250,204,21,0.45)]'
+                    : ready
+                      ? isDragon
+                        ? 'border-amber-300 bg-amber-500/25 text-amber-200'
+                        : 'border-sky-400/55 bg-slate-950/80 text-sky-200'
+                      : 'border-white/10 bg-slate-950/60 text-slate-500'
                 }`}
               >
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-sky-400/15" style={{ height: `${pct}%` }} />
@@ -196,6 +210,46 @@ export function WatchHudControls({
             );
           })}
         </div>
+
+        {/* Dedicated Two-Step FIRE Button + Always-Ready Quick Starter Attack */}
+        {controlMode === 'direct' && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onPointerDown={(e) => { e.preventDefault(); onQuickAttack(); }}
+              className="flex h-11 items-center gap-1 rounded-xl border border-cyan-400/50 bg-slate-950/85 px-2.5 text-[11px] font-bold text-cyan-200 active:scale-95"
+            >
+              <Zap className="h-3.5 w-3.5 text-cyan-300" />
+              <span>কুইক শট</span>
+            </button>
+            <button
+              type="button"
+              disabled={player.armedWeapon === 'none'}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                if (player.armedWeapon !== 'none') {
+                  onFireTap();
+                  onFireHoldChange(true);
+                }
+              }}
+              onPointerUp={(e) => { e.preventDefault(); onFireHoldChange(false); }}
+              onPointerCancel={() => onFireHoldChange(false)}
+              onPointerLeave={() => onFireHoldChange(false)}
+              className={`flex h-11 min-w-[116px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-xs font-black transition active:scale-95 ${
+                player.armedWeapon !== 'none'
+                  ? 'border-rose-400 bg-rose-500/30 text-white shadow-[0_0_16px_rgba(244,63,94,0.5)]'
+                  : 'border-white/15 bg-slate-950/70 text-slate-500'
+              }`}
+            >
+              <Flame className="h-4 w-4" />
+              <span>
+                {player.armedWeapon === 'none'
+                  ? 'ফায়ার (লক)'
+                  : `ফায়ার: ${playerProfile.skills[player.armedWeapon].nameBn}`}
+              </span>
+            </button>
+          </div>
+        )}
 
         {controlMode === 'direct' && (
           <div className="flex items-center gap-2.5">
