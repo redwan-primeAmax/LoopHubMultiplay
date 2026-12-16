@@ -27,6 +27,76 @@ import {
   WindDragonRig,
 } from './weapons/windBoosterDragonFx';
 
+interface GlbAnimController {
+  mixer: THREE.AnimationMixer;
+  deploy: THREE.AnimationAction | null;
+  fire: THREE.AnimationAction | null;
+  charge: THREE.AnimationAction | null;
+  spin: THREE.AnimationAction | null;
+  wasVisible: boolean;
+  wasCharging: boolean;
+  wasFiring: boolean;
+}
+
+function bindGlbAnimations(instance: THREE.Group, list: GlbAnimController[]): void {
+  const clips = (instance.userData.animations as THREE.AnimationClip[] | undefined) ?? [];
+  if (clips.length === 0) return;
+  const mixer = new THREE.AnimationMixer(instance);
+  const findAction = (prefix: string, loop: THREE.AnimationActionLoopStyles, clamp = false) => {
+    const clip = clips.find((c) => c.name.toLowerCase().startsWith(prefix));
+    if (!clip) return null;
+    const act = mixer.clipAction(clip);
+    act.setLoop(loop, loop === THREE.LoopOnce ? 1 : Infinity);
+    act.clampWhenFinished = clamp;
+    return act;
+  };
+  list.push({
+    mixer,
+    deploy: findAction('deploy', THREE.LoopOnce, true),
+    fire: findAction('fire', THREE.LoopOnce, false),
+    charge: findAction('charge', THREE.LoopRepeat),
+    spin: findAction('spin', THREE.LoopRepeat),
+    wasVisible: false,
+    wasCharging: false,
+    wasFiring: false,
+  });
+}
+
+function stepGlbAnim(
+  ctrls: GlbAnimController[],
+  visible: boolean,
+  charging: boolean,
+  firing: boolean,
+  spinning: boolean,
+  dt: number
+): void {
+  for (let i = 0; i < ctrls.length; i++) {
+    const c = ctrls[i];
+    if (visible && !c.wasVisible && c.deploy) {
+      c.deploy.reset().play();
+    }
+    c.wasVisible = visible;
+
+    if (c.charge) {
+      if (charging && !c.wasCharging) c.charge.reset().play();
+      else if (!charging && c.wasCharging) c.charge.stop();
+    }
+    c.wasCharging = charging;
+
+    if (c.fire && firing && !c.wasFiring) {
+      c.fire.reset().play();
+    }
+    c.wasFiring = firing;
+
+    if (c.spin) {
+      if (spinning && !c.spin.isRunning()) c.spin.reset().play();
+      else if (!spinning && c.spin.isRunning()) c.spin.stop();
+    }
+
+    if (visible) c.mixer.update(dt);
+  }
+}
+
 export interface CarWeaponsRig {
   carId: WatchCarId;
   railgun: BlueBusterRailgunRig;
@@ -42,6 +112,11 @@ export interface CarWeaponsRig {
   glbDomePod: THREE.Group;
   glbWheelDrillsL: THREE.Group;
   glbWheelDrillsR: THREE.Group;
+  animRoof: GlbAnimController[];
+  animSide: GlbAnimController[];
+  animBooster: GlbAnimController[];
+  animDome: GlbAnimController[];
+  animDrills: GlbAnimController[];
 }
 
 export function attachCarWeapons(
@@ -84,53 +159,69 @@ export function attachCarWeapons(
   );
 
   const drills: THREE.Mesh[] = [];
+  const animRoof: GlbAnimController[] = [];
+  const animSide: GlbAnimController[] = [];
+  const animBooster: GlbAnimController[] = [];
+  const animDome: GlbAnimController[] = [];
+  const animDrills: GlbAnimController[] = [];
 
   if (carId === 'bluewill') {
     attachWeaponGlbModel('blue_buster_railgun.glb', glbPrimaryRoof, 1.38, 0x38bdf8, 0x0ea5e9, 0.22, disposables, {
       anchorBottom: true,
       position: [0, 1.18, 0.02],
+      onAttached: (inst) => bindGlbAnimations(inst, animRoof),
     });
     attachWeaponGlbModel('blue_pulse_gun.glb', glbSideLeft, 0.92, 0x38bdf8, 0x0284c7, 0.25, disposables, {
       rotation: [0, Math.PI, 0],
+      onAttached: (inst) => bindGlbAnimations(inst, animSide),
     });
-    attachWeaponGlbModel('blue_pulse_gun.glb', glbSideRight, 0.92, 0x38bdf8, 0x0284c7, 0.25, disposables);
+    attachWeaponGlbModel('blue_pulse_gun.glb', glbSideRight, 0.92, 0x38bdf8, 0x0284c7, 0.25, disposables, { onAttached: (inst) => bindGlbAnimations(inst, animSide) });
     attachWeaponGlbModel('bluewind_booster.glb', glbBoosterOrRing, 1.15, 0x38bdf8, 0x22d3ee, 0.28, disposables, {
       position: [0, 0.58, -1.78],
+      onAttached: (inst) => bindGlbAnimations(inst, animBooster),
     });
     attachWeaponGlbModel('blue_electric_dome.glb', glbDomePod, 0.9, 0x38bdf8, 0x38bdf8, 0.35, disposables, {
       anchorBottom: true,
       position: [0, 1.12, -0.08],
+      onAttached: (inst) => bindGlbAnimations(inst, animDome),
     });
   } else if (carId === 'avan') {
     attachWeaponGlbModel('avan_steel_cannon.glb', glbPrimaryRoof, 1.32, 0xf87171, 0xf97316, 0.24, disposables, {
       anchorBottom: true,
       position: [0, 1.16, 0.04],
+      onAttached: (inst) => bindGlbAnimations(inst, animRoof),
     });
-    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideLeft, 0.98, 0xef4444, 0xfb923c, 0.22, disposables);
-    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideRight, 0.98, 0xef4444, 0xfb923c, 0.22, disposables);
+    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideLeft, 0.98, 0xef4444, 0xfb923c, 0.22, disposables, { onAttached: (inst) => bindGlbAnimations(inst, animSide) });
+    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideRight, 0.98, 0xef4444, 0xfb923c, 0.22, disposables, { onAttached: (inst) => bindGlbAnimations(inst, animSide) });
     attachWeaponGlbModel('avan_fireball_cannon.glb', glbDomePod, 1.24, 0xef4444, 0xf97316, 0.3, disposables, {
       anchorBottom: true,
       position: [0.68, 0.84, 0.65],
+      onAttached: (inst) => bindGlbAnimations(inst, animDome),
     });
     attachWeaponGlbModel('avan_fire_spin_ring.glb', glbBoosterOrRing, 2.75, 0xf97316, 0xfb923c, 0.42, disposables, {
       rotation: [Math.PI / 2, 0, 0],
       position: [0, 0.22, 0],
+      onAttached: (inst) => bindGlbAnimations(inst, animBooster),
     });
   } else {
     // Blood
     attachWeaponGlbModel('blood_dark_glow.glb', glbPrimaryRoof, 1.35, 0x3f3f46, 0xef4444, 0.28, disposables, {
       anchorBottom: true,
       position: [0, 1.16, -0.04],
+      onAttached: (inst) => bindGlbAnimations(inst, animRoof),
     });
     attachWeaponGlbModel('blood_hood_cannon.glb', glbDomePod, 1.2, 0x52525b, 0xef4444, 0.26, disposables, {
       anchorBottom: true,
       position: [0, 0.72, 1.05],
+      onAttached: (inst) => bindGlbAnimations(inst, animDome),
     });
     attachWeaponGlbModel('blood_wheel_drills.glb', glbWheelDrillsL, 0.92, 0xef4444, 0xdc2626, 0.32, disposables, {
       rotation: [0, -Math.PI / 2, 0],
+      onAttached: (inst) => bindGlbAnimations(inst, animDrills),
     });
     attachWeaponGlbModel('blood_wheel_drills.glb', glbWheelDrillsR, 0.92, 0xef4444, 0xdc2626, 0.32, disposables, {
       rotation: [0, Math.PI / 2, 0],
+      onAttached: (inst) => bindGlbAnimations(inst, animDrills),
     });
 
     // Procedural fallback/accent drills for wheel hubs
@@ -161,6 +252,11 @@ export function attachCarWeapons(
     glbDomePod,
     glbWheelDrillsL,
     glbWheelDrillsR,
+    animRoof,
+    animSide,
+    animBooster,
+    animDome,
+    animDrills,
   };
 }
 
@@ -262,6 +358,16 @@ export function updateCarWeaponsRig(
       rig.drills[i].rotation.x += dt * 20;
     }
   }
+
+  const isChargingRoof = car.railgunCharge > 0;
+  const isFiringRoof = car.railgunFireTimer > 0.32;
+  const isChargingSide = car.gunPhase === 'opening' && car.gunCharge > 0.1;
+  const isFiringSide = car.gunShotCooldown > 0.12 || car.lightningStreamActive;
+  stepGlbAnim(rig.animRoof, rig.glbPrimaryRoof.visible, isChargingRoof, isFiringRoof, false, dt);
+  stepGlbAnim(rig.animSide, rig.glbSideLeft.visible, isChargingSide, isFiringSide, false, dt);
+  stepGlbAnim(rig.animBooster, rig.glbBoosterOrRing.visible, false, false, rig.carId === 'avan', dt);
+  stepGlbAnim(rig.animDome, rig.glbDomePod.visible, isChargingRoof || isChargingSide, isFiringRoof || car.gunShotCooldown > 0.12, false, dt);
+  stepGlbAnim(rig.animDrills, rig.glbWheelDrillsL.visible, false, false, true, dt);
 
   updateSpinDefenseRig(rig.spinDefense, car.shieldTimer > 0, dt);
   updateWindDragonRig(rig.windDragon, boosting, car.dragonTimer > 0, dt);

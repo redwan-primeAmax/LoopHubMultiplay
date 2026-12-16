@@ -50,6 +50,7 @@ function loadCarTemplate(carId: WatchCarId): Promise<THREE.Group | null> {
         root.position.set(-center.x * scale, -box.min.y * scale + 0.015, -center.z * scale);
 
         const container = new THREE.Group();
+        container.userData.animations = gltf.animations || [];
         container.add(root);
         resolve(container);
       },
@@ -76,6 +77,7 @@ export function attachGlbCarModel(
     if (!template || isDisposed()) return;
 
     const instance = template.clone(true);
+  instance.userData.animations = template.userData.animations || [];
     instance.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -140,6 +142,7 @@ export function loadWeaponGlbTemplate(
         root.position.set(-center.x * scale, yOffset, -center.z * scale);
 
         const container = new THREE.Group();
+        container.userData.animations = gltf.animations || [];
         container.add(root);
         resolve(container);
       },
@@ -160,6 +163,7 @@ export function cloneWeaponWithCartoonMaterial(
   disposables: Array<{ dispose: () => void }>
 ): THREE.Group {
   const instance = template.clone(true);
+  instance.userData.animations = template.userData.animations || [];
   instance.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const mesh = obj as THREE.Mesh;
