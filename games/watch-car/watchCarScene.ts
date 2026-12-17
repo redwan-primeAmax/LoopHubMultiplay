@@ -148,9 +148,14 @@ export class WatchCarSceneManager {
     const safeDt = Math.max(0.001, dt);
     kin.animTime += dt;
 
-    rig.root.position.set(car.x, 0, car.z);
+    const avanSpinActive = car.carId === 'avan' && car.dodgeTimer > 0;
+    const spinT = avanSpinActive ? THREE.MathUtils.clamp(car.dodgeTimer / 0.55, 0, 1) : 0;
+    const jumpHeight = avanSpinActive ? Math.sin(spinT * Math.PI) * 2.15 : 0;
+    const spinYaw = avanSpinActive ? (1 - spinT) * Math.PI * 2 : 0;
+
+    rig.root.position.set(car.x, jumpHeight, car.z);
     rig.root.rotation.order = 'YXZ';
-    rig.root.rotation.y = car.heading;
+    rig.root.rotation.y = car.heading + spinYaw;
 
     const yawRate = shortestAngleDiff(car.heading, kin.prevHeading) / safeDt;
     const rawSteer = THREE.MathUtils.clamp(yawRate * 0.22 + (car.isDrifting ? car.driftDir * 0.26 : 0), -0.42, 0.42);
@@ -186,7 +191,8 @@ export class WatchCarSceneManager {
     const roadBounce = Math.abs(car.speed) > 1 ? Math.sin(kin.animTime * (8 + Math.abs(car.speed) * 0.5)) * 0.022 : 0;
     const hitShake = car.hitFlashTimer > 0 ? Math.sin(car.hitFlashTimer * 60) * 0.09 : 0;
 
-    rig.bodyGroup.rotation.x = kin.smoothPitch + car.hitRecoilZ * 0.32;
+    const railgunKick = car.railgunFireTimer > 0.2 ? -0.14 * (car.railgunFireTimer / 0.55) : 0;
+    rig.bodyGroup.rotation.x = kin.smoothPitch + car.hitRecoilZ * 0.32 + railgunKick;
     rig.bodyGroup.rotation.z = -car.hitRecoilX * 0.32;
     rig.bodyGroup.position.y = idleBreath + roadBounce + hitShake;
 

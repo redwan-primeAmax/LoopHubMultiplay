@@ -245,8 +245,9 @@ export function stepCarPhysics(
   const forwardSpeed = car.vx * fx + car.vz * fz;
   const steerSign = throttle < -0.1 && forwardSpeed < -0.5 ? -1 : 1;
   const driftTurnMult = car.isDrifting ? 1.28 : 1.0;
+  const effectiveSteer = car.carId === 'avan' && car.dodgeTimer > 0 ? 0 : steer;
   car.heading = normalizeAngle(
-    car.heading - steer * steerSign * phys.turnRate * driftTurnMult * speedTurnGate * stunnedFactor * dt
+    car.heading - effectiveSteer * steerSign * phys.turnRate * driftTurnMult * speedTurnGate * stunnedFactor * dt
   );
 
   const nfx = Math.sin(car.heading);

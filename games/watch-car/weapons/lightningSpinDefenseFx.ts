@@ -164,7 +164,7 @@ export function updateSpinDefenseRig(rig: SpinDefenseRig, active: boolean, dt: n
   for (let i = 0; i < rig.rings.length; i++) {
     const ring = rig.rings[i];
     const spec = RING_SPECS[i] ?? RING_SPECS[0];
-    ring.rotation.z += spec.speed * step;
+    ring.rotation.z += spec.speed * 1.45 * step;
     ring.rotation.y += spec.speed * 0.45 * step;
     ring.rotation.x = spec.tiltX + Math.sin(state.phase * 6 + i * 2.1) * 0.08;
     (ring.material as THREE.MeshBasicMaterial).opacity =
@@ -177,8 +177,8 @@ export function updateSpinDefenseRig(rig: SpinDefenseRig, active: boolean, dt: n
   const s = 1 + 0.025 * Math.sin(state.phase * 14);
   rig.dome.scale.set(0.95 * s, 0.72 * s, 1.14 * s);
   (rig.dome.material as THREE.MeshBasicMaterial).opacity =
-    state.blend * (0.28 + 0.16 * Math.sin(state.phase * 16)) * flicker;
-  state.domeShellMat.opacity = state.blend * (0.14 + 0.09 * Math.sin(state.phase * 11 + 0.8));
+    state.blend * (0.14 + 0.08 * Math.sin(state.phase * 18)) * flicker;
+  state.domeShellMat.opacity = state.blend * (0.22 + 0.12 * Math.sin(state.phase * 14 + 0.8));
   if (state.domeShellMat.map) state.domeShellMat.map.offset.y = (state.domeShellMat.map.offset.y + 0.45 * step) % 1;
 
   state.groundRing.rotation.y += 6.5 * step;
