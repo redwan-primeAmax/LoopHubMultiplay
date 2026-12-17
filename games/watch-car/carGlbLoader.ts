@@ -77,7 +77,7 @@ export function attachGlbCarModel(
     if (!template || isDisposed()) return;
 
     const instance = template.clone(true);
-  instance.userData.animations = template.userData.animations || [];
+    instance.userData.animations = template.userData.animations || [];
     instance.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -92,14 +92,52 @@ export function attachGlbCarModel(
           map.needsUpdate = true;
         }
         const hasVertexColors = !map && Boolean(mesh.geometry?.getAttribute('color'));
-        const mat = new THREE.MeshPhongMaterial({
-          color: origMat?.color ?? fallbackColor,
-          emissive: origMat?.emissive ?? 0x000000,
-          map,
-          vertexColors: hasVertexColors,
-          specular: 0xe0f2fe,
-          shininess: 110,
-        });
+        const nameLower = `${mesh.name} ${origMat?.name ?? ''}`.toLowerCase();
+        const isTireOrRubber = nameLower.includes('tire') || nameLower.includes('tyre') || nameLower.includes('rubber');
+        const isGlass = nameLower.includes('glass') || nameLower.includes('window') || nameLower.includes('windshield');
+        const isGlow = nameLower.includes('glow') || nameLower.includes('emissive') || nameLower.includes('neon') || nameLower.includes('light');
+
+        let mat: THREE.Material;
+        if (isTireOrRubber) {
+          mat = new THREE.MeshStandardMaterial({
+            color: origMat?.color ?? 0x0f172a,
+            map,
+            vertexColors: hasVertexColors,
+            roughness: 0.85,
+            metalness: 0.08,
+          });
+        } else if (isGlass) {
+          mat = new THREE.MeshPhysicalMaterial({
+            color: origMat?.color ?? 0x0a2548,
+            map,
+            roughness: 0.06,
+            metalness: 0.15,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.04,
+            envMapIntensity: 1.6,
+          });
+        } else if (isGlow) {
+          mat = new THREE.MeshStandardMaterial({
+            color: origMat?.color ?? 0x38bdf8,
+            emissive: origMat?.emissive ?? origMat?.color ?? 0x38bdf8,
+            emissiveIntensity: Math.max(1.2, origMat?.emissiveIntensity ?? 1.2),
+            roughness: 0.2,
+            metalness: 0.1,
+          });
+        } else {
+          mat = new THREE.MeshPhysicalMaterial({
+            color: origMat?.color ?? fallbackColor,
+            emissive: origMat?.emissive ?? 0x000000,
+            emissiveIntensity: origMat?.emissiveIntensity ?? 0,
+            map,
+            vertexColors: hasVertexColors,
+            metalness: 0.36,
+            roughness: 0.2,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.08,
+            envMapIntensity: 1.35,
+          });
+        }
         mesh.material = mat;
         disposables.push(mat);
       }
@@ -178,14 +216,15 @@ export function cloneWeaponWithCartoonMaterial(
         map.needsUpdate = true;
       }
       const hasVertexColors = !map && Boolean(mesh.geometry?.getAttribute('color'));
-      const mat = new THREE.MeshPhongMaterial({
+      const mat = new THREE.MeshStandardMaterial({
         color: hasVertexColors ? 0xffffff : tintColor,
         emissive: emissiveColor,
-        emissiveIntensity,
+        emissiveIntensity: Math.max(emissiveIntensity, 0.25),
         map,
         vertexColors: hasVertexColors,
-        specular: 0xf1f5f9,
-        shininess: 95,
+        metalness: 0.62,
+        roughness: 0.24,
+        envMapIntensity: 1.25,
       });
       mesh.material = mat;
       disposables.push(mat);
@@ -202,14 +241,14 @@ export function attachWeaponGlbModel(
   emissiveColor: number,
   emissiveIntensity: number,
   disposables: Array<{ dispose: () => void }>,
-  options?: {
+  opts?: {
     anchorBottom?: boolean;
-    rotation?: [number, number, number];
     position?: [number, number, number];
+    rotation?: [number, number, number];
     onAttached?: (instance: THREE.Group) => void;
   }
 ): void {
-  void loadWeaponGlbTemplate(weaponFileName, targetMaxSize, options?.anchorBottom ?? false).then((template) => {
+  void loadWeaponGlbTemplate(weaponFileName, targetMaxSize, opts?.anchorBottom ?? false).then((template) => {
     if (!template) return;
     const instance = cloneWeaponWithCartoonMaterial(
       template,
@@ -218,13 +257,9 @@ export function attachWeaponGlbModel(
       emissiveIntensity,
       disposables
     );
-    if (options?.rotation) {
-      instance.rotation.set(options.rotation[0], options.rotation[1], options.rotation[2]);
-    }
-    if (options?.position) {
-      instance.position.set(options.position[0], options.position[1], options.position[2]);
-    }
+    if (opts?.position) instance.position.set(...opts.position);
+    if (opts?.rotation) instance.rotation.set(...opts.rotation);
     targetGroup.add(instance);
-    options?.onAttached?.(instance);
+    opts?.onAttached?.(instance);
   });
 }

@@ -1,8 +1,30 @@
+import { ManagedHowlerBank } from '@/lib/audio/howlerAudio';
 import { AudioEventKind } from './types';
+
+// Optional custom voice-callout filenames under /audio/watch-car/ (user-provided MP3/WAV/OGG).
+// When present, they play automatically alongside the synthesized weapon SFX.
+const VOICE_CALLOUT_FILES: Partial<Record<AudioEventKind, string>> = {
+  laser: 'laser.mp3',
+  pulse: 'pulse.mp3',
+  booster: 'booster.mp3',
+  railgun_charge: 'railgun_charge.mp3',
+  railgun_fire: 'railgun_fire.mp3',
+  dragon: 'dragon.mp3',
+  shield: 'shield.mp3',
+};
+
+function getVoiceBaseUrl(): string {
+  const basePath = (process.env.NEXT_PUBLIC_BASE_PATH || '').replace(/\/+$/, '');
+  return `${basePath}/audio/watch-car`;
+}
 
 class WatchCarAudio {
   private ctx: AudioContext | null = null;
+  private readonly voiceBank = new ManagedHowlerBank();
+  private readonly checkedClips = new Map<AudioEventKind, boolean>();
+  private readonly pendingChecks = new Set<AudioEventKind>();
   public muted = false;
+  public voiceMuted = false;
 
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
@@ -19,7 +41,47 @@ class WatchCarAudio {
     return this.ctx;
   }
 
+  private tryPlayVoiceCallout(ev: AudioEventKind): void {
+    if (this.muted || this.voiceMuted || typeof window === 'undefined') return;
+    const file = VOICE_CALLOUT_FILES[ev];
+    if (!file) return;
+
+    const cached = this.checkedClips.get(ev);
+    if (cached === true) {
+      this.voiceBank.play(ev);
+      return;
+    }
+    if (cached === false || this.pendingChecks.has(ev)) return;
+
+    const url = `${getVoiceBaseUrl()}/${file}`;
+    this.pendingChecks.add(ev);
+    fetch(url, { method: 'HEAD' })
+      .then((res) => {
+        if (res.ok) {
+          this.checkedClips.set(ev, true);
+          this.voiceBank.register(ev, url, { volume: 0.92 });
+          if (!this.muted && !this.voiceMuted) {
+            this.voiceBank.play(ev);
+          }
+        } else {
+          this.checkedClips.set(ev, false);
+        }
+      })
+      .catch(() => {
+        this.checkedClips.set(ev, false);
+      })
+      .finally(() => {
+        this.pendingChecks.delete(ev);
+      });
+  }
+
+  public setMuted(next: boolean): void {
+    this.muted = next;
+    this.voiceBank.setMuted(next || this.voiceMuted);
+  }
+
   public playEvent(ev: AudioEventKind): void {
+    this.tryPlayVoiceCallout(ev);
     switch (ev) {
       case 'laser': this.playLaser(); break;
       case 'pulse': this.playPulse(); break;
@@ -85,7 +147,6 @@ class WatchCarAudio {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Deep sub-bass punch + filtered explosion noise
     this.playTone(135, 34, 0.32, 'sine', 0.18);
     const bufferSize = Math.floor(ctx.sampleRate * 0.28);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);

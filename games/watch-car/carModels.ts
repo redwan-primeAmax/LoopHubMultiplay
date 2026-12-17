@@ -10,6 +10,9 @@ export interface WatchCarRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   wheels: THREE.Group[];
+  frontWheelPivots: THREE.Group[];
+  exhaustFlames: THREE.Mesh[];
+  underglowMat: THREE.MeshBasicMaterial;
   weapons: CarWeaponsRig;
   windshieldMat: THREE.MeshBasicMaterial;
   currentExpression: EyeExpression;
@@ -55,12 +58,12 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   const disposables: Array<{ dispose: () => void }> = [];
   let isDisposed = false;
 
-  const shadowGeo = new THREE.CircleGeometry(1.98, 24);
+  const shadowGeo = new THREE.CircleGeometry(1.98, 28);
   shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = new THREE.MeshBasicMaterial({
     color: 0x020617,
     transparent: true,
-    opacity: 0.58,
+    opacity: 0.62,
     depthWrite: false,
   });
   const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
@@ -69,12 +72,12 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   root.add(shadowMesh);
   disposables.push(shadowGeo, shadowMat);
 
-  const underGeo = new THREE.RingGeometry(1.26, 1.52, 28);
+  const underGeo = new THREE.RingGeometry(1.24, 1.54, 32);
   underGeo.rotateX(-Math.PI / 2);
   const underMat = new THREE.MeshBasicMaterial({
     color: profile.glowColor,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.52,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -84,11 +87,40 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   root.add(underMesh);
   disposables.push(underGeo, underMat);
 
-  const paintMat = new THREE.MeshPhongMaterial({ color: profile.bodyColor, specular: 0xe0f2fe, shininess: 100 });
-  const glassMat = new THREE.MeshPhongMaterial({ color: carId === 'bluewill' ? 0x0a2548 : 0x111827, specular: 0xffffff, shininess: 125 });
-  const secondaryMat = new THREE.MeshPhongMaterial({ color: profile.secondaryColor, specular: 0xffffff, shininess: 75 });
-  const darkTrimMat = new THREE.MeshPhongMaterial({ color: profile.trimColor, specular: 0x64748b, shininess: 45 });
-  const glowMat = new THREE.MeshBasicMaterial({ color: profile.glowColor });
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    color: profile.bodyColor,
+    metalness: 0.36,
+    roughness: 0.18,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.35,
+  });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: carId === 'bluewill' ? 0x0a2548 : 0x111827,
+    metalness: 0.15,
+    roughness: 0.06,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.6,
+  });
+  const secondaryMat = new THREE.MeshStandardMaterial({
+    color: profile.secondaryColor,
+    metalness: 0.25,
+    roughness: 0.28,
+    envMapIntensity: 1.15,
+  });
+  const darkTrimMat = new THREE.MeshStandardMaterial({
+    color: profile.trimColor,
+    metalness: 0.5,
+    roughness: 0.42,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: profile.glowColor,
+    emissive: profile.glowColor,
+    emissiveIntensity: 1.35,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
   disposables.push(paintMat, glassMat, secondaryMat, darkTrimMat, glowMat);
 
   const hullShape = new THREE.Shape();
@@ -137,7 +169,7 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   proceduralShell.add(skirtL, skirtR);
   disposables.push(archGeo, neonSkirtGeo);
 
-  const glassGeo = new THREE.SphereGeometry(0.75, 16, 12);
+  const glassGeo = new THREE.SphereGeometry(0.75, 18, 14);
   glassGeo.scale(1.04, 0.46, 1.3);
   const glassCanopy = new THREE.Mesh(glassGeo, glassMat);
   glassCanopy.position.set(0, 0.83, -0.02);
@@ -159,7 +191,7 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   tailL.position.set(-0.56, 0.58, -1.9);
   const tailR = new THREE.Mesh(tailGeo, glowMat);
   tailR.position.set(0.56, 0.58, -1.9);
-  const exGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.24, 10);
+  const exGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.24, 12);
   exGeo.rotateX(Math.PI / 2);
   const exL = new THREE.Mesh(exGeo, darkTrimMat);
   exL.position.set(-0.38, 0.3, -1.88);
@@ -168,31 +200,67 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   proceduralShell.add(tailL, tailR, exL, exR);
   disposables.push(tailGeo, exGeo);
 
-  const tireGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.27, 20);
-  tireGeo.rotateZ(Math.PI / 2);
-  const tireMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
-  const caliperGeo = new THREE.BoxGeometry(0.18, 0.18, 0.16);
-  const caliperMat = new THREE.MeshBasicMaterial({ color: carId === 'avan' ? 0xfb923c : 0xef4444 });
-  const spokeGeo = new THREE.BoxGeometry(0.28, 0.46, 0.08);
-  const rimMat = new THREE.MeshPhongMaterial({
-    color: carId === 'bluewill' ? 0xf8fafc : carId === 'avan' ? 0xf8fafc : 0x3f3f46,
-    specular: 0xffffff,
-    shininess: 85,
+  // Twin dynamic exhaust flame cones (visible on boost / high speed / Dragon Rush)
+  const flameGeo = new THREE.ConeGeometry(0.11, 0.9, 10, 1, true);
+  flameGeo.rotateX(-Math.PI / 2);
+  flameGeo.translate(0, 0, -0.45);
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: carId === 'avan' ? 0xfb923c : carId === 'blood' ? 0xf43f5e : 0x38bdf8,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
   });
-  const neonRingGeo = new THREE.TorusGeometry(0.26, 0.025, 8, 20);
+  const flameL = new THREE.Mesh(flameGeo, flameMat);
+  flameL.position.set(-0.38, 0.3, -1.96);
+  const flameR = new THREE.Mesh(flameGeo, flameMat);
+  flameR.position.set(0.38, 0.3, -1.96);
+  flameL.visible = false;
+  flameR.visible = false;
+  bodyGroup.add(flameL, flameR);
+  const exhaustFlames = [flameL, flameR];
+  disposables.push(flameGeo, flameMat);
+
+  const tireGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.27, 22);
+  tireGeo.rotateZ(Math.PI / 2);
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.86, metalness: 0.08 });
+  const caliperGeo = new THREE.BoxGeometry(0.18, 0.18, 0.16);
+  const caliperMat = new THREE.MeshStandardMaterial({
+    color: carId === 'avan' ? 0xfb923c : 0xef4444,
+    metalness: 0.4,
+    roughness: 0.3,
+  });
+  const spokeGeo = new THREE.BoxGeometry(0.28, 0.46, 0.08);
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: carId === 'bluewill' ? 0xf8fafc : carId === 'avan' ? 0xf8fafc : 0x52525b,
+    metalness: 0.82,
+    roughness: 0.2,
+    envMapIntensity: 1.4,
+  });
+  const neonRingGeo = new THREE.TorusGeometry(0.26, 0.025, 8, 22);
   disposables.push(tireGeo, tireMat, caliperGeo, caliperMat, spokeGeo, rimMat, neonRingGeo);
 
   const wheels: THREE.Group[] = [];
-  const wheelCoords: Array<[number, number, number, -1 | 1]> = [
-    [-0.94, 0.4, 1.12, -1],
-    [0.94, 0.4, 1.12, 1],
-    [-0.96, 0.4, -1.08, -1],
-    [0.96, 0.4, -1.08, 1],
+  const frontWheelPivots: THREE.Group[] = [];
+  const wheelCoords: Array<[number, number, number, -1 | 1, boolean]> = [
+    [-0.94, 0.4, 1.12, -1, true],
+    [0.94, 0.4, 1.12, 1, true],
+    [-0.96, 0.4, -1.08, -1, false],
+    [0.96, 0.4, -1.08, 1, false],
   ];
-  for (const [wx, wy, wz, side] of wheelCoords) {
+  for (const [wx, wy, wz, side, isFront] of wheelCoords) {
     const w = createFiveSpokeWheel(tireGeo, tireMat, caliperGeo, caliperMat, spokeGeo, rimMat, neonRingGeo, glowMat, side);
-    w.position.set(wx, wy, wz);
-    proceduralShell.add(w);
+    if (isFront) {
+      const pivot = new THREE.Group();
+      pivot.position.set(wx, wy, wz);
+      pivot.add(w);
+      proceduralShell.add(pivot);
+      frontWheelPivots.push(pivot);
+    } else {
+      w.position.set(wx, wy, wz);
+      proceduralShell.add(w);
+    }
     wheels.push(w);
   }
 
@@ -213,6 +281,9 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
     root,
     bodyGroup,
     wheels,
+    frontWheelPivots,
+    exhaustFlames,
+    underglowMat: underMat,
     weapons,
     windshieldMat,
     currentExpression: 'determined',
