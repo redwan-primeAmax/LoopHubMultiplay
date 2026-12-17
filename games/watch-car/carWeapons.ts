@@ -131,6 +131,16 @@ export function attachCarWeapons(
   const railgun = createBlueBusterRailgun(bodyGroup, disposables);
   const pulseBays = createBluePulseBays(bodyGroup, disposables);
   const rainPod = createBlueRainPod(bodyGroup, disposables);
+
+  if (carId !== 'bluewill') {
+    railgun.root.visible = false;
+    pulseBays.leftDoorPivot.visible = false;
+    pulseBays.rightDoorPivot.visible = false;
+    pulseBays.leftGunPod.visible = false;
+    pulseBays.rightGunPod.visible = false;
+    rainPod.hatchPivot.visible = false;
+    rainPod.podGroup.visible = false;
+  }
   const spinDefense = createSpinDefenseRig(bodyGroup, glowColor, disposables);
   const windDragon = createWindDragonRig(bodyGroup, glowColor, disposables);
 
@@ -190,21 +200,21 @@ export function attachCarWeapons(
       onAttached: (inst) => bindGlbAnimations(inst, animDome),
     });
   } else if (carId === 'avan') {
-    attachWeaponGlbModel('avan_steel_cannon.glb', glbPrimaryRoof, 1.32, 0xf87171, 0xf97316, 0.24, disposables, {
+    attachWeaponGlbModel('avan_steel_cannon.glb', glbPrimaryRoof, 1.32, 0xdc2626, 0x991b1b, 0.18, disposables, {
       anchorBottom: true,
-      position: [0, 1.16, 0.04],
+      position: [0, 1.12, 0.04],
       onAttached: (inst) => bindGlbAnimations(inst, animRoof),
     });
-    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideLeft, 0.98, 0xef4444, 0xfb923c, 0.22, disposables, { onAttached: (inst) => bindGlbAnimations(inst, animSide) });
-    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideRight, 0.98, 0xef4444, 0xfb923c, 0.22, disposables, { onAttached: (inst) => bindGlbAnimations(inst, animSide) });
-    attachWeaponGlbModel('avan_fireball_cannon.glb', glbDomePod, 1.24, 0xef4444, 0xf97316, 0.3, disposables, {
+    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideLeft, 0.92, 0x334155, 0xea580c, 0.22, disposables, { onAttached: (inst) => bindGlbAnimations(inst, animSide) });
+    attachWeaponGlbModel('avan_micro_missiles.glb', glbSideRight, 0.92, 0x334155, 0xea580c, 0.22, disposables, { onAttached: (inst) => bindGlbAnimations(inst, animSide) });
+    attachWeaponGlbModel('avan_fireball_cannon.glb', glbDomePod, 1.24, 0xdc2626, 0xf97316, 0.28, disposables, {
       anchorBottom: true,
       position: [0.68, 0.84, 0.65],
       onAttached: (inst) => bindGlbAnimations(inst, animDome),
     });
-    attachWeaponGlbModel('avan_fire_spin_ring.glb', glbBoosterOrRing, 2.75, 0xf97316, 0xfb923c, 0.42, disposables, {
-      rotation: [Math.PI / 2, 0, 0],
-      position: [0, 0.22, 0],
+    attachWeaponGlbModel('avan_fire_spin_ring.glb', glbBoosterOrRing, 1.9, 0xf97316, 0xff4500, 0.55, disposables, {
+      rotation: [0, 0, 0],
+      position: [0, 0.62, -1.78],
       onAttached: (inst) => bindGlbAnimations(inst, animBooster),
     });
 
@@ -230,12 +240,12 @@ export function attachCarWeapons(
     disposables.push(lidGeo, lidMat, hingeGeo, hingeMat);
   } else {
     // Blood
-    attachWeaponGlbModel('blood_dark_glow.glb', glbPrimaryRoof, 1.35, 0x3f3f46, 0xef4444, 0.28, disposables, {
+    attachWeaponGlbModel('blood_dark_glow.glb', glbPrimaryRoof, 1.35, 0x18181b, 0xdc2626, 0.32, disposables, {
       anchorBottom: true,
       position: [0, 1.16, -0.04],
       onAttached: (inst) => bindGlbAnimations(inst, animRoof),
     });
-    attachWeaponGlbModel('blood_hood_cannon.glb', glbDomePod, 1.2, 0x52525b, 0xef4444, 0.26, disposables, {
+    attachWeaponGlbModel('blood_hood_cannon.glb', glbDomePod, 1.2, 0x27272a, 0xdc2626, 0.28, disposables, {
       anchorBottom: true,
       position: [0, 0.72, 1.05],
       onAttached: (inst) => bindGlbAnimations(inst, animDome),
@@ -350,10 +360,10 @@ export function updateCarWeaponsRig(
     if (rig.glbPrimaryRoof.visible) {
       const s = 0.4 + 0.6 * railgunOpen;
       rig.glbPrimaryRoof.scale.setScalar(s);
-      rig.glbPrimaryRoof.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
+      rig.glbPrimaryRoof.position.z = car.railgunFireTimer > 0.2 ? -0.34 : 0;
     }
 
-    const sideVis = car.sideBayOpen > 0.08 || car.lightningStreamActive || car.armedWeapon === 'pulse';
+    const sideVis = car.sideBayOpen > 0.08 || car.lightningStreamActive || car.armedWeapon === 'laser';
     rig.glbSideLeft.visible = sideVis;
     rig.glbSideRight.visible = sideVis;
     if (sideVis) {
@@ -371,26 +381,26 @@ export function updateCarWeaponsRig(
     updateBluePulseBays(rig.pulseBays, 0, 0);
     updateBlueRainPod(rig.rainPod, 0);
 
-    const steelCannonActive = car.gunPhase !== 'closed' || car.cooldowns.laser > 0.45 || car.bayOpen > 0.1;
+    const steelCannonActive = car.gunPhase !== 'closed' || car.armedWeapon === 'laser' || car.cooldowns.laser > 0.45;
     rig.glbPrimaryRoof.visible = steelCannonActive;
     if (steelCannonActive) {
-      const recoil = car.gunShotCooldown > 0.08 ? -0.22 : 0;
+      const recoil = car.gunShotCooldown > 0.08 ? -0.26 : 0;
       rig.glbPrimaryRoof.position.z = recoil;
-      rig.glbPrimaryRoof.scale.setScalar(Math.max(0.35, car.sideBayOpen || 1));
+      rig.glbPrimaryRoof.scale.setScalar(car.gunPhase === 'opening' ? Math.max(0.35, car.gunCharge) : 1.0);
     }
 
-    const missileActive = car.microMissilePodOpen || car.armedWeapon === 'pulse' || car.cooldowns.pulse > 2.0 || car.sideBayOpen > 0.1;
+    const missileActive = car.microMissilePodOpen || car.armedWeapon === 'pulse' || car.cooldowns.pulse > 2.0;
     rig.glbSideLeft.visible = missileActive;
     rig.glbSideRight.visible = missileActive;
     if (missileActive) {
-      rig.glbSideLeft.position.set(-1.35, 0.72, 0.35);
-      rig.glbSideRight.position.set(1.35, 0.72, 0.35);
+      rig.glbSideLeft.position.set(-1.32, 0.72, 0.3);
+      rig.glbSideRight.position.set(1.32, 0.72, 0.3);
     }
 
-    const fireballActive = car.armedWeapon === 'railgun' || car.railgunCharge > 0 || car.railgunFireTimer > 0 || car.fireRainTimer > 0 || car.bayOpen > 0.08;
+    const fireballActive = car.armedWeapon === 'railgun' || car.railgunCharge > 0 || car.railgunFireTimer > 0 || car.fireRainTimer > 0;
     rig.glbDomePod.visible = fireballActive;
     if (fireballActive) {
-      rig.glbDomePod.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
+      rig.glbDomePod.position.z = car.railgunFireTimer > 0.25 ? -0.22 : 0;
     }
 
     if (rig.avanCanopyLid) {
@@ -402,10 +412,10 @@ export function updateCarWeaponsRig(
       );
     }
 
-    const spinActive = car.dodgeTimer > 0 || car.boostTimer > 0;
+    const spinActive = car.boostTimer > 0 || car.dodgeTimer > 0;
     rig.glbBoosterOrRing.visible = spinActive;
     if (spinActive) {
-      rig.glbBoosterOrRing.rotation.y += dt * 11;
+      rig.glbBoosterOrRing.rotation.z += dt * 14;
     }
   } else {
     // Blood

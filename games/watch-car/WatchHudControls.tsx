@@ -106,7 +106,7 @@ export function WatchHudControls({
   onClashTap,
   onFireTap,
   onFireHoldChange,
-  onQuickAttack,
+  onQuickAttack: _onQuickAttack,
 }: WatchHudControlsProps) {
   const { player, clashPrompt, counterWindow } = snapshot;
   const playerProfile = WATCH_CARS[player.carId];
@@ -311,14 +311,7 @@ export function WatchHudControls({
         {/* Dedicated Two-Step FIRE Button + Always-Ready Quick Starter Attack */}
         {controlMode === 'direct' && (
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onPointerDown={(e) => { e.preventDefault(); onQuickAttack(); }}
-              className="flex h-11 items-center gap-1 rounded-xl border border-cyan-400/50 bg-slate-950/85 px-2.5 text-[11px] font-bold text-cyan-200 active:scale-95"
-            >
-              <Zap className="h-3.5 w-3.5 text-cyan-300" />
-              <span>কুইক শট</span>
-            </button>
+
             <button
               type="button"
               disabled={player.armedWeapon === 'none'}
@@ -332,7 +325,7 @@ export function WatchHudControls({
               onPointerUp={(e) => { e.preventDefault(); onFireHoldChange(false); }}
               onPointerCancel={() => onFireHoldChange(false)}
               onPointerLeave={() => onFireHoldChange(false)}
-              className={`flex h-11 min-w-[128px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-xs font-black transition active:scale-95 ${
+              className={`flex h-11 min-w-[164px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-xs font-black transition active:scale-95 ${
                 player.armedWeapon !== 'none'
                   ? 'border-rose-400 bg-rose-500/30 text-white shadow-[0_0_16px_rgba(244,63,94,0.5)]'
                   : 'border-white/15 bg-slate-950/70 text-slate-500'

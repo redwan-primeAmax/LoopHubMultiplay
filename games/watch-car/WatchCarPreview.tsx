@@ -7,6 +7,7 @@ import { createWatchCarRig, WatchCarRig } from './carModels';
 import { updateCarWeaponsRig } from './carWeapons';
 import { MAX_PROJECTILES, WATCH_CARS } from './constants';
 import { WatchSceneFxPool } from './sceneFxPool';
+import { watchCarAudio } from './watchCarAudio';
 import {
   ArmedWeaponId,
   GunBayPhase,
@@ -325,6 +326,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
           cs.railgunCharge = 0;
           cs.darkGlowWaveTimer = 0;
           cs.railgunFireTimer = 0.65;
+          watchCarAudio.playEvent('railgun_fire', cs.carId);
           cs.cooldowns.railgun = cs.carId === 'blood' ? 2.0 : 1.0;
           cs.armedWeapon = 'none';
           const spec = WATCH_CARS[cs.carId].skills.railgun;
@@ -431,6 +433,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
     projectilesRef.current.forEach((p) => { p.active = false; });
     pendingEffectsRef.current.length = 0;
     setActiveSkill(null);
+    watchCarAudio.preloadCar(carId);
     setGunStatus({ phase: 'closed', ammo: 0, cd: 0, armed: 'none', microAmmo: 0, railCharge: 0 });
   }, [carId]);
 
@@ -508,7 +511,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
     }
   }, []);
 
-  const triggerPreviewQuick = useCallback(() => {
+  const _unusedQuick = useCallback(() => {
     const cs = carStateRef.current;
     if (cs.quickShotCooldown > 0) return;
     cs.quickShotCooldown = 0.35;
@@ -532,6 +535,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
       cs.gunShotCooldown = 0.22;
       cs.expression = 'attack';
       cs.expressionTimer = 0.65;
+      watchCarAudio.playEvent('laser', cs.carId);
       if (cs.carId === 'bluewill') {
         cs.sideBayHoldTimer = 0.65;
         for (const side of [1, -1]) {
@@ -557,6 +561,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
     }
 
     if (cs.armedWeapon === 'pulse') {
+      watchCarAudio.playEvent('pulse', cs.carId);
       if (cs.carId === 'avan') {
         if (!cs.microMissilePodOpen || cs.microMissileAmmo <= 0) return;
         const side = cs.microMissileAmmo % 2 === 0 ? 1 : -1;
@@ -574,9 +579,9 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
         cs.armedWeapon = 'none';
       } else if (!isHoldStart) {
         cs.trunkHoldTimer = 1.2;
-        const spreads = [-0.32, -0.18, -0.06, 0.06, 0.18, 0.32];
+        const spreads = [-0.26, -0.15, -0.05, 0.05, 0.15, 0.26];
         for (let i = 0; i < 6; i++) {
-          spawnPreviewProj(projs, cs.carId, 'blue_rain', (i - 2.5) * 0.24, 0.95, -1.2, spreads[i], 8.5, 1.3, 8.5 + i * 0.4);
+          spawnPreviewProj(projs, cs.carId, 'blue_rain', (i - 2.5) * 0.24, 1.45, -1.35, spreads[i], 9.5, 1.1, 4.2 + (i % 3) * 0.4);
         }
       }
       return;
@@ -589,6 +594,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
         cs.armedWeapon = 'none';
       } else if (cs.railgunCharge <= 0 && cs.cooldowns.railgun <= 0) {
         cs.railgunCharge = 0.02;
+        watchCarAudio.playEvent('railgun_charge', cs.carId);
         if (cs.carId === 'blood') cs.darkGlowWaveTimer = 0.02;
       }
     }
@@ -710,14 +716,7 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
 
         {/* Dedicated Two-Step FIRE + Quick Shot Row */}
         <div className="mt-1.5 flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={triggerPreviewQuick}
-            className="flex items-center justify-center gap-1 rounded-lg border border-cyan-400/50 bg-slate-900 px-2.5 py-1.5 text-[10px] font-bold text-cyan-200 active:scale-95"
-          >
-            <Zap className="h-3 w-3 text-cyan-300" />
-            <span>কুইক শট</span>
-          </button>
+
           <button
             type="button"
             disabled={gunStatus.armed === 'none'}

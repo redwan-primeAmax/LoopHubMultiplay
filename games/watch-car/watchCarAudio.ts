@@ -17,11 +17,13 @@ function getVoiceBaseUrl(): string {
   return `${basePath}/audio/watch-car`;
 }
 
+const VOICE_PLAYBACK_RATE = 1.5;
+
 class WatchCarAudio {
   private ctx: AudioContext | null = null;
   private readonly voiceBank = new ManagedHowlerBank();
-  private readonly checkedClips = new Map<string, boolean>();
-  private readonly pendingChecks = new Set<string>();
+  private readonly failedClips = new Set<string>();
+  private preloadedCars = new Set<string>();
   public muted = false;
   public voiceMuted = false;
 
@@ -40,46 +42,30 @@ class WatchCarAudio {
     return this.ctx;
   }
 
-  private tryPlayVoiceClip(cacheKey: string, url: string, fallbackUrl?: string): void {
-    const cached = this.checkedClips.get(cacheKey);
-    if (cached === true) {
-      this.voiceBank.play(cacheKey);
-      return;
-    }
-    if (cached === false) {
-      if (fallbackUrl) {
-        const fbKey = `fb:${fallbackUrl}`;
-        this.tryPlayVoiceClip(fbKey, fallbackUrl);
+  public preloadCar(carId: WatchCarId): void {
+    if (typeof window === 'undefined' || this.preloadedCars.has(carId)) return;
+    this.preloadedCars.add(carId);
+    const base = getVoiceBaseUrl();
+    for (const [ev, file] of Object.entries(VOICE_CALLOUT_FILES) as Array<[AudioEventKind, string]>) {
+      const key = `${carId}:${ev}`;
+      const carUrl = `${base}/${carId}/${file}`;
+      const fbKey = `fb:${ev}`;
+      const fbUrl = `${base}/${file}`;
+      if (!this.voiceBank.has(fbKey) && !this.failedClips.has(fbKey)) {
+        this.voiceBank.register(fbKey, fbUrl, {
+          volume: 0.96,
+          rate: VOICE_PLAYBACK_RATE,
+          onLoadError: () => { this.failedClips.add(fbKey); },
+        });
       }
-      return;
+      if (!this.voiceBank.has(key) && !this.failedClips.has(key)) {
+        this.voiceBank.register(key, carUrl, {
+          volume: 0.96,
+          rate: VOICE_PLAYBACK_RATE,
+          onLoadError: () => { this.failedClips.add(key); },
+        });
+      }
     }
-    if (this.pendingChecks.has(cacheKey)) return;
-
-    this.pendingChecks.add(cacheKey);
-    fetch(url, { method: 'HEAD' })
-      .then((res) => {
-        if (res.ok) {
-          this.checkedClips.set(cacheKey, true);
-          this.voiceBank.register(cacheKey, url, { volume: 0.94 });
-          if (!this.muted && !this.voiceMuted) {
-            this.voiceBank.play(cacheKey);
-          }
-        } else {
-          this.checkedClips.set(cacheKey, false);
-          if (fallbackUrl) {
-            this.tryPlayVoiceClip(`fb:${fallbackUrl}`, fallbackUrl);
-          }
-        }
-      })
-      .catch(() => {
-        this.checkedClips.set(cacheKey, false);
-        if (fallbackUrl) {
-          this.tryPlayVoiceClip(`fb:${fallbackUrl}`, fallbackUrl);
-        }
-      })
-      .finally(() => {
-        this.pendingChecks.delete(cacheKey);
-      });
   }
 
   private tryPlayVoiceCallout(ev: AudioEventKind, carId?: WatchCarId): void {
@@ -88,12 +74,24 @@ class WatchCarAudio {
     if (!file) return;
 
     const base = getVoiceBaseUrl();
-    const fallbackUrl = `${base}/${file}`;
     if (carId) {
-      const carUrl = `${base}/${carId}/${file}`;
-      this.tryPlayVoiceClip(`${carId}:${ev}`, carUrl, fallbackUrl);
-    } else {
-      this.tryPlayVoiceClip(`fb:${fallbackUrl}`, fallbackUrl);
+      this.preloadCar(carId);
+      const carKey = `${carId}:${ev}`;
+      if (!this.failedClips.has(carKey) && this.voiceBank.has(carKey)) {
+        this.voiceBank.play(carKey, VOICE_PLAYBACK_RATE);
+        return;
+      }
+    }
+    const fbKey = `fb:${ev}`;
+    if (!this.failedClips.has(fbKey)) {
+      if (!this.voiceBank.has(fbKey)) {
+        this.voiceBank.register(fbKey, `${base}/${file}`, {
+          volume: 0.96,
+          rate: VOICE_PLAYBACK_RATE,
+          onLoadError: () => { this.failedClips.add(fbKey); },
+        });
+      }
+      this.voiceBank.play(fbKey, VOICE_PLAYBACK_RATE);
     }
   }
 

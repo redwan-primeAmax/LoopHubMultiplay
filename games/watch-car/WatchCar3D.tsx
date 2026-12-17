@@ -49,6 +49,7 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
 
   useEffect(() => { controlModeRef.current = controlMode; }, [controlMode]);
   useEffect(() => { guideOpenRef.current = guideOpen; }, [guideOpen]);
+  useEffect(() => { watchCarAudio.preloadCar(selectedCarId); }, [selectedCarId]);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {

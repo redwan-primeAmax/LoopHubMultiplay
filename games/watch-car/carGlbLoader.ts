@@ -215,16 +215,15 @@ export function cloneWeaponWithCartoonMaterial(
         map.anisotropy = 4;
         map.needsUpdate = true;
       }
-      const hasVertexColors = !map && Boolean(mesh.geometry?.getAttribute('color'));
       const mat = new THREE.MeshStandardMaterial({
-        color: hasVertexColors ? 0xffffff : tintColor,
+        color: tintColor,
         emissive: emissiveColor,
-        emissiveIntensity: Math.max(emissiveIntensity, 0.25),
-        map,
-        vertexColors: hasVertexColors,
-        metalness: 0.62,
-        roughness: 0.24,
-        envMapIntensity: 1.25,
+        emissiveIntensity: Math.max(emissiveIntensity, 0.22),
+        map: null,
+        vertexColors: false,
+        metalness: 0.68,
+        roughness: 0.22,
+        envMapIntensity: 1.3,
       });
       mesh.material = mat;
       disposables.push(mat);

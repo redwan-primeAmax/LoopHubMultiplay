@@ -264,6 +264,19 @@ export function stepBattleWorld(snap: WatchBattleSnapshot, playerInput: WatchCar
     } else if (p.kind === 'fire_rain') {
       p.y += p.vy * dt;
       p.vy -= 22 * dt;
+    } else if (p.kind === 'mine') {
+      // Phantom Spiders actively scuttle toward the opponent when within 18m
+      const sdx = target.x - p.x;
+      const sdz = target.z - p.z;
+      const sdist = Math.hypot(sdx, sdz) || 1;
+      if (sdist < 18) {
+        const spiderSpeed = 6.2;
+        p.vx = (sdx / sdist) * spiderSpeed;
+        p.vz = (sdz / sdist) * spiderSpeed;
+      } else {
+        p.vx *= 0.9;
+        p.vz *= 0.9;
+      }
     }
     p.x += p.vx * dt; p.z += p.vz * dt; p.ttl -= dt;
     if (p.ttl <= 0 || Math.hypot(p.x, p.z) > ARENA_RADIUS + 1) { p.active = false; continue; }

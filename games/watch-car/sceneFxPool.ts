@@ -105,12 +105,9 @@ export class WatchSceneFxPool {
   private renderCarElectricFx(car: WatchCarState): void {
     if (car.railgunCharge > 0.04) {
       if (car.carId === 'blood') {
-        // Dark Glow 3s wavy crimson energy ripples around turret
-        const waveR = 1.15 + Math.sin(car.darkGlowWaveTimer * 12) * 0.45 + car.railgunCharge * 1.1;
-        this.chassisElectricFx.addChassisArcs(car.x, 1.45, car.z, waveR, 6);
-        if (Math.sin(car.darkGlowWaveTimer * 18) > 0.72) {
-          this.pulseBombFx.spawnEmpDome(car.x, 1.4, car.z, 0xef4444);
-        }
+        // Dark Glow crimson energy ripples tightly coiled around turret (no frame-spam EMP domes)
+        const waveR = 1.05 + Math.sin(car.darkGlowWaveTimer * 9) * 0.25 + car.railgunCharge * 0.65;
+        this.chassisElectricFx.addChassisArcs(car.x, 1.35, car.z, waveR, 5);
       } else {
         this.railgunBeamFx.renderChargeLightning(car.x, car.z, car.heading, car.railgunCharge);
       }
