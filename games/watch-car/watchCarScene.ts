@@ -68,18 +68,19 @@ export class WatchCarSceneManager {
     this.renderer.shadowMap.enabled = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.86;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0c1930);
-    this.scene.fog = new THREE.FogExp2(0x0c1930, 0.0075);
+    this.scene.background = new THREE.Color(0x091326);
+    this.scene.fog = new THREE.FogExp2(0x091326, 0.0082);
 
-    // Lightweight procedural studio environment reflections for glossy PBR car paint & chrome
+    // Balanced studio environment reflections without washing out particles
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
     this.envRT = pmrem.fromScene(roomEnv, 0.04);
     this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.72;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -88,10 +89,10 @@ export class WatchCarSceneManager {
     this.camera = new THREE.PerspectiveCamera(52, w / h, 0.5, 160);
     this.camera.position.set(0, 6.2, 22);
 
-    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.45);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.75);
+    const hemi = new THREE.HemisphereLight(0xf1f5f9, 0x1e293b, 0.85);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
     keyLight.position.set(18, 30, 20);
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.95);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.58);
     rimLight.position.set(-18, 14, -18);
     this.scene.add(hemi, keyLight, rimLight);
 
@@ -151,19 +152,16 @@ export class WatchCarSceneManager {
     rig.root.rotation.order = 'YXZ';
     rig.root.rotation.y = car.heading;
 
-    // Smooth steering angle from angular velocity + drift direction
     const yawRate = shortestAngleDiff(car.heading, kin.prevHeading) / safeDt;
     const rawSteer = THREE.MathUtils.clamp(yawRate * 0.22 + (car.isDrifting ? car.driftDir * 0.26 : 0), -0.42, 0.42);
     const blend = 1 - Math.exp(-12 * safeDt);
     kin.smoothSteer = THREE.MathUtils.lerp(kin.smoothSteer, rawSteer, blend);
 
-    // Smooth acceleration squat / braking dive
     const accel = (car.speed - kin.prevSpeed) / safeDt;
     const boosting = car.boostTimer > 0 || car.dragonTimer > 0;
     const targetPitch = THREE.MathUtils.clamp(-accel * 0.0045 + (boosting ? -0.075 : 0), -0.14, 0.11);
     kin.smoothPitch = THREE.MathUtils.lerp(kin.smoothPitch, targetPitch, 1 - Math.exp(-10 * safeDt));
 
-    // Realistic cornering roll + drift lean
     const targetRoll = THREE.MathUtils.clamp(
       -yawRate * Math.min(car.speed, 22) * 0.0038 + (car.isDrifting ? car.driftDir * 0.14 : 0),
       -0.22,
@@ -173,7 +171,6 @@ export class WatchCarSceneManager {
 
     rig.root.rotation.z = car.tiltAngle + kin.smoothRoll;
 
-    // Spin wheels & pivot front wheels for steering
     const wheelSpin = car.speed * dt * 2.4;
     for (let i = 0; i < rig.wheels.length; i++) {
       rig.wheels[i].rotation.x += wheelSpin;
@@ -185,7 +182,6 @@ export class WatchCarSceneManager {
 
     updateCarWeaponsRig(rig.weapons, car, dt);
 
-    // Dynamic chassis suspension bounce & idle engine breathing
     const idleBreath = Math.sin(kin.animTime * 4.2) * 0.014;
     const roadBounce = Math.abs(car.speed) > 1 ? Math.sin(kin.animTime * (8 + Math.abs(car.speed) * 0.5)) * 0.022 : 0;
     const hitShake = car.hitFlashTimer > 0 ? Math.sin(car.hitFlashTimer * 60) * 0.09 : 0;
@@ -194,7 +190,6 @@ export class WatchCarSceneManager {
     rig.bodyGroup.rotation.z = -car.hitRecoilX * 0.32;
     rig.bodyGroup.position.y = idleBreath + roadBounce + hitShake;
 
-    // Dynamic twin exhaust flame cones
     const flameActive = boosting || Math.abs(car.speed) > 10 || car.railgunFireTimer > 0;
     for (let i = 0; i < rig.exhaustFlames.length; i++) {
       const flame = rig.exhaustFlames[i];
@@ -206,10 +201,9 @@ export class WatchCarSceneManager {
       }
     }
 
-    // Reactive underglow intensity
-    const baseGlow = boosting ? 0.88 : car.railgunCharge > 0 ? 0.75 : 0.44;
-    const glowPulse = Math.sin(kin.animTime * (boosting ? 14 : 3.2)) * 0.1;
-    rig.underglowMat.opacity = THREE.MathUtils.clamp(baseGlow + glowPulse + (car.hitFlashTimer > 0 ? 0.25 : 0), 0.25, 0.98);
+    const baseGlow = boosting ? 0.72 : car.railgunCharge > 0 ? 0.6 : 0.34;
+    const glowPulse = Math.sin(kin.animTime * (boosting ? 14 : 3.2)) * 0.08;
+    rig.underglowMat.opacity = THREE.MathUtils.clamp(baseGlow + glowPulse + (car.hitFlashTimer > 0 ? 0.2 : 0), 0.2, 0.88);
 
     if (rig.currentExpression !== car.expression) {
       rig.currentExpression = car.expression;

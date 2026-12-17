@@ -239,7 +239,7 @@ export default function WatchCar3D({ onExitToLobby }: WatchCar3DProps) {
         );
 
         for (let i = 0; i < world.pendingAudio.length; i++) {
-          watchCarAudio.playEvent(world.pendingAudio[i]);
+          watchCarAudio.playEvent(world.pendingAudio[i], world.player.carId);
         }
       }
 

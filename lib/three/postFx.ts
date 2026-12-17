@@ -43,10 +43,11 @@ export class AdaptivePostFx {
         multisampling: 0,
       });
       const renderPass = new pp.RenderPass(this.scene, this.camera);
+      // High threshold & subtle intensity keeps particles, sparks, and car details crisp
       const bloom = new pp.BloomEffect({
-        luminanceThreshold: 0.72,
-        luminanceSmoothing: 0.2,
-        intensity: 0.58,
+        luminanceThreshold: 1.05,
+        luminanceSmoothing: 0.14,
+        intensity: 0.28,
         mipmapBlur: true,
       });
       const effectPass = new pp.EffectPass(this.camera, bloom);

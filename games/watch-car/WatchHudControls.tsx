@@ -1,11 +1,31 @@
 'use client';
 
 import React, { useRef } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, Flame, Shield, Sparkles, Zap } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Bomb,
+  Bug,
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Disc,
+  Flame,
+  Orbit,
+  Radiation,
+  Rocket,
+  RotateCw,
+  Shield,
+  Sparkles,
+  Sun,
+  Wind,
+  Zap,
+} from 'lucide-react';
 import { GameActionButton } from '@/components/VirtualGamepad';
 import { WATCH_CARS, WATCH_SKILLS } from './constants';
-import { SkillId, SkillVariant, WatchBattleSnapshot, WatchControlMode } from './types';
-import { WatchSkillIcon } from './WatchGuideModal';
+import { SkillId, SkillVariant, WatchBattleSnapshot, WatchCarId, WatchControlMode } from './types';
 
 interface WatchHudControlsProps {
   snapshot: WatchBattleSnapshot;
@@ -17,6 +37,64 @@ interface WatchHudControlsProps {
   onFireTap: () => void;
   onFireHoldChange: (held: boolean) => void;
   onQuickAttack: () => void;
+}
+
+const CAR_SKILL_SHORT_LABELS: Record<WatchCarId, Record<SkillId, string>> = {
+  bluewill: {
+    laser: 'পালস',
+    pulse: 'বম্ব',
+    booster: 'উইন্ড',
+    shield: 'স্পিন',
+    railgun: 'রেলগান',
+    dragon: 'ড্রাগন',
+  },
+  avan: {
+    laser: 'ক্যানন',
+    pulse: 'মিসাইল',
+    booster: 'রোপ',
+    shield: 'জাম্প',
+    railgun: 'ফায়ারবল',
+    dragon: 'ফায়ারবার্ড',
+  },
+  blood: {
+    laser: 'স্ক্রু',
+    pulse: 'স্পাইডার',
+    booster: 'বুস্টার',
+    shield: 'শিল্ড',
+    railgun: 'ডার্ক গ্লো',
+    dragon: 'ফ্যান্টম',
+  },
+};
+
+function CarWeaponIcon({ carId, skillId, className }: { carId: WatchCarId; skillId: SkillId; className?: string }) {
+  if (carId === 'bluewill') {
+    switch (skillId) {
+      case 'laser': return <Zap className={className} />;
+      case 'pulse': return <Bomb className={className} />;
+      case 'booster': return <Wind className={className} />;
+      case 'shield': return <RotateCw className={className} />;
+      case 'railgun': return <Crosshair className={className} />;
+      case 'dragon': return <Sparkles className={className} />;
+    }
+  }
+  if (carId === 'avan') {
+    switch (skillId) {
+      case 'laser': return <Crosshair className={className} />;
+      case 'pulse': return <Rocket className={className} />;
+      case 'booster': return <Flame className={className} />;
+      case 'shield': return <RotateCw className={className} />;
+      case 'railgun': return <Sun className={className} />;
+      case 'dragon': return <Sparkles className={className} />;
+    }
+  }
+  switch (skillId) {
+    case 'laser': return <Disc className={className} />;
+    case 'pulse': return <Bug className={className} />;
+    case 'booster': return <Orbit className={className} />;
+    case 'shield': return <Shield className={className} />;
+    case 'railgun': return <Radiation className={className} />;
+    case 'dragon': return <Sparkles className={className} />;
+  }
 }
 
 export function WatchHudControls({
@@ -32,6 +110,7 @@ export function WatchHudControls({
 }: WatchHudControlsProps) {
   const { player, clashPrompt, counterWindow } = snapshot;
   const playerProfile = WATCH_CARS[player.carId];
+  const carLabels = CAR_SKILL_SHORT_LABELS[player.carId];
   const gestureRef = useRef<{ x: number; y: number; t: number } | null>(null);
 
   const handleCoreDown = (e: React.PointerEvent) => {
@@ -61,6 +140,20 @@ export function WatchHudControls({
       onTriggerSkill('laser', 'tap');
     }
   };
+
+  const carRingColor =
+    player.carId === 'avan'
+      ? 'border-orange-400/65 text-orange-200'
+      : player.carId === 'blood'
+        ? 'border-rose-500/65 text-rose-200'
+        : 'border-sky-400/65 text-sky-200';
+
+  const carFillBg =
+    player.carId === 'avan'
+      ? 'bg-orange-400/20'
+      : player.carId === 'blood'
+        ? 'bg-rose-500/20'
+        : 'bg-sky-400/20';
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2.5 sm:p-4">
@@ -112,40 +205,41 @@ export function WatchHudControls({
         )}
       </div>
 
-      {/* Right Thumb: Gesture Combat Core + Quick Skills + Gas/Brake */}
+      {/* Right Thumb: Car-Specific Weapon Buttons + Fire Controls + Gas/Brake */}
       <div className="pointer-events-auto flex flex-col items-end gap-2" style={{ touchAction: 'none' }}>
         <div className="flex items-center gap-1.5">
-          {/* Primary Gesture Core: Tap=Burst, Hold=Heavy, Swipe L/R=Tilt Dodge */}
           <button
             type="button"
             onPointerDown={handleCoreDown}
             onPointerUp={handleCoreUp}
-            className="flex h-12 items-center gap-1.5 rounded-2xl border-2 border-sky-400/70 bg-sky-500/20 px-3 text-xs font-extrabold text-sky-100 shadow-lg active:scale-95"
+            className={`flex h-11 items-center gap-1.5 rounded-xl border-2 bg-slate-950/80 px-2.5 text-[11px] font-extrabold shadow-lg active:scale-95 ${carRingColor}`}
             title="ট্যাপ = প্রাইমারি, হোল্ড = হেভি, সোয়াইপ = ডজ"
           >
-            <Zap className="h-4 w-4 text-sky-300" />
-            <span>ট্যাপ/হোল্ড/সোয়াইপ</span>
+            <CarWeaponIcon carId={player.carId} skillId="laser" className="h-4 w-4" />
+            <span>{carLabels.laser} / {carLabels.railgun}</span>
           </button>
           <button
             type="button"
             onPointerDown={(e) => { e.preventDefault(); onTriggerSkill('shield', 'tap'); }}
-            className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-400/60 bg-slate-950/85 text-emerald-300 active:scale-95"
-            aria-label="গার্ড বা এভেইড"
+            className="flex h-11 items-center gap-1 rounded-xl border border-emerald-400/60 bg-slate-950/85 px-2.5 text-[11px] font-bold text-emerald-300 active:scale-95"
+            aria-label={playerProfile.skills.shield.nameBn}
           >
-            <Shield className="h-5 w-5" />
+            <CarWeaponIcon carId={player.carId} skillId="shield" className="h-4 w-4" />
+            <span>{carLabels.shield}</span>
           </button>
           {player.powerCoin >= 100 && (
             <button
               type="button"
               onPointerDown={(e) => { e.preventDefault(); onTriggerSkill('dragon', 'special'); }}
-              className="flex h-12 items-center gap-1 rounded-2xl border-2 border-amber-300 bg-amber-500/30 px-3 text-xs font-black text-amber-200 shadow-[0_0_18px_rgba(250,204,21,0.55)] active:scale-95"
+              className="flex h-11 items-center gap-1 rounded-xl border-2 border-amber-300 bg-amber-500/30 px-2.5 text-xs font-black text-amber-200 shadow-[0_0_18px_rgba(250,204,21,0.55)] active:scale-95"
             >
               <Sparkles className="h-4 w-4" />
-              <span>কয়েন!</span>
+              <span>{carLabels.dragon}!</span>
             </button>
           )}
         </div>
 
+        {/* Distinct Car-Specific Weapon Cards with Icon + Clear Label */}
         <div className="flex flex-wrap justify-end gap-1.5">
           {WATCH_SKILLS.map((skill, idx) => {
             const cd = player.cooldowns[skill.id];
@@ -174,16 +268,16 @@ export function WatchHudControls({
                 : player.gunPhase === 'ready'
                   ? `${player.gunAmmo}/7`
                   : player.gunPhase === 'closing'
-                    ? 'ক্লোজ'
+                    ? 'বন্ধ'
                     : cd > 0
-                      ? `${cd.toFixed(1)}`
+                      ? `${cd.toFixed(1)}s`
                       : `${idx + 1}`
               : isMicroPod
                 ? `${player.microMissileAmmo}/4`
                 : isArmed
-                  ? 'রেডি'
+                  ? 'রেডি!'
                   : cd > 0 && !isDragon
-                    ? `${cd.toFixed(1)}`
+                    ? `${cd.toFixed(1)}s`
                     : `${idx + 1}`;
             return (
               <button
@@ -193,19 +287,22 @@ export function WatchHudControls({
                 onPointerDown={(e) => { e.preventDefault(); if (ready) onTriggerSkill(skill.id, 'tap'); }}
                 title={`${spec.nameBn} (${skill.keyHint})`}
                 aria-label={spec.nameBn}
-                className={`relative flex h-10 w-10 flex-col items-center justify-center overflow-hidden rounded-xl border transition active:scale-95 ${
+                className={`relative flex h-14 min-w-[64px] flex-col items-center justify-center overflow-hidden rounded-xl border px-2 transition active:scale-95 ${
                   isArmed
-                    ? 'border-amber-300 bg-sky-500/35 text-white shadow-[0_0_12px_rgba(250,204,21,0.45)]'
+                    ? 'border-amber-300 bg-slate-900/95 text-white shadow-[0_0_12px_rgba(250,204,21,0.5)]'
                     : ready
                       ? isDragon
-                        ? 'border-amber-300 bg-amber-500/25 text-amber-200'
-                        : 'border-sky-400/55 bg-slate-950/80 text-sky-200'
+                        ? 'border-amber-300 bg-amber-500/20 text-amber-200'
+                        : `bg-slate-950/85 ${carRingColor}`
                       : 'border-white/10 bg-slate-950/60 text-slate-500'
                 }`}
               >
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-sky-400/15" style={{ height: `${pct}%` }} />
-                <WatchSkillIcon id={skill.id} className="relative z-10 h-4 w-4" />
-                <span className="relative z-10 text-[9px] font-bold tabular-nums opacity-80">{badgeText}</span>
+                <div className={`pointer-events-none absolute inset-x-0 bottom-0 ${isDragon ? 'bg-amber-400/20' : carFillBg}`} style={{ height: `${pct}%` }} />
+                <CarWeaponIcon carId={player.carId} skillId={skill.id} className="relative z-10 h-4 w-4" />
+                <span className="relative z-10 mt-0.5 text-[10px] font-extrabold leading-tight whitespace-nowrap">
+                  {carLabels[skill.id]}
+                </span>
+                <span className="relative z-10 text-[9px] font-semibold tabular-nums opacity-80">{badgeText}</span>
               </button>
             );
           })}
@@ -235,7 +332,7 @@ export function WatchHudControls({
               onPointerUp={(e) => { e.preventDefault(); onFireHoldChange(false); }}
               onPointerCancel={() => onFireHoldChange(false)}
               onPointerLeave={() => onFireHoldChange(false)}
-              className={`flex h-11 min-w-[116px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-xs font-black transition active:scale-95 ${
+              className={`flex h-11 min-w-[128px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 text-xs font-black transition active:scale-95 ${
                 player.armedWeapon !== 'none'
                   ? 'border-rose-400 bg-rose-500/30 text-white shadow-[0_0_16px_rgba(244,63,94,0.5)]'
                   : 'border-white/15 bg-slate-950/70 text-slate-500'
@@ -244,8 +341,8 @@ export function WatchHudControls({
               <Flame className="h-4 w-4" />
               <span>
                 {player.armedWeapon === 'none'
-                  ? 'ফায়ার (লক)'
-                  : `ফায়ার: ${playerProfile.skills[player.armedWeapon].nameBn}`}
+                  ? 'ফায়ার (অস্ত্র বাছুন)'
+                  : `ফায়ার: ${carLabels[player.armedWeapon]}`}
               </span>
             </button>
           </div>
@@ -253,8 +350,8 @@ export function WatchHudControls({
 
         {controlMode === 'direct' && (
           <div className="flex items-center gap-2.5">
-            <GameActionButton label="ব্রেক" iconOnly icon={<ArrowDown className="h-6 w-6" />} badge="S" onHoldChange={(held) => onTouchDriveChange('brake', held)} className="h-14 w-16 rounded-2xl border-rose-400/50 bg-slate-950/85 text-rose-200" />
-            <GameActionButton label="গ্যাস" iconOnly variant="success" icon={<ArrowUp className="h-6 w-6" />} badge="W" onHoldChange={(held) => onTouchDriveChange('gas', held)} className="h-14 w-20 rounded-2xl" />
+            <GameActionButton label="ব্রেক" iconOnly icon={<ArrowDown className="h-6 w-6" />} badge="S" onHoldChange={(held) => onTouchDriveChange('brake', held)} className="h-14 w-16 rounded-2xl border-rose-400/50 bg-slate-950/85" />
+            <GameActionButton label="গ্যাস" iconOnly icon={<ArrowUp className="h-6 w-6" />} badge="W" onHoldChange={(held) => onTouchDriveChange('gas', held)} className="h-14 w-16 rounded-2xl border-emerald-400/50 bg-slate-950/85" />
           </div>
         )}
       </div>

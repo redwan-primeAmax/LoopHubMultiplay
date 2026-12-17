@@ -1,8 +1,7 @@
 import { ManagedHowlerBank } from '@/lib/audio/howlerAudio';
-import { AudioEventKind } from './types';
+import { AudioEventKind, WatchCarId } from './types';
 
-// Optional custom voice-callout filenames under /audio/watch-car/ (user-provided MP3/WAV/OGG).
-// When present, they play automatically alongside the synthesized weapon SFX.
+// Optional per-car aggressive voice-callout filenames under /audio/watch-car/<carId>/
 const VOICE_CALLOUT_FILES: Partial<Record<AudioEventKind, string>> = {
   laser: 'laser.mp3',
   pulse: 'pulse.mp3',
@@ -21,8 +20,8 @@ function getVoiceBaseUrl(): string {
 class WatchCarAudio {
   private ctx: AudioContext | null = null;
   private readonly voiceBank = new ManagedHowlerBank();
-  private readonly checkedClips = new Map<AudioEventKind, boolean>();
-  private readonly pendingChecks = new Set<AudioEventKind>();
+  private readonly checkedClips = new Map<string, boolean>();
+  private readonly pendingChecks = new Set<string>();
   public muted = false;
   public voiceMuted = false;
 
@@ -41,38 +40,61 @@ class WatchCarAudio {
     return this.ctx;
   }
 
-  private tryPlayVoiceCallout(ev: AudioEventKind): void {
+  private tryPlayVoiceClip(cacheKey: string, url: string, fallbackUrl?: string): void {
+    const cached = this.checkedClips.get(cacheKey);
+    if (cached === true) {
+      this.voiceBank.play(cacheKey);
+      return;
+    }
+    if (cached === false) {
+      if (fallbackUrl) {
+        const fbKey = `fb:${fallbackUrl}`;
+        this.tryPlayVoiceClip(fbKey, fallbackUrl);
+      }
+      return;
+    }
+    if (this.pendingChecks.has(cacheKey)) return;
+
+    this.pendingChecks.add(cacheKey);
+    fetch(url, { method: 'HEAD' })
+      .then((res) => {
+        if (res.ok) {
+          this.checkedClips.set(cacheKey, true);
+          this.voiceBank.register(cacheKey, url, { volume: 0.94 });
+          if (!this.muted && !this.voiceMuted) {
+            this.voiceBank.play(cacheKey);
+          }
+        } else {
+          this.checkedClips.set(cacheKey, false);
+          if (fallbackUrl) {
+            this.tryPlayVoiceClip(`fb:${fallbackUrl}`, fallbackUrl);
+          }
+        }
+      })
+      .catch(() => {
+        this.checkedClips.set(cacheKey, false);
+        if (fallbackUrl) {
+          this.tryPlayVoiceClip(`fb:${fallbackUrl}`, fallbackUrl);
+        }
+      })
+      .finally(() => {
+        this.pendingChecks.delete(cacheKey);
+      });
+  }
+
+  private tryPlayVoiceCallout(ev: AudioEventKind, carId?: WatchCarId): void {
     if (this.muted || this.voiceMuted || typeof window === 'undefined') return;
     const file = VOICE_CALLOUT_FILES[ev];
     if (!file) return;
 
-    const cached = this.checkedClips.get(ev);
-    if (cached === true) {
-      this.voiceBank.play(ev);
-      return;
+    const base = getVoiceBaseUrl();
+    const fallbackUrl = `${base}/${file}`;
+    if (carId) {
+      const carUrl = `${base}/${carId}/${file}`;
+      this.tryPlayVoiceClip(`${carId}:${ev}`, carUrl, fallbackUrl);
+    } else {
+      this.tryPlayVoiceClip(`fb:${fallbackUrl}`, fallbackUrl);
     }
-    if (cached === false || this.pendingChecks.has(ev)) return;
-
-    const url = `${getVoiceBaseUrl()}/${file}`;
-    this.pendingChecks.add(ev);
-    fetch(url, { method: 'HEAD' })
-      .then((res) => {
-        if (res.ok) {
-          this.checkedClips.set(ev, true);
-          this.voiceBank.register(ev, url, { volume: 0.92 });
-          if (!this.muted && !this.voiceMuted) {
-            this.voiceBank.play(ev);
-          }
-        } else {
-          this.checkedClips.set(ev, false);
-        }
-      })
-      .catch(() => {
-        this.checkedClips.set(ev, false);
-      })
-      .finally(() => {
-        this.pendingChecks.delete(ev);
-      });
   }
 
   public setMuted(next: boolean): void {
@@ -80,8 +102,8 @@ class WatchCarAudio {
     this.voiceBank.setMuted(next || this.voiceMuted);
   }
 
-  public playEvent(ev: AudioEventKind): void {
-    this.tryPlayVoiceCallout(ev);
+  public playEvent(ev: AudioEventKind, carId?: WatchCarId): void {
+    this.tryPlayVoiceCallout(ev, carId);
     switch (ev) {
       case 'laser': this.playLaser(); break;
       case 'pulse': this.playPulse(); break;
