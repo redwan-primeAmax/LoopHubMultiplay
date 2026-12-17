@@ -104,7 +104,9 @@ export interface CarWeaponsRig {
   rainPod: BlueRainPodRig;
   spinDefense: SpinDefenseRig;
   windDragon: WindDragonRig;
-  drills: THREE.Mesh[];
+  drills: THREE.Group[];
+  avanCanopyLid: THREE.Group | null;
+  bloodSpoilerTurret: THREE.Group | null;
   glbPrimaryRoof: THREE.Group;
   glbSideLeft: THREE.Group;
   glbSideRight: THREE.Group;
@@ -158,7 +160,9 @@ export function attachCarWeapons(
     glbWheelDrillsR
   );
 
-  const drills: THREE.Mesh[] = [];
+  const drills: THREE.Group[] = [];
+  let avanCanopyLid: THREE.Group | null = null;
+  let bloodSpoilerTurret: THREE.Group | null = null;
   const animRoof: GlbAnimController[] = [];
   const animSide: GlbAnimController[] = [];
   const animBooster: GlbAnimController[] = [];
@@ -203,6 +207,27 @@ export function attachCarWeapons(
       position: [0, 0.22, 0],
       onAttached: (inst) => bindGlbAnimations(inst, animBooster),
     });
+
+    // Cartoon-accurate Avan S2 Ep4 lifted dark glass canopy shield lid above the red roof cannon
+    avanCanopyLid = new THREE.Group();
+    avanCanopyLid.position.set(0, 1.56, -0.05);
+    const lidGeo = new THREE.BoxGeometry(1.18, 0.07, 1.12);
+    const lidMat = new THREE.MeshPhysicalMaterial({
+      color: 0x111827,
+      metalness: 0.25,
+      roughness: 0.08,
+      clearcoat: 1.0,
+    });
+    const lidMesh = new THREE.Mesh(lidGeo, lidMat);
+    const hingeGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.28, 12);
+    hingeGeo.rotateZ(Math.PI / 2);
+    const hingeMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.55, roughness: 0.25 });
+    const hingeMesh = new THREE.Mesh(hingeGeo, hingeMat);
+    hingeMesh.position.set(0, -0.22, -0.18);
+    avanCanopyLid.add(lidMesh, hingeMesh);
+    avanCanopyLid.visible = false;
+    bodyGroup.add(avanCanopyLid);
+    disposables.push(lidGeo, lidMat, hingeGeo, hingeMat);
   } else {
     // Blood
     attachWeaponGlbModel('blood_dark_glow.glb', glbPrimaryRoof, 1.35, 0x3f3f46, 0xef4444, 0.28, disposables, {
@@ -224,17 +249,62 @@ export function attachCarWeapons(
       onAttached: (inst) => bindGlbAnimations(inst, animDrills),
     });
 
-    // Procedural fallback/accent drills for wheel hubs
-    const drillGeo = new THREE.ConeGeometry(0.16, 0.56, 8);
-    drillGeo.rotateZ(Math.PI / 2);
-    disposables.push(drillGeo);
-    for (const [sx, sz] of [[-1, 1.15], [1, 1.15], [-1, -1.15], [1, -1.15]] as const) {
-      const d = new THREE.Mesh(drillGeo, glowMat);
-      d.position.set(sx * 1.18, 0.42, sz);
-      d.rotation.z = sx > 0 ? 0 : Math.PI;
-      bodyGroup.add(d);
-      drills.push(d);
+    // Cartoon-accurate Blood S2 Ep4 cylindrical red-glowing serrated drill drums + silver disc caps
+    const drumGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.44, 12);
+    drumGeo.rotateZ(Math.PI / 2);
+    const toothRingGeo = new THREE.TorusGeometry(0.28, 0.045, 6, 12);
+    toothRingGeo.rotateY(Math.PI / 2);
+    const capGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.055, 16);
+    capGeo.rotateZ(Math.PI / 2);
+    const redCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      emissive: 0xff2a00,
+      emissiveIntensity: 1.4,
+      metalness: 0.4,
+      roughness: 0.25,
+    });
+    const silverCapMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.88,
+      roughness: 0.16,
+    });
+    disposables.push(drumGeo, toothRingGeo, capGeo, redCoreMat, silverCapMat);
+
+    for (const [sx, sz] of [[-1, 1.12], [1, 1.12], [-1, -1.08], [1, -1.08]] as const) {
+      const drillGroup = new THREE.Group();
+      const drum = new THREE.Mesh(drumGeo, redCoreMat);
+      drillGroup.add(drum);
+      for (const tx of [-0.14, 0, 0.14]) {
+        const ring = new THREE.Mesh(toothRingGeo, glowMat);
+        ring.position.x = tx;
+        drillGroup.add(ring);
+      }
+      const cap = new THREE.Mesh(capGeo, silverCapMat);
+      cap.position.x = sx * 0.24;
+      drillGroup.add(cap);
+      drillGroup.position.set(sx * 1.12, 0.41, sz);
+      drillGroup.visible = false;
+      bodyGroup.add(drillGroup);
+      drills.push(drillGroup);
     }
+
+    // Cartoon-accurate Blood S1 Ep1 lifting rear spoiler hydraulic turret with red LED slit bar
+    bloodSpoilerTurret = new THREE.Group();
+    bloodSpoilerTurret.position.set(0, 0.9, -1.42);
+    const shaftGeo = new THREE.CylinderGeometry(0.08, 0.095, 0.72, 12);
+    const shaft = new THREE.Mesh(shaftGeo, silverCapMat);
+    shaft.position.y = 0.25;
+    const emitterGeo = new THREE.BoxGeometry(0.32, 0.34, 0.46);
+    const emitterMat = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.55, roughness: 0.32 });
+    const emitter = new THREE.Mesh(emitterGeo, emitterMat);
+    emitter.position.set(0, 0.58, 0.06);
+    const slitGeo = new THREE.BoxGeometry(0.46, 0.045, 0.05);
+    const slitBar = new THREE.Mesh(slitGeo, redCoreMat);
+    slitBar.position.set(0, 0.8, 0.18);
+    bloodSpoilerTurret.add(shaft, emitter, slitBar);
+    bloodSpoilerTurret.visible = false;
+    bodyGroup.add(bloodSpoilerTurret);
+    disposables.push(shaftGeo, emitterGeo, emitterMat, slitGeo);
   }
 
   return {
@@ -245,6 +315,8 @@ export function attachCarWeapons(
     spinDefense,
     windDragon,
     drills,
+    avanCanopyLid,
+    bloodSpoilerTurret,
     glbPrimaryRoof,
     glbSideLeft,
     glbSideRight,
@@ -288,8 +360,8 @@ export function updateCarWeaponsRig(
       const recoil = pulseFlash > 0 ? -0.16 * pulseFlash : 0;
       rig.glbSideLeft.position.set(-1.12 - 0.35 * car.sideBayOpen, 0.7, 0.25 + recoil);
       rig.glbSideRight.position.set(1.12 + 0.35 * car.sideBayOpen, 0.7, 0.25 + recoil);
-      rig.glbSideLeft.scale.setScalar(car.sideBayOpen);
-      rig.glbSideRight.scale.setScalar(car.sideBayOpen);
+      rig.glbSideLeft.scale.setScalar(Math.max(0.25, car.sideBayOpen));
+      rig.glbSideRight.scale.setScalar(Math.max(0.25, car.sideBayOpen));
     }
 
     rig.glbBoosterOrRing.visible = boosting;
@@ -319,6 +391,15 @@ export function updateCarWeaponsRig(
     rig.glbDomePod.visible = fireballActive;
     if (fireballActive) {
       rig.glbDomePod.position.z = car.railgunFireTimer > 0.25 ? -0.18 : 0;
+    }
+
+    if (rig.avanCanopyLid) {
+      rig.avanCanopyLid.visible = steelCannonActive || fireballActive;
+      rig.avanCanopyLid.rotation.x = THREE.MathUtils.lerp(
+        rig.avanCanopyLid.rotation.x,
+        rig.avanCanopyLid.visible ? -0.32 : 0,
+        1 - Math.exp(-10 * Math.max(0.001, dt))
+      );
     }
 
     const spinActive = car.dodgeTimer > 0 || car.boostTimer > 0;
@@ -353,9 +434,21 @@ export function updateCarWeaponsRig(
 
     for (let i = 0; i < rig.drills.length; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const extend = drillActive ? 0.36 : 0;
-      rig.drills[i].position.x = side * (1.18 + extend);
-      rig.drills[i].rotation.x += dt * 20;
+      rig.drills[i].visible = drillActive;
+      if (drillActive) {
+        rig.drills[i].position.x = side * 1.38;
+        rig.drills[i].rotation.x += dt * 24;
+      }
+    }
+
+    if (rig.bloodSpoilerTurret) {
+      const liftActive = railgunOpen > 0.1 || boosting;
+      rig.bloodSpoilerTurret.visible = liftActive;
+      rig.bloodSpoilerTurret.position.y = THREE.MathUtils.lerp(
+        rig.bloodSpoilerTurret.position.y,
+        liftActive ? 1.18 : 0.85,
+        1 - Math.exp(-10 * Math.max(0.001, dt))
+      );
     }
   }
 
