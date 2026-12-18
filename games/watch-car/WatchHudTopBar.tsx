@@ -33,9 +33,13 @@ export function WatchHudTopBar({
           <span className="truncate">{player.name}</span>
           <span className="tabular-nums text-sky-300">{Math.ceil(player.hp)}</span>
         </div>
-        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+        <div className="relative mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-800/95 ring-1 ring-white/10">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300 transition-[width] duration-150"
+            className="absolute inset-y-0 left-0 rounded-full bg-amber-300/80 transition-[width] duration-700 ease-out"
+            style={{ width: `${Math.max(0, (player.hp / player.maxHp) * 100)}%` }}
+          />
+          <div
+            className="relative h-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-300 to-sky-200 transition-[width] duration-100"
             style={{ width: `${Math.max(0, (player.hp / player.maxHp) * 100)}%` }}
           />
         </div>
@@ -107,8 +111,15 @@ export function WatchHudTopBar({
           <span className="tabular-nums text-rose-300">{Math.ceil(rival.hp)}</span>
           <span className="truncate">{rival.name} (AI)</span>
         </div>
-        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-          <div className="ml-auto h-full rounded-full bg-gradient-to-l from-rose-500 to-orange-400 transition-[width] duration-150" style={{ width: `${Math.max(0, (rival.hp / rival.maxHp) * 100)}%` }} />
+        <div className="relative mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-800/95 ring-1 ring-white/10">
+          <div
+            className="absolute inset-y-0 right-0 rounded-full bg-amber-300/80 transition-[width] duration-700 ease-out"
+            style={{ width: `${Math.max(0, (rival.hp / rival.maxHp) * 100)}%` }}
+          />
+          <div
+            className="relative ml-auto h-full rounded-full bg-gradient-to-l from-rose-500 via-orange-400 to-amber-300 transition-[width] duration-100"
+            style={{ width: `${Math.max(0, (rival.hp / rival.maxHp) * 100)}%` }}
+          />
         </div>
         <div className="mt-1.5 flex items-center justify-end gap-2 text-[10px] text-rose-300/80">
           <span className="tabular-nums">EN {Math.floor(rival.energy)}</span>

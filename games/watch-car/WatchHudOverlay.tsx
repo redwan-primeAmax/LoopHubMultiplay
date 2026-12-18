@@ -39,6 +39,13 @@ export default function WatchHudOverlay(props: WatchHudOverlayProps) {
   const showGuide = phase === 'guide' || guideOpen;
   return (
     <div className="pointer-events-none absolute inset-0 select-none overflow-hidden">
+      {phase === 'fighting' && player.hp / player.maxHp < 0.25 && (
+        <div
+          className="pointer-events-none absolute inset-0 animate-pulse border-2 border-rose-500/45 shadow-[inset_0_0_26px_rgba(244,63,94,0.28)]"
+          aria-hidden="true"
+        />
+      )}
+
       <WatchHudTopBar
         snapshot={snapshot}
         controlMode={controlMode}
@@ -65,22 +72,12 @@ export default function WatchHudOverlay(props: WatchHudOverlayProps) {
                 fill="#facc15"
               />
             )}
-            <circle
-              cx={(rival.x / ARENA_RADIUS) * 26}
-              cy={(rival.z / ARENA_RADIUS) * 26}
-              r="3.4"
-              fill={WATCH_CARS[rival.carId].accentHex}
-              stroke="#ffffff"
-              strokeWidth="0.9"
-            />
-            <circle
-              cx={(player.x / ARENA_RADIUS) * 26}
-              cy={(player.z / ARENA_RADIUS) * 26}
-              r="3.9"
-              fill={WATCH_CARS[player.carId].accentHex}
-              stroke="#facc15"
-              strokeWidth="1.2"
-            />
+            <g transform={`translate(${(rival.x / ARENA_RADIUS) * 25}, ${(rival.z / ARENA_RADIUS) * 25}) rotate(${(-rival.heading * 180) / Math.PI})`}>
+              <polygon points="0,4.8 -3.4,-3.2 0,-1.6 3.4,-3.2" fill={WATCH_CARS[rival.carId].accentHex} stroke="#ffffff" strokeWidth="0.7" />
+            </g>
+            <g transform={`translate(${(player.x / ARENA_RADIUS) * 25}, ${(player.z / ARENA_RADIUS) * 25}) rotate(${(-player.heading * 180) / Math.PI})`}>
+              <polygon points="0,5.2 -3.8,-3.4 0,-1.6 3.8,-3.4" fill={WATCH_CARS[player.carId].accentHex} stroke="#facc15" strokeWidth="0.9" />
+            </g>
           </svg>
         </div>
       )}

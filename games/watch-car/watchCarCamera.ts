@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ARENA_RADIUS } from './constants';
 import { normalizeAngle } from './enginePhysics';
 import { WatchBattleSnapshot } from './types';
 
@@ -47,6 +48,17 @@ export function stepAnimeCamera(
     return;
   }
 
+  if (snap.phase === 'victory' || snap.phase === 'defeat') {
+    const hero = snap.phase === 'victory' ? p : r;
+    const orbit = performance.now() * 0.00055;
+    _camPos.set(hero.x + Math.sin(orbit) * 8.2, 3.2, hero.z + Math.cos(orbit) * 8.2);
+    _camTarget.set(hero.x, 0.9, hero.z);
+    camera.position.lerp(_camPos, 1 - Math.exp(-4.5 * dt));
+    _smoothTarget.lerp(_camTarget, 1 - Math.exp(-6.5 * dt));
+    camera.lookAt(_smoothTarget);
+    return;
+  }
+
   // Smoothly damp camera heading behind the player car
   if (!_targetInitialized) {
     _camHeading = p.heading;
@@ -59,14 +71,24 @@ export function stepAnimeCamera(
   const fz = Math.cos(_camHeading);
 
   const trauma = Math.min(0.45, snap.cameraShake * snap.cameraShake);
-  const shakeX = trauma > 0.005 ? (Math.random() - 0.5) * trauma * 0.55 : 0;
-  const shakeY = trauma > 0.005 ? (Math.random() - 0.5) * trauma * 0.35 : 0;
+  const shakeT = performance.now() * 0.042;
+  const shakeX = trauma > 0.005 ? Math.sin(shakeT) * trauma * 0.42 : 0;
+  const shakeY = trauma > 0.005 ? Math.cos(shakeT * 1.37) * trauma * 0.26 : 0;
 
   const attackCam = p.railgunCharge > 0 || p.railgunFireTimer > 0;
   const zoom = attackCam ? 8.6 : 10.2;
   const camH = attackCam ? 4.2 : 4.9;
 
-  _camPos.set(p.x - fx * zoom + shakeX, camH + shakeY, p.z - fz * zoom);
+  const clashBlend = snap.clashPrompt.active ? 0.5 : 0;
+  const anchorX = p.x * (1 - clashBlend) + r.x * clashBlend;
+  const anchorZ = p.z * (1 - clashBlend) + r.z * clashBlend;
+  const rawX = anchorX - fx * (clashBlend ? 8.2 : zoom) + shakeX;
+  const rawZ = anchorZ - fz * (clashBlend ? 8.2 : zoom);
+  const camR = Math.hypot(rawX, rawZ);
+  const maxCamR = ARENA_RADIUS + 1.1;
+  const clampedX = camR > maxCamR ? (rawX / camR) * maxCamR : rawX;
+  const clampedZ = camR > maxCamR ? (rawZ / camR) * maxCamR : rawZ;
+  _camPos.set(clampedX, camH + shakeY, clampedZ);
   camera.position.lerp(_camPos, 1 - Math.exp(-9.0 * dt));
 
   const lookX = p.x + fx * 3.4;

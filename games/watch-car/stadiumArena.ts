@@ -199,10 +199,7 @@ function createLedRibbonTexture(): THREE.CanvasTexture {
 export function createStadiumArena(
   scene: THREE.Scene,
   segments: number
-): {
-  energyRing: THREE.Mesh;
-  dispose: () => void;
-} {
+): { energyRing: THREE.Mesh; ledTex: THREE.CanvasTexture; ledMat: THREE.MeshBasicMaterial; dispose: () => void } {
   const disposables: Array<{ dispose: () => void }> = [];
 
   // 1. Glossy Ice-Blue Circular Arena Floor with Giant Cyan H-Wing Emblem
@@ -357,8 +354,32 @@ export function createStadiumArena(
     scene.add(portal);
   }
 
+  // 8. Single-draw-call ambient night star/bokeh field around stadium skyline
+  const starCount = 96;
+  const starPositions = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const a = (i / starCount) * Math.PI * 2 + (i % 7) * 0.37;
+    const rad = ARENA_RADIUS + 18 + (i % 5) * 6.5;
+    starPositions[i * 3] = Math.cos(a) * rad;
+    starPositions[i * 3 + 1] = 10 + (i % 9) * 3.8;
+    starPositions[i * 3 + 2] = Math.sin(a) * rad;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+  const starMat = new THREE.PointsMaterial({
+    color: 0xe0f2fe,
+    size: 0.52,
+    transparent: true,
+    opacity: 0.65,
+    depthWrite: false,
+  });
+  scene.add(new THREE.Points(starGeo, starMat));
+  disposables.push(starGeo, starMat);
+
   return {
     energyRing,
+    ledTex,
+    ledMat,
     dispose: () => {
       disposables.forEach((d) => d.dispose());
     },

@@ -393,6 +393,8 @@ export function WatchCarPreview({ carId }: WatchCarPreviewProps) {
         Math.sin(d.pitch) * dist + 0.65,
         Math.cos(d.yaw) * cp * dist
       );
+      floorMat.color.setHex(WATCH_CARS[cs.carId].glowColor);
+      floorMat.opacity = 0.28 + Math.sin(now * 0.004) * 0.1;
       camera.lookAt(0, 0.58, 0.2);
       renderer.render(scene, camera);
     };

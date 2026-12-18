@@ -67,10 +67,25 @@ function drawFrontMaskExpression(
     ctx.roundRect(w - 106, 20, 66, eyeH, 8);
     ctx.fill();
 
+    const iy = 20 + eyeH * 0.55;
     ctx.fillStyle = eyeColor;
     ctx.beginPath();
-    ctx.arc(76, 20 + eyeH * 0.55, 9, 0, Math.PI * 2);
-    ctx.arc(w - 76, 20 + eyeH * 0.55, 9, 0, Math.PI * 2);
+    ctx.arc(76, iy, 9.5, 0, Math.PI * 2);
+    ctx.arc(w - 76, iy, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner dark pupil core
+    ctx.fillStyle = '#090f1d';
+    ctx.beginPath();
+    ctx.arc(76, iy, 4.4, 0, Math.PI * 2);
+    ctx.arc(w - 76, iy, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp anime specular glint dots
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(72.5, iy - 3.4, 2.2, 0, Math.PI * 2);
+    ctx.arc(w - 79.5, iy - 3.4, 2.2, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#0f172a';

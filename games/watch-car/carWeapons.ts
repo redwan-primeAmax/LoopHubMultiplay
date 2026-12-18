@@ -459,6 +459,9 @@ export function updateCarWeaponsRig(
         liftActive ? 1.18 : 0.85,
         1 - Math.exp(-10 * Math.max(0.001, dt))
       );
+      if (liftActive && rig.bloodSpoilerTurret.children[2]) {
+        rig.bloodSpoilerTurret.children[2].scale.x = 0.85 + Math.abs(Math.sin(performance.now() * 0.01)) * 0.35;
+      }
     }
   }
 

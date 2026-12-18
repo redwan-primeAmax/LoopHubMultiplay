@@ -15,6 +15,8 @@ export interface WatchCarRig {
   underglowMat: THREE.MeshBasicMaterial;
   weapons: CarWeaponsRig;
   windshieldMat: THREE.MeshBasicMaterial;
+  faceMesh: THREE.Mesh;
+  glowMat: THREE.MeshStandardMaterial;
   currentExpression: EyeExpression;
   eyeTextures: Record<EyeExpression, THREE.CanvasTexture>;
   dispose: () => void;
@@ -58,16 +60,33 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
   const disposables: Array<{ dispose: () => void }> = [];
   let isDisposed = false;
 
-  const shadowGeo = new THREE.CircleGeometry(1.98, 28);
+  const shadowGeo = new THREE.PlaneGeometry(3.8, 5.4);
   shadowGeo.rotateX(-Math.PI / 2);
+  let shadowTex: THREE.CanvasTexture | null = null;
+  if (typeof document !== 'undefined') {
+    const sc = document.createElement('canvas');
+    sc.width = sc.height = 128;
+    const sctx = sc.getContext('2d');
+    if (sctx) {
+      const grad = sctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(2,6,23,0.72)');
+      grad.addColorStop(0.55, 'rgba(2,6,23,0.34)');
+      grad.addColorStop(1, 'rgba(2,6,23,0)');
+      sctx.fillStyle = grad;
+      sctx.fillRect(0, 0, 128, 128);
+      shadowTex = new THREE.CanvasTexture(sc);
+      disposables.push(shadowTex);
+    }
+  }
   const shadowMat = new THREE.MeshBasicMaterial({
-    color: 0x020617,
+    color: shadowTex ? 0xffffff : 0x020617,
+    map: shadowTex ?? undefined,
     transparent: true,
-    opacity: 0.62,
+    opacity: shadowTex ? 0.92 : 0.56,
     depthWrite: false,
   });
   const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-  shadowMesh.scale.set(0.95, 1, 1.38);
+  shadowMesh.scale.set(1, 1, 1);
   shadowMesh.position.y = 0.025;
   root.add(shadowMesh);
   disposables.push(shadowGeo, shadowMat);
@@ -286,6 +305,8 @@ export function createWatchCarRig(carId: WatchCarId): WatchCarRig {
     underglowMat: underMat,
     weapons,
     windshieldMat,
+    faceMesh,
+    glowMat,
     currentExpression: 'determined',
     eyeTextures,
     dispose: () => {
