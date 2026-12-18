@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { ARENA_RADIUS, BOOST_PAD_COORDS, WATCH_CARS } from './constants';
 import { QualityPreset, SkillId, SkillVariant, WatchBattleSnapshot, WatchCarId, WatchControlMode } from './types';
 import { WatchGuideModal, WatchResultModal } from './WatchGuideModal';
 import { WatchHudControls } from './WatchHudControls';
@@ -36,22 +37,8 @@ export default function WatchHudOverlay(props: WatchHudOverlayProps) {
   const { snapshot, selectedCarId, controlMode, quality, muted, guideOpen } = props;
   const { player, rival, phase, lastSkillBanner, comboCount, intermissionTimer, round } = snapshot;
   const showGuide = phase === 'guide' || guideOpen;
-  const speedVignette = phase === 'fighting' && (player.boostTimer > 0 || player.dragonTimer > 0 || player.isDrifting);
-
   return (
     <div className="pointer-events-none absolute inset-0 select-none overflow-hidden">
-      {/* Anime Speed-Lines Radial Vignette */}
-      {speedVignette && (
-        <div
-          className="pointer-events-none absolute inset-0 opacity-45"
-          style={{
-            background: 'repeating-conic-gradient(from 0deg at 50% 50%, rgba(56,189,248,0.18) 0deg 2deg, transparent 2deg 12deg)',
-            maskImage: 'radial-gradient(circle, transparent 48%, black 90%)',
-            WebkitMaskImage: 'radial-gradient(circle, transparent 48%, black 90%)',
-          }}
-        />
-      )}
-
       <WatchHudTopBar
         snapshot={snapshot}
         controlMode={controlMode}
@@ -61,6 +48,42 @@ export default function WatchHudOverlay(props: WatchHudOverlayProps) {
         onToggleGuide={props.onToggleGuide}
         onToggleMute={props.onToggleMute}
       />
+
+      {phase === 'fighting' && !showGuide && (
+        <div className="pointer-events-none absolute right-2.5 top-14 hidden rounded-full border border-sky-400/35 bg-slate-950/70 p-1 shadow-lg backdrop-blur sm:block">
+          <svg width="74" height="74" viewBox="-32 -32 64 64" aria-label="Arena minimap">
+            <circle cx="0" cy="0" r="28" fill="rgba(15,23,42,0.72)" stroke="rgba(56,189,248,0.55)" strokeWidth="1.5" />
+            <circle cx="0" cy="0" r="10" fill="none" stroke="rgba(56,189,248,0.22)" strokeWidth="1" />
+            {BOOST_PAD_COORDS.map(([bx, bz], idx) => (
+              <circle key={idx} cx={(bx / ARENA_RADIUS) * 26} cy={(bz / ARENA_RADIUS) * 26} r="2.2" fill="#38bdf8" opacity="0.65" />
+            ))}
+            {snapshot.coinDrop.active && (
+              <circle
+                cx={(snapshot.coinDrop.x / ARENA_RADIUS) * 26}
+                cy={(snapshot.coinDrop.z / ARENA_RADIUS) * 26}
+                r="3.2"
+                fill="#facc15"
+              />
+            )}
+            <circle
+              cx={(rival.x / ARENA_RADIUS) * 26}
+              cy={(rival.z / ARENA_RADIUS) * 26}
+              r="3.4"
+              fill={WATCH_CARS[rival.carId].accentHex}
+              stroke="#ffffff"
+              strokeWidth="0.9"
+            />
+            <circle
+              cx={(player.x / ARENA_RADIUS) * 26}
+              cy={(player.z / ARENA_RADIUS) * 26}
+              r="3.9"
+              fill={WATCH_CARS[player.carId].accentHex}
+              stroke="#facc15"
+              strokeWidth="1.2"
+            />
+          </svg>
+        </div>
+      )}
 
       {comboCount >= 2 && phase === 'fighting' && (
         <div className="pointer-events-none mt-1 flex justify-center">

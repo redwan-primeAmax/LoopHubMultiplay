@@ -99,6 +99,10 @@ export function fireRailgunBeam(
 
   car.railgunFireTimer = 0.55;
   car.darkGlowWaveTimer = 0;
+  // Tactile recoil pushback on heavy beam release
+  car.vx -= fx * 6.5;
+  car.vz -= fz * 6.5;
+  car.hitRecoilZ = -0.35;
   car.expression = 'attack';
   car.expressionTimer = 0.9;
   // Blood's Dark Glow has a 2.0s cooldown after firing
@@ -262,6 +266,8 @@ export function fireGunBayShot(
 
   if (car.carId === 'avan') {
     const spd = variant === 'hold' ? 42 : 34;
+    car.vx -= fx * 2.4;
+    car.vz -= fz * 2.4;
     spawnProjectile(snap, car.id, car.carId, kind, car.x + fx * 2.0, car.z + fz * 2.0, car.heading, spd, dmg * 1.15, 0.72, 1.35, 2);
   } else if (car.carId === 'blood') {
     spawnProjectile(snap, car.id, car.carId, kind, car.x + fx * 1.9 + rx * 0.55, car.z + fz * 1.9 + rz * 0.55, car.heading - 0.04, 33, dmg * 0.6, 0.62, 1.15, 1);

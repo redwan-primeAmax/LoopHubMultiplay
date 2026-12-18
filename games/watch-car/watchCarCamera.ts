@@ -71,7 +71,7 @@ export function stepAnimeCamera(
 
   const lookX = p.x + fx * 3.4;
   const lookZ = p.z + fz * 3.4;
-  _camTarget.set(lookX * 0.9 + r.x * 0.1, 0.95, lookZ * 0.9 + r.z * 0.1);
+  _camTarget.set(lookX * 0.84 + r.x * 0.16, 0.95, lookZ * 0.84 + r.z * 0.16);
 
   if (!_targetInitialized) {
     _smoothTarget.copy(_camTarget);
@@ -84,10 +84,10 @@ export function stepAnimeCamera(
 
   const targetFov =
     p.boostTimer > 0 || p.dragonTimer > 0
-      ? 60
+      ? 56
       : attackCam
-        ? 48
-        : 52 + Math.min(5, p.speed * 0.14);
+        ? 50
+        : 52 + Math.min(3.5, p.speed * 0.09);
 
   if (Math.abs(camera.fov - targetFov) > 0.15) {
     camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6.0 * dt));

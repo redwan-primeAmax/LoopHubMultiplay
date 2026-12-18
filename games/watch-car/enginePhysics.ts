@@ -1,4 +1,4 @@
-import { ARENA_RADIUS, CAR_COLLISION_RADIUS, WATCH_CARS } from './constants';
+import { ARENA_RADIUS, BOOST_PAD_COORDS, CAR_COLLISION_RADIUS, WATCH_CARS } from './constants';
 import { applyDamage, computeDamageOutput, grantEnergy } from './engineCombat';
 import { fireRailgunBeam, spawnProjectile } from './engineSkills';
 import { SkillId, WatchBattleSnapshot, WatchCarState } from './types';
@@ -212,6 +212,17 @@ export function stepCarPhysics(
     grantEnergy(car, 12 * dt);
     car.boostFuel = Math.min(100, car.boostFuel + 10 * dt);
     if (car.driftTime > 0.5) car.consecutiveShots = 0;
+    if (Math.random() < dt * 7) {
+      snap.pendingEffects.push({
+        kind: 'spark',
+        x: car.x - Math.sin(car.heading) * 1.1,
+        y: 0.18,
+        z: car.z - Math.cos(car.heading) * 1.1,
+        heading: car.heading,
+        color: car.driftTime >= 1.65 ? 0xfacc15 : profile.glowColor,
+        scale: 0.65,
+      });
+    }
   } else if (car.isDrifting) {
     if (car.driftTime >= 0.75) {
       const tier2 = car.driftTime >= 1.65;
@@ -309,6 +320,58 @@ export function stepCarPhysics(
     if (dot > 0) {
       car.vx -= 1.35 * dot * nx;
       car.vz -= 1.35 * dot * nz;
+      if (dot > 5.5) {
+        snap.cameraShake = Math.max(snap.cameraShake, Math.min(0.45, dot * 0.025));
+        snap.pendingEffects.push({
+          kind: 'spark',
+          x: car.x + nx * 1.2,
+          y: 0.5,
+          z: car.z + nz * 1.2,
+          heading: car.heading,
+          color: 0xfacc15,
+          scale: 0.95,
+        });
+        snap.pendingAudio.push('hit');
+      }
+    }
+  }
+
+  // Boost pad surge reaction
+  for (let i = 0; i < BOOST_PAD_COORDS.length; i++) {
+    const [bx, bz] = BOOST_PAD_COORDS[i];
+    if (Math.hypot(car.x - bx, car.z - bz) < 2.65 && car.boostTimer < 0.45) {
+      car.boostTimer = 0.85;
+      car.boostFuel = Math.min(100, car.boostFuel + 18);
+      car.vx += nfx * 11;
+      car.vz += nfz * 11;
+      snap.pendingAudio.push('booster');
+      snap.pendingEffects.push({
+        kind: 'shockwave',
+        x: bx,
+        y: 0.25,
+        z: bz,
+        heading: car.heading,
+        color: 0x38bdf8,
+        scale: 1.35,
+      });
+      break;
+    }
+  }
+
+  // Low-HP damage spark feedback (<50% light, <25% frequent)
+  const hpRatio = car.maxHp > 0 ? car.hp / car.maxHp : 1;
+  if (hpRatio < 0.5) {
+    const sparkRate = hpRatio < 0.25 ? 4.2 : 1.6;
+    if (Math.random() < dt * sparkRate) {
+      snap.pendingEffects.push({
+        kind: 'spark',
+        x: car.x + (Math.random() - 0.5) * 1.1,
+        y: 0.65,
+        z: car.z + (Math.random() - 0.5) * 1.1,
+        heading: car.heading,
+        color: hpRatio < 0.25 ? 0xef4444 : 0x94a3b8,
+        scale: 0.55,
+      });
     }
   }
 }

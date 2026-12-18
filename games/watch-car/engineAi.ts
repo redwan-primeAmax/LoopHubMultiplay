@@ -1,4 +1,4 @@
-import { ARENA_RADIUS, OPENING_CHASE_LOCK_SEC, WATCH_CARS } from './constants';
+import { ARENA_RADIUS, BOOST_PAD_COORDS, OPENING_CHASE_LOCK_SEC, WATCH_CARS } from './constants';
 import { normalizeAngle, stepCarPhysics } from './enginePhysics';
 import { triggerSkillForCar } from './engineSkills';
 import { AiState, WatchBattleSnapshot, WatchCarState } from './types';
@@ -120,13 +120,26 @@ export function stepRivalAi(
       rival.aiStateTimer = 1.4;
     }
   } else {
-    // CHASE_AND_ORBIT / FEINT_AND_BAIT
-    const flank = dist > 16 ? 0.24 : Math.sin(snap.roundElapsed * 1.4) * 0.55;
-    const orbitHeading = normalizeAngle(angleToPlayer + flank);
-    targetX = rival.x + Math.sin(orbitHeading) * 12;
-    targetZ = rival.z + Math.cos(orbitHeading) * 12;
-    throttle = dist > 15 ? 0.96 : 0.78;
-    driftHeld = dist < 13 && Math.abs(aimDiff) > 0.4;
+    // CHASE_AND_ORBIT / FEINT_AND_BAIT (seek boost pad when energy is low)
+    if (rival.energy < 30 && BOOST_PAD_COORDS.length > 0) {
+      let best = BOOST_PAD_COORDS[0];
+      let bestD = Infinity;
+      for (let i = 0; i < BOOST_PAD_COORDS.length; i++) {
+        const [bx, bz] = BOOST_PAD_COORDS[i];
+        const d = Math.hypot(bx - rival.x, bz - rival.z);
+        if (d < bestD) { bestD = d; best = BOOST_PAD_COORDS[i]; }
+      }
+      targetX = best[0];
+      targetZ = best[1];
+      throttle = 1.0;
+    } else {
+      const flank = dist > 16 ? 0.24 : Math.sin(snap.roundElapsed * 1.4) * 0.55;
+      const orbitHeading = normalizeAngle(angleToPlayer + flank);
+      targetX = rival.x + Math.sin(orbitHeading) * 12;
+      targetZ = rival.z + Math.cos(orbitHeading) * 12;
+      throttle = dist > 15 ? 0.96 : 0.78;
+      driftHeld = dist < 13 && Math.abs(aimDiff) > 0.4;
+    }
   }
 
   const desiredHeading = Math.atan2(targetX - rival.x, targetZ - rival.z);
