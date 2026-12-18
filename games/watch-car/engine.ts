@@ -69,8 +69,12 @@ function pickRandomRivalCar(playerCarId: WatchCarId): WatchCarId {
   return others[Math.floor(Math.random() * others.length)].id;
 }
 
-export function createInitialBattleSnapshot(startImmediately = false, playerCarId: WatchCarId = 'bluewill'): WatchBattleSnapshot {
-  const rivalCarId = pickRandomRivalCar(playerCarId);
+export function createInitialBattleSnapshot(
+  startImmediately = false,
+  playerCarId: WatchCarId = 'bluewill',
+  explicitRivalCarId?: WatchCarId
+): WatchBattleSnapshot {
+  const rivalCarId = explicitRivalCarId ?? pickRandomRivalCar(playerCarId);
   return {
     phase: startImmediately ? 'intro' : 'guide',
     introTimer: startImmediately ? 6.0 : 0, countdown: 1.6,
@@ -94,7 +98,56 @@ export function finishIntroNow(snap: WatchBattleSnapshot): void {
   snap.rival.x = 0; snap.rival.z = -11.5; snap.rival.speed = 0; snap.rival.boostTimer = 0;
 }
 
-export function stepBattleWorld(snap: WatchBattleSnapshot, playerInput: WatchCarInput, controlMode: WatchControlMode, rawDt: number): void {
+function driveCarWithInput(
+  car: WatchCarState,
+  opp: WatchCarState,
+  input: WatchCarInput,
+  controlMode: WatchControlMode,
+  dt: number,
+  snap: WatchBattleSnapshot
+): void {
+  let throttle = input.throttle;
+  let steer = input.steer;
+  const dx = opp.x - car.x;
+  const dz = opp.z - car.z;
+  const dist = Math.hypot(dx, dz);
+  const angleToOpp = Math.atan2(dx, dz);
+  if (controlMode === 'watch') {
+    const desired = normalizeAngle(angleToOpp + (input.triggerSkill ? 0 : dist > 15 ? 0.25 : -0.38));
+    steer = Math.max(-1, Math.min(1, -normalizeAngle(desired - car.heading) * 2.2));
+    throttle = car.dragonTimer > 0 ? 1 : dist > 14 ? 0.94 : dist < 7 ? -0.25 : 0.78;
+  } else if (Math.abs(steer) > 0.1 && Math.abs(throttle) < 0.2) {
+    throttle = 0.65;
+  }
+
+  if (input.quickAttack) {
+    const diff = normalizeAngle(angleToOpp - car.heading);
+    if (Math.abs(diff) < 0.9) car.heading = normalizeAngle(car.heading + diff * 0.75);
+    triggerQuickStarterAttack(car, opp, snap);
+  }
+
+  if (input.triggerSkill) {
+    const diff = normalizeAngle(angleToOpp - car.heading);
+    if (controlMode === 'watch') car.heading = angleToOpp;
+    else if (input.triggerSkill !== 'shield' && input.triggerSkill !== 'booster' && Math.abs(diff) < 0.9) {
+      car.heading = normalizeAngle(car.heading + diff * 0.75);
+    }
+    const twoStep = controlMode === 'direct' && input.skillVariant !== 'special';
+    triggerSkillForCar(car, opp, input.triggerSkill, snap, input.skillVariant ?? 'tap', twoStep);
+  }
+
+  handleWeaponFireInput(car, opp, snap, !!input.fireTap, !!input.fireHeld, dt);
+  stepCarPhysics(car, opp, throttle, steer, input.dodgeDir, !!input.driftHeld, dt, snap);
+}
+
+export function stepBattleWorld(
+  snap: WatchBattleSnapshot,
+  playerInput: WatchCarInput,
+  controlMode: WatchControlMode,
+  rawDt: number,
+  remoteRivalInput?: WatchCarInput | null,
+  rivalControlMode: WatchControlMode = 'direct'
+): void {
   snap.pendingEffects.length = 0;
   snap.pendingAudio.length = 0;
   if (snap.hitStopTimer > 0) { snap.hitStopTimer = Math.max(0, snap.hitStopTimer - rawDt); return; }
@@ -132,40 +185,12 @@ export function stepBattleWorld(snap: WatchBattleSnapshot, playerInput: WatchCar
     snap.lastSkillBanner = { label: 'সাডেন ডেথ গোল্ডেন কয়েন!', color: '#FACC15', timer: 1.7 };
   }
 
-  let pThrottle = playerInput.throttle;
-  let pSteer = playerInput.steer;
-  const dxR = rival.x - player.x;
-  const dzR = rival.z - player.z;
-  const distR = Math.hypot(dxR, dzR);
-  const angleR = Math.atan2(dxR, dzR);
-  if (controlMode === 'watch') {
-    const desired = normalizeAngle(angleR + (playerInput.triggerSkill ? 0 : distR > 15 ? 0.25 : -0.38));
-    pSteer = Math.max(-1, Math.min(1, -normalizeAngle(desired - player.heading) * 2.2));
-    pThrottle = player.dragonTimer > 0 ? 1 : distR > 14 ? 0.94 : distR < 7 ? -0.25 : 0.78;
-  } else if (Math.abs(pSteer) > 0.1 && Math.abs(pThrottle) < 0.2) {
-    pThrottle = 0.65;
+  driveCarWithInput(player, rival, playerInput, controlMode, dt, snap);
+  if (remoteRivalInput) {
+    driveCarWithInput(rival, player, remoteRivalInput, rivalControlMode, dt, snap);
+  } else {
+    stepRivalAi(rival, player, snap, dt);
   }
-
-  if (playerInput.quickAttack) {
-    const diff = normalizeAngle(angleR - player.heading);
-    if (Math.abs(diff) < 0.9) player.heading = normalizeAngle(player.heading + diff * 0.75);
-    triggerQuickStarterAttack(player, rival, snap);
-  }
-
-  if (playerInput.triggerSkill) {
-    const diff = normalizeAngle(angleR - player.heading);
-    if (controlMode === 'watch') player.heading = angleR;
-    else if (playerInput.triggerSkill !== 'shield' && playerInput.triggerSkill !== 'booster' && Math.abs(diff) < 0.9) {
-      player.heading = normalizeAngle(player.heading + diff * 0.75);
-    }
-    const twoStep = controlMode === 'direct' && playerInput.skillVariant !== 'special';
-    triggerSkillForCar(player, rival, playerInput.triggerSkill, snap, playerInput.skillVariant ?? 'tap', twoStep);
-  }
-
-  handleWeaponFireInput(player, rival, snap, !!playerInput.fireTap, !!playerInput.fireHeld, dt);
-
-  stepCarPhysics(player, rival, pThrottle, pSteer, playerInput.dodgeDir, !!playerInput.driftHeld, dt, snap);
-  stepRivalAi(rival, player, snap, dt);
 
   // 4-Tier Ramming & CLASH!
   const cdx = rival.x - player.x;
@@ -217,6 +242,7 @@ export function stepBattleWorld(snap: WatchBattleSnapshot, playerInput: WatchCar
   if (snap.clashPrompt.active) {
     snap.clashPrompt.timer -= rawDt;
     if (playerInput.clashTap) snap.clashPrompt.progress = Math.min(1, snap.clashPrompt.progress + 0.18);
+    if (remoteRivalInput?.clashTap) snap.clashPrompt.progress = Math.max(0, snap.clashPrompt.progress - 0.18);
     if (snap.clashPrompt.progress >= 1 || snap.clashPrompt.timer <= 0) {
       const playerWon = snap.clashPrompt.progress >= 0.6;
       snap.clashPrompt.active = false;

@@ -9,7 +9,7 @@ export const CAR_COLLISION_RADIUS = 1.65;
 export const MATCH_DURATION_SEC = 75;
 export const ROUND_1_DURATION_SEC = 60;
 export const ROUND_2_DURATION_SEC = 75;
-export const OPENING_CHASE_LOCK_SEC = 12.0;
+export const OPENING_CHASE_LOCK_SEC = 0.0;
 export const CAR_MAX_HP = 250;
 export const MAX_PROJECTILES = 36;
 export const BOOST_PAD_COORDS: ReadonlyArray<[number, number]> = [
@@ -20,7 +20,7 @@ export const BOOST_PAD_COORDS: ReadonlyArray<[number, number]> = [
 ];
 
 // 4-Gauge & Anti-Spam Economy Constants
-export const INITIAL_ENERGY = 15;
+export const INITIAL_ENERGY = 100;
 export const INITIAL_BOOST_FUEL = 100;
 export const INITIAL_GUARD_METER = 100;
 export const OVERHEAT_STALL_SEC = 2.2;
@@ -32,7 +32,7 @@ export const FALLOFF_MULTIPLIER = 0.55;
 export const REDLINE_THRESHOLD = 70;
 export const REDLINE_DMG_MULT = 1.15;
 export const GUARD_BREAK_DMG_MULT = 1.35;
-export const R1_COIN_CAP = 75;
+export const R1_COIN_CAP = 100;
 export const R1_TO_R2_COIN_CARRY = 60;
 
 export const QUALITY_CONFIG: Record<

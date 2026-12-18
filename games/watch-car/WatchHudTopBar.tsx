@@ -12,6 +12,7 @@ interface WatchHudTopBarProps {
   onToggleControlMode: () => void;
   onToggleGuide: (open: boolean) => void;
   onToggleMute: () => void;
+  rivalLabel?: string;
 }
 
 export function WatchHudTopBar({
@@ -22,6 +23,7 @@ export function WatchHudTopBar({
   onToggleControlMode,
   onToggleGuide,
   onToggleMute,
+  rivalLabel,
 }: WatchHudTopBarProps) {
   const { player, rival, round, playerRounds, rivalRounds, timeRemaining } = snapshot;
 
@@ -109,7 +111,7 @@ export function WatchHudTopBar({
       <div className="w-[38%] max-w-[245px] rounded-xl border border-rose-500/30 bg-slate-950/78 p-2 text-right backdrop-blur-md">
         <div className="flex items-center justify-between text-[11px] font-bold text-rose-200">
           <span className="tabular-nums text-rose-300">{Math.ceil(rival.hp)}</span>
-          <span className="truncate">{rival.name} (AI)</span>
+          <span className="truncate">{rivalLabel ?? `${rival.name} (AI)`}</span>
         </div>
         <div className="relative mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-800/95 ring-1 ring-white/10">
           <div

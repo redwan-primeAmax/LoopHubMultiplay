@@ -385,10 +385,7 @@ export function triggerSkillForCar(
 
   // Physical Power Coin Drop / Rush (Round 2+)
   if (skillId === 'dragon') {
-    if (snap.round === 1) {
-      if (car.isPlayer) snap.lastSkillBanner = { label: 'রাউন্ড 2-এ পাওয়ার কয়েন আনলক হবে!', color: '#FACC15', timer: 1.1 };
-      return;
-    }
+    // Power Coin usable in any round once charged to 100%
     if (car.powerCoin < 100 || snap.coinDrop.active) return;
     car.powerCoin = 0;
     snap.coinDrop = { active: true, x: 0, z: 0, ownerId: car.id, ttl: 5.5 };

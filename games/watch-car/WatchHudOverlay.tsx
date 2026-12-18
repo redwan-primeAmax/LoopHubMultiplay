@@ -31,6 +31,7 @@ interface WatchHudOverlayProps {
   onQuickAttack: () => void;
   onSkipIntro: () => void;
   onPlayAgain: () => void;
+  rivalLabel?: string;
 }
 
 export default function WatchHudOverlay(props: WatchHudOverlayProps) {
@@ -54,6 +55,7 @@ export default function WatchHudOverlay(props: WatchHudOverlayProps) {
         onToggleControlMode={props.onToggleControlMode}
         onToggleGuide={props.onToggleGuide}
         onToggleMute={props.onToggleMute}
+        rivalLabel={props.rivalLabel}
       />
 
       {phase === 'fighting' && !showGuide && (
