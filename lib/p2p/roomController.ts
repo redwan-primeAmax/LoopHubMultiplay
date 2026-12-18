@@ -1085,7 +1085,7 @@ export class LocalMultiplayerController {
         if (!conn.open) {
           cleanupNow();
         }
-      }, 450);
+      }, 4500);
     };
 
     conn.on('data', (raw) => {
@@ -1243,15 +1243,19 @@ export class LocalMultiplayerController {
       // Instant cleanup of disconnected / unresponsive peers (no ghost players left behind)
       const staleIds: string[] = [];
       for (const [pid, link] of this.peers.entries()) {
-        const dcDead = link.dc && link.dc.readyState !== 'open';
-        const peerDead = link.peerConn && !link.peerConn.open;
+        const dcDead =
+          link.dc &&
+          (link.dc.readyState === 'closed' || link.dc.readyState === 'closing') &&
+          now - link.lastPongAt > 6000;
+        const peerDead = link.peerConn && !link.peerConn.open && now - link.lastPongAt > 6000;
         const pcDead =
           link.pc &&
           (link.pc.iceConnectionState === 'failed' ||
             link.pc.iceConnectionState === 'closed' ||
             link.pc.connectionState === 'failed' ||
-            link.pc.connectionState === 'closed');
-        const timedOut = now - link.lastPongAt > 5200;
+            link.pc.connectionState === 'closed') &&
+          now - link.lastPongAt > 6000;
+        const timedOut = now - link.lastPongAt > 15000;
         if (dcDead || peerDead || pcDead || timedOut) {
           staleIds.push(pid);
         }
@@ -1350,12 +1354,15 @@ export class LocalMultiplayerController {
       };
 
       channel.onclose = () => {
-        for (const [pid, link] of this.peers.entries()) {
-          if (link.dc === channel) {
-            this.removePlayer(pid, false);
-            break;
+        setTimeout(() => {
+          if (channel.readyState === 'open') return;
+          for (const [pid, link] of this.peers.entries()) {
+            if (link.dc === channel) {
+              this.removePlayer(pid, false);
+              break;
+            }
           }
-        }
+        }, 3500);
       };
 
       setTimeout(() => {

@@ -4,8 +4,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import LandscapeGameShell from '@/components/LandscapeGameShell';
 import { LocalMultiplayerController } from '@/lib/p2p/roomController';
 import { RoomState } from '@/lib/p2p/types';
+import { MAX_PROJECTILES } from './constants';
 import { createInitialBattleSnapshot, finishIntroNow, stepBattleWorld } from './engine';
 import {
+  ProjectileState,
   QualityPreset,
   SkillId,
   SkillVariant,
@@ -33,33 +35,191 @@ interface WatchNetInput extends WatchCarInput {
   skipIntro?: boolean;
 }
 
+interface WatchNetSnapshot {
+  seq: number;
+  phase: WatchBattleSnapshot['phase'];
+  introTimer: number;
+  countdown: number;
+  round: WatchBattleSnapshot['round'];
+  playerRounds: number;
+  rivalRounds: number;
+  intermissionTimer: number;
+  roundElapsed: number;
+  timeRemaining: number;
+  slowMoTimer: number;
+  slowMoScale: number;
+  hitStopTimer: number;
+  playerCarId: WatchCarId;
+  rivalCarId: WatchCarId;
+  player: WatchBattleSnapshot['player'];
+  rival: WatchBattleSnapshot['rival'];
+  activeProjectiles: ProjectileState[];
+  pendingEffects: WatchBattleSnapshot['pendingEffects'];
+  pendingAudio: WatchBattleSnapshot['pendingAudio'];
+  coinDrop: WatchBattleSnapshot['coinDrop'];
+  clashPrompt: WatchBattleSnapshot['clashPrompt'];
+  counterWindow: number;
+  cameraShake: number;
+  comboCount: number;
+  lastSkillBanner: WatchBattleSnapshot['lastSkillBanner'];
+}
+
+function r2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
+function serializeNetSnapshot(snap: WatchBattleSnapshot, seq: number): WatchNetSnapshot {
+  const activeProjectiles: ProjectileState[] = [];
+  for (let i = 0; i < snap.projectiles.length; i++) {
+    const p = snap.projectiles[i];
+    if (p.active) {
+      activeProjectiles.push({
+        ...p,
+        x: r2(p.x),
+        y: r2(p.y),
+        z: r2(p.z),
+        vx: r2(p.vx),
+        vy: r2(p.vy),
+        vz: r2(p.vz),
+        ttl: r2(p.ttl),
+      });
+    }
+  }
+  return {
+    seq,
+    phase: snap.phase,
+    introTimer: r2(snap.introTimer),
+    countdown: r2(snap.countdown),
+    round: snap.round,
+    playerRounds: snap.playerRounds,
+    rivalRounds: snap.rivalRounds,
+    intermissionTimer: r2(snap.intermissionTimer),
+    roundElapsed: r2(snap.roundElapsed),
+    timeRemaining: r2(snap.timeRemaining),
+    slowMoTimer: r2(snap.slowMoTimer),
+    slowMoScale: snap.slowMoScale,
+    hitStopTimer: r2(snap.hitStopTimer),
+    playerCarId: snap.playerCarId,
+    rivalCarId: snap.rivalCarId,
+    player: {
+      ...snap.player,
+      x: r2(snap.player.x),
+      z: r2(snap.player.z),
+      vx: r2(snap.player.vx),
+      vz: r2(snap.player.vz),
+      heading: r2(snap.player.heading),
+      speed: r2(snap.player.speed),
+      hp: r2(snap.player.hp),
+      energy: r2(snap.player.energy),
+      cooldowns: { ...snap.player.cooldowns },
+    },
+    rival: {
+      ...snap.rival,
+      x: r2(snap.rival.x),
+      z: r2(snap.rival.z),
+      vx: r2(snap.rival.vx),
+      vz: r2(snap.rival.vz),
+      heading: r2(snap.rival.heading),
+      speed: r2(snap.rival.speed),
+      hp: r2(snap.rival.hp),
+      energy: r2(snap.rival.energy),
+      cooldowns: { ...snap.rival.cooldowns },
+    },
+    activeProjectiles,
+    pendingEffects: snap.pendingEffects,
+    pendingAudio: snap.pendingAudio,
+    coinDrop: snap.coinDrop,
+    clashPrompt: snap.clashPrompt,
+    counterWindow: r2(snap.counterWindow),
+    cameraShake: r2(snap.cameraShake),
+    comboCount: snap.comboCount,
+    lastSkillBanner: snap.lastSkillBanner,
+  };
+}
+
+function hydrateGuestProjectiles(targetPool: ProjectileState[], active: ProjectileState[]): void {
+  const n = Math.min(targetPool.length, active.length);
+  for (let i = 0; i < n; i++) {
+    Object.assign(targetPool[i], active[i]);
+    targetPool[i].active = true;
+  }
+  for (let i = n; i < targetPool.length; i++) {
+    targetPool[i].active = false;
+  }
+}
+
+function createEmptyProjectiles(): ProjectileState[] {
+  return Array.from({ length: MAX_PROJECTILES }, () => ({
+    active: false,
+    kind: 'laser',
+    element: 'electric',
+    ownerId: '',
+    carId: 'bluewill',
+    x: 0,
+    y: 0.58,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    ttl: 0,
+    damage: 0,
+    radius: 0.5,
+    power: 1,
+  }));
+}
+
+function toGuestView(net: WatchNetSnapshot, existingPool?: ProjectileState[]): WatchBattleSnapshot {
+  const phase =
+    net.phase === 'victory'
+      ? 'defeat'
+      : net.phase === 'defeat'
+        ? 'victory'
+        : net.phase;
+  const pool = existingPool ?? createEmptyProjectiles();
+  hydrateGuestProjectiles(pool, Array.isArray(net.activeProjectiles) ? net.activeProjectiles : []);
+  return {
+    phase,
+    introTimer: net.introTimer,
+    countdown: net.countdown,
+    round: net.round,
+    playerRounds: net.rivalRounds,
+    rivalRounds: net.playerRounds,
+    intermissionTimer: net.intermissionTimer,
+    roundElapsed: net.roundElapsed,
+    timeRemaining: net.timeRemaining,
+    slowMoTimer: net.slowMoTimer,
+    slowMoScale: net.slowMoScale,
+    hitStopTimer: net.hitStopTimer,
+    playerCarId: net.rivalCarId,
+    rivalCarId: net.playerCarId,
+    player: { ...net.rival, isPlayer: true, cooldowns: { ...net.rival.cooldowns } },
+    rival: { ...net.player, isPlayer: false, cooldowns: { ...net.player.cooldowns } },
+    projectiles: pool,
+    pendingEffects: Array.isArray(net.pendingEffects) ? net.pendingEffects : [],
+    pendingAudio: Array.isArray(net.pendingAudio) ? net.pendingAudio : [],
+    coinDrop: net.coinDrop,
+    clashPrompt: {
+      ...net.clashPrompt,
+      progress: 1 - (net.clashPrompt?.progress ?? 0.5),
+    },
+    counterWindow: net.counterWindow,
+    cameraShake: net.cameraShake,
+    comboCount: net.comboCount,
+    lastSkillBanner: net.lastSkillBanner,
+  };
+}
+
 function detectInitialQuality(): QualityPreset {
   if (typeof window === 'undefined') return 'low';
   const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
   return isTouch || window.innerWidth < 900 ? 'low' : 'balanced';
-}
-
-function toGuestView(hostSnap: WatchBattleSnapshot): WatchBattleSnapshot {
-  const phase =
-    hostSnap.phase === 'victory'
-      ? 'defeat'
-      : hostSnap.phase === 'defeat'
-        ? 'victory'
-        : hostSnap.phase;
-  return {
-    ...hostSnap,
-    phase,
-    playerCarId: hostSnap.rivalCarId,
-    rivalCarId: hostSnap.playerCarId,
-    playerRounds: hostSnap.rivalRounds,
-    rivalRounds: hostSnap.playerRounds,
-    player: { ...hostSnap.rival, isPlayer: true, cooldowns: { ...hostSnap.rival.cooldowns } },
-    rival: { ...hostSnap.player, isPlayer: false, cooldowns: { ...hostSnap.player.cooldowns } },
-    clashPrompt: {
-      ...hostSnap.clashPrompt,
-      progress: 1 - hostSnap.clashPrompt.progress,
-    },
-  };
 }
 
 export default function WatchCar3D({
@@ -72,8 +232,8 @@ export default function WatchCar3D({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneMgrRef = useRef<WatchCarSceneManager | null>(null);
 
-  const remotePlayer = room.players.find((p) => p.id !== localPlayerId);
-  const isMultiplayer = room.players.length >= 2 && Boolean(remotePlayer);
+  const remotePlayer = room.players.find((p) => p.id !== localPlayerId && p.kind !== 'bot');
+  const isMultiplayer = Boolean(remotePlayer);
   const isMultiplayerRef = useRef(isMultiplayer);
   const isHostRef = useRef(isHost);
 
@@ -88,11 +248,15 @@ export default function WatchCar3D({
   const [snapshot, setSnapshot] = useState<WatchBattleSnapshot>(() => createInitialBattleSnapshot(false, 'bluewill'));
 
   const worldRef = useRef<WatchBattleSnapshot>(createInitialBattleSnapshot(false, 'bluewill'));
+  const guestTargetRef = useRef<WatchBattleSnapshot | null>(null);
+  const lastGuestSeqRef = useRef<number>(-1);
+  const lastHostBroadcastSeqRef = useRef<number>(0);
+  const lastHostPhaseRef = useRef<WatchBattleSnapshot['phase']>('guide');
+
   const selectedCarIdRef = useRef<WatchCarId>('bluewill');
   const remoteCarIdRef = useRef<WatchCarId>('avan');
   const remoteControlModeRef = useRef<WatchControlMode>('direct');
   const remoteInputRef = useRef<WatchCarInput | null>(null);
-  const lastRemoteSnapAtRef = useRef<number>(0);
 
   const controlModeRef = useRef<WatchControlMode>('direct');
   const guideOpenRef = useRef(false);
@@ -109,6 +273,13 @@ export default function WatchCar3D({
   useEffect(() => { selectedCarIdRef.current = selectedCarId; }, [selectedCarId]);
   useEffect(() => { guideOpenRef.current = guideOpen; }, [guideOpen]);
   useEffect(() => { watchCarAudio.preloadCar(selectedCarId); }, [selectedCarId]);
+
+  const broadcastCompact = useCallback((snap: WatchBattleSnapshot, reliable = false) => {
+    if (!isMultiplayerRef.current || !isHostRef.current) return;
+    lastHostBroadcastSeqRef.current += 1;
+    const seq = lastHostBroadcastSeqRef.current;
+    controller.broadcastGameState(seq, serializeNetSnapshot(snap, seq), { reliable });
+  }, [controller]);
 
   const buildLocalNetInput = useCallback((extra?: Partial<WatchNetInput>): WatchNetInput => {
     const keys = keysRef.current;
@@ -144,14 +315,13 @@ export default function WatchCar3D({
       : undefined;
     const next = createInitialBattleSnapshot(true, hostCarId, rivalCar);
     worldRef.current = next;
+    lastHostPhaseRef.current = next.phase;
     setSnapshot({ ...next });
     setGuideOpen(false);
-    if (isMultiplayerRef.current) {
-      controller.broadcastGameState(1, next);
-    }
-  }, [controller]);
+    broadcastCompact(next, true);
+  }, [broadcastCompact]);
 
-  // Multiplayer callbacks (Host receives Guest inputs, Guest receives Host snapshots)
+  // Multiplayer callbacks (Host receives Guest inputs, Guest receives Host compact snapshots)
   useEffect(() => {
     controller.setGamePlayCallbacks({
       onGameInput: (playerId, payload) => {
@@ -173,7 +343,7 @@ export default function WatchCar3D({
         }
         if (inc.skipIntro && worldRef.current.phase === 'intro') {
           finishIntroNow(worldRef.current);
-          controller.broadcastGameState(2, worldRef.current);
+          broadcastCompact(worldRef.current, true);
           return;
         }
         const prev = remoteInputRef.current;
@@ -192,36 +362,54 @@ export default function WatchCar3D({
       },
       onGameState: (_tick, payload) => {
         if (isHostRef.current) return;
-        const remote = payload as WatchBattleSnapshot;
-        if (!remote || !remote.player || !remote.rival) return;
-        lastRemoteSnapAtRef.current = performance.now();
-        const guestSnap = toGuestView(remote);
-        worldRef.current = guestSnap;
-        if (guestSnap.phase !== 'guide' && guideOpenRef.current) {
-          setGuideOpen(false);
+        const net = payload as WatchNetSnapshot;
+        if (!net || !net.player || !net.rival) return;
+        if (typeof net.seq === 'number') {
+          if (net.seq <= lastGuestSeqRef.current) return;
+          lastGuestSeqRef.current = net.seq;
         }
-        if (Array.isArray(guestSnap.pendingAudio) && guestSnap.pendingAudio.length > 0) {
+
+        const guestSnap = toGuestView(net, worldRef.current.projectiles);
+        guestTargetRef.current = guestSnap;
+
+        // First packet or phase change snaps immediately so intro/countdown/fight never lag behind
+        const cur = worldRef.current;
+        if (cur.phase !== guestSnap.phase || cur.round !== guestSnap.round) {
+          worldRef.current = {
+            ...guestSnap,
+            player: { ...guestSnap.player, cooldowns: { ...guestSnap.player.cooldowns } },
+            rival: { ...guestSnap.rival, cooldowns: { ...guestSnap.rival.cooldowns } },
+          };
+          if (guestSnap.phase !== 'guide' && guideOpenRef.current) {
+            setGuideOpen(false);
+          }
+          setSnapshot(worldRef.current);
+        }
+
+        if (guestSnap.pendingAudio.length > 0) {
           for (let i = 0; i < guestSnap.pendingAudio.length; i++) {
             watchCarAudio.playEvent(guestSnap.pendingAudio[i], guestSnap.player.carId);
           }
         }
-        setSnapshot(guestSnap);
       },
     });
-  }, [controller, localPlayerId, startHostMatch]);
+  }, [controller, localPlayerId, startHostMatch, broadcastCompact]);
 
-  // Guest periodic input sync
+  // Guest periodic input sync (16 Hz)
   useEffect(() => {
     if (!isMultiplayer || isHost) return;
     const timer = window.setInterval(() => {
       const payload = buildLocalNetInput();
+      const hasDiscrete = Boolean(
+        payload.triggerSkill || payload.dodgeDir || payload.clashTap || payload.fireTap || payload.quickAttack
+      );
       pendingSkillRef.current = null;
       pendingDodgeRef.current = 0;
       pendingClashTapRef.current = false;
       pendingFireTapRef.current = false;
       pendingQuickRef.current = false;
-      controller.sendGameInput(payload);
-    }, 40);
+      controller.sendGameInput(payload, hasDiscrete ? { forceReliable: true } : undefined);
+    }, 60);
     return () => window.clearInterval(timer);
   }, [controller, isMultiplayer, isHost, buildLocalNetInput]);
 
@@ -246,7 +434,10 @@ export default function WatchCar3D({
     setSelectedCarId(carId);
     selectedCarIdRef.current = carId;
     if (isMultiplayerRef.current && !isHostRef.current) {
-      controller.sendGameInput({ throttle: 0, steer: 0, dodgeDir: 0, triggerSkill: null, carId });
+      controller.sendGameInput(
+        { throttle: 0, steer: 0, dodgeDir: 0, triggerSkill: null, carId },
+        { forceReliable: true }
+      );
       const preview = createInitialBattleSnapshot(false, carId);
       worldRef.current = preview;
       setSnapshot({ ...preview });
@@ -260,14 +451,17 @@ export default function WatchCar3D({
 
   const handleStartBattle = useCallback(() => {
     if (isMultiplayerRef.current && !isHostRef.current) {
-      controller.sendGameInput({
-        throttle: 0,
-        steer: 0,
-        dodgeDir: 0,
-        triggerSkill: null,
-        carId: selectedCarIdRef.current,
-        startMatch: true,
-      });
+      controller.sendGameInput(
+        {
+          throttle: 0,
+          steer: 0,
+          dodgeDir: 0,
+          triggerSkill: null,
+          carId: selectedCarIdRef.current,
+          startMatch: true,
+        },
+        { forceReliable: true }
+      );
       setGuideOpen(false);
       return;
     }
@@ -276,32 +470,30 @@ export default function WatchCar3D({
 
   const handleSkipIntro = useCallback(() => {
     if (isMultiplayerRef.current && !isHostRef.current) {
-      controller.sendGameInput({
-        throttle: 0,
-        steer: 0,
-        dodgeDir: 0,
-        triggerSkill: null,
-        skipIntro: true,
-      });
+      controller.sendGameInput(
+        { throttle: 0, steer: 0, dodgeDir: 0, triggerSkill: null, skipIntro: true },
+        { forceReliable: true }
+      );
       return;
     }
     finishIntroNow(worldRef.current);
     setSnapshot({ ...worldRef.current });
-    if (isMultiplayerRef.current) {
-      controller.broadcastGameState(3, worldRef.current);
-    }
-  }, [controller]);
+    broadcastCompact(worldRef.current, true);
+  }, [controller, broadcastCompact]);
 
   const handlePlayAgain = useCallback(() => {
     if (isMultiplayerRef.current && !isHostRef.current) {
-      controller.sendGameInput({
-        throttle: 0,
-        steer: 0,
-        dodgeDir: 0,
-        triggerSkill: null,
-        carId: selectedCarIdRef.current,
-        startMatch: true,
-      });
+      controller.sendGameInput(
+        {
+          throttle: 0,
+          steer: 0,
+          dodgeDir: 0,
+          triggerSkill: null,
+          carId: selectedCarIdRef.current,
+          startMatch: true,
+        },
+        { forceReliable: true }
+      );
       return;
     }
     startHostMatch(selectedCarIdRef.current);
@@ -310,7 +502,7 @@ export default function WatchCar3D({
   const handleTriggerSkill = useCallback((skill: SkillId, variant: SkillVariant = 'tap') => {
     pendingSkillRef.current = { skill, variant };
     if (isMultiplayerRef.current && !isHostRef.current) {
-      controller.sendGameInput(buildLocalNetInput({ triggerSkill: skill, skillVariant: variant }));
+      controller.sendGameInput(buildLocalNetInput({ triggerSkill: skill, skillVariant: variant }), { forceReliable: true });
       pendingSkillRef.current = null;
     }
   }, [controller, buildLocalNetInput]);
@@ -318,7 +510,7 @@ export default function WatchCar3D({
   const handleDodge = useCallback((dir: -1 | 1) => {
     pendingDodgeRef.current = dir;
     if (isMultiplayerRef.current && !isHostRef.current) {
-      controller.sendGameInput(buildLocalNetInput({ dodgeDir: dir }));
+      controller.sendGameInput(buildLocalNetInput({ dodgeDir: dir }), { forceReliable: true });
       pendingDodgeRef.current = 0;
     }
   }, [controller, buildLocalNetInput]);
@@ -326,7 +518,7 @@ export default function WatchCar3D({
   const handleClashTap = useCallback(() => {
     pendingClashTapRef.current = true;
     if (isMultiplayerRef.current && !isHostRef.current) {
-      controller.sendGameInput(buildLocalNetInput({ clashTap: true }));
+      controller.sendGameInput(buildLocalNetInput({ clashTap: true }), { forceReliable: true });
       pendingClashTapRef.current = false;
     }
   }, [controller, buildLocalNetInput]);
@@ -334,7 +526,7 @@ export default function WatchCar3D({
   const handleFireTap = useCallback(() => {
     pendingFireTapRef.current = true;
     if (isMultiplayerRef.current && !isHostRef.current) {
-      controller.sendGameInput(buildLocalNetInput({ fireTap: true }));
+      controller.sendGameInput(buildLocalNetInput({ fireTap: true }), { forceReliable: true });
       pendingFireTapRef.current = false;
     }
   }, [controller, buildLocalNetInput]);
@@ -342,7 +534,7 @@ export default function WatchCar3D({
   const handleFireHoldChange = useCallback((held: boolean) => {
     fireHeldRef.current = held;
     if (isMultiplayerRef.current && !isHostRef.current) {
-      controller.sendGameInput(buildLocalNetInput({ fireHeld: held }));
+      controller.sendGameInput(buildLocalNetInput({ fireHeld: held }), { forceReliable: true });
     }
   }, [controller, buildLocalNetInput]);
 
@@ -425,7 +617,6 @@ export default function WatchCar3D({
     let lastTime = performance.now();
     let hudTimer = 0;
     let netTimer = 0;
-    let netTick = 0;
 
     const tick = (now: number) => {
       rafId = requestAnimationFrame(tick);
@@ -435,7 +626,46 @@ export default function WatchCar3D({
       const world = worldRef.current;
       const isGuestLive = isMultiplayerRef.current && !isHostRef.current;
 
-      if (!isGuestLive && !guideOpenRef.current) {
+      if (isGuestLive) {
+        // Smooth guest interpolation toward latest authoritative host snapshot
+        const target = guestTargetRef.current;
+        if (target) {
+          const alpha = Math.min(1, dt * 15);
+          for (const key of ['player', 'rival'] as const) {
+            const c = world[key];
+            const t = target[key];
+            const dist = Math.hypot(t.x - c.x, t.z - c.z);
+            if (dist > 8) {
+              Object.assign(c, t);
+            } else {
+              const nx = c.x + (t.x - c.x) * alpha;
+              const nz = c.z + (t.z - c.z) * alpha;
+              const nh = lerpAngle(c.heading, t.heading, alpha);
+              Object.assign(c, t);
+              c.x = nx;
+              c.z = nz;
+              c.heading = nh;
+            }
+          }
+          world.phase = target.phase;
+          world.round = target.round;
+          world.playerRounds = target.playerRounds;
+          world.rivalRounds = target.rivalRounds;
+          world.timeRemaining = target.timeRemaining;
+          world.roundElapsed = target.roundElapsed;
+          world.introTimer = target.introTimer;
+          world.countdown = target.countdown;
+          world.intermissionTimer = target.intermissionTimer;
+          world.coinDrop = target.coinDrop;
+          world.clashPrompt = target.clashPrompt;
+          world.counterWindow = target.counterWindow;
+          world.cameraShake = target.cameraShake;
+          world.comboCount = target.comboCount;
+          world.lastSkillBanner = target.lastSkillBanner;
+          world.pendingEffects = target.pendingEffects;
+          world.pendingAudio = [];
+        }
+      } else if (!guideOpenRef.current) {
         const keys = keysRef.current;
         const touch = touchDriveRef.current;
         let throttle = 0;
@@ -461,12 +691,7 @@ export default function WatchCar3D({
         let remoteIn: WatchCarInput | null = null;
         if (isMultiplayerRef.current && isHostRef.current) {
           const r = remoteInputRef.current;
-          remoteIn = r ?? {
-            throttle: 0,
-            steer: 0,
-            dodgeDir: 0,
-            triggerSkill: null,
-          };
+          remoteIn = r ?? { throttle: 0, steer: 0, dodgeDir: 0, triggerSkill: null };
           if (r) {
             remoteInputRef.current = {
               throttle: r.throttle,
@@ -507,27 +732,26 @@ export default function WatchCar3D({
         }
 
         if (isMultiplayerRef.current && isHostRef.current) {
+          const phaseChanged = world.phase !== lastHostPhaseRef.current;
           netTimer += dt;
-          if (netTimer >= 0.05) {
+          if (phaseChanged || netTimer >= 0.083) {
+            lastHostPhaseRef.current = world.phase;
             netTimer = 0;
-            netTick += 1;
-            controller.broadcastGameState(netTick, world);
+            broadcastCompact(world, phaseChanged);
           }
         }
       }
 
       mgr.update(world, dt);
 
-      if (!isGuestLive) {
-        hudTimer += dt;
-        if (hudTimer >= 0.055) {
-          hudTimer = 0;
-          setSnapshot({
-            ...world,
-            player: { ...world.player, cooldowns: { ...world.player.cooldowns } },
-            rival: { ...world.rival, cooldowns: { ...world.rival.cooldowns } },
-          });
-        }
+      hudTimer += dt;
+      if (hudTimer >= (isGuestLive ? 0.065 : 0.055)) {
+        hudTimer = 0;
+        setSnapshot({
+          ...world,
+          player: { ...world.player, cooldowns: { ...world.player.cooldowns } },
+          rival: { ...world.rival, cooldowns: { ...world.rival.cooldowns } },
+        });
       }
     };
 
